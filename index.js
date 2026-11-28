@@ -21977,9 +21977,9 @@ async function openCombatPanel(inlineHost) {
                         !(hasIndividualInterrupts && line === 'Frost Stomp interrupted ordinary specialists for Ex1')
                     );
                     const tansyDamageAlreadyStated = exchange.backlineDamage > 0 && cleanedEffects.some(line =>
-                        line.includes(dealt ${exchange.backlineDamage} damage to Tansy) ||
-                        line.includes(dealt ${exchange.backlineDamage} splash to Tansy) ||
-                        line.includes(, ${exchange.backlineDamage} to Tansy)`)
+                        line.includes(`dealt ${exchange.backlineDamage} damage to Tansy`) ||
+                        line.includes(`dealt ${exchange.backlineDamage} splash to Tansy`) ||
+                        line.includes(`, ${exchange.backlineDamage} to Tansy)`)
                     );
 
                     return [

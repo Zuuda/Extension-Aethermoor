@@ -3907,12 +3907,20 @@ function combatNarrativeTurn(
                 const menderDrainHealMatch = /^Shadow-Mender drained \d+ HP from (\S+) and healed (Q'tik|Tansy) for \d+ HP$/.exec(effect);
                 const menderDrainOnlyMatch = /^Shadow-Mender drained \d+ HP from (\S+)$/.exec(effect);
 
-                if (bodyguardMatch) {
+                const bodyguardSplitMatch = /^Bodyguard split (\S+)'s shot/.exec(effect);
+
+                if (bodyguardSplitMatch) {
+                    describedBacklineHit = true;
+                    events.push(`Q'tik absorbed half of a ranged attack from ${foeLabelOrFallback(bodyguardSplitMatch[1])}, with the remainder grazing Tansy's Shadow-Ward.`);
+                } else if (bodyguardMatch) {
                     events.push(`Q'tik intercepted a ranged attack from ${foeLabelOrFallback(bodyguardMatch[1])} aimed at Tansy.`);
+                } else if (effect.startsWith('Bodyguard blocked Sweeping Cleave')) {
+                    events.push("Q'tik shielded Tansy from the sweeping shockwave.");
                 } else if (rangedHitMatch) {
                     describedBacklineHit = true;
-                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} attacked Tansy from range.`);
+                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} struck Tansy's Shadow-Ward from range.`);
                 } else if (healedMatch) {
+
                     events.push(`${foeLabelOrFallback(healedMatch[1])} healed ${foeLabelOrFallback(healedMatch[2])}.`);
                 } else if (hexMatch) {
                     events.push(`${foeLabelOrFallback(hexMatch[1])} afflicted the crew with a hex.`);
@@ -3942,7 +3950,7 @@ function combatNarrativeTurn(
             }
 
             if (exchange.backlineDamage > 0 && !describedBacklineHit) {
-                events.push('Tansy was struck by the enemy.');
+                events.push("Tansy's Shadow-Ward absorbed an enemy hit.");
             }
 
             return {
@@ -4400,6 +4408,7 @@ function resolveTurn({ state, actions, rolls }) {
             const aoeFactor = actions.qtik === 'frost_stomp' && overrunActive ? 0.75 : overrunActive ? 0.6 : 0.5;
             let totalAttempted = 0;
             let totalApplied = 0;
+            let bruteCoverApplied = false;
 
             for (let targetIndex = 0; targetIndex < stompTargets.length; targetIndex++) {
                 const primaryTarget = stompTargets[targetIndex];
@@ -4410,6 +4419,12 @@ function resolveTurn({ state, actions, rolls }) {
                 let attempted = p === 1 ? Math.max(1, Math.floor(baseAoE / 2)) : baseAoE + p;
                 if (isPrimary && p !== 1) {
                     attempted += vitalsBonus + exposedBonus + fireDamage;
+                }
+                // Living, unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch.
+                const bruteCoverActive = !patchActive && live(s).some(foe => foe.role === 'brute' && foe.id !== stunnedFoeId);
+                if (bruteCoverActive && primaryTarget.role !== 'brute') {
+                    attempted = Math.floor(attempted * 0.5);
+                    bruteCoverApplied = true;
                 }
                 attempted = Math.max(1, Number(attempted));
                 assert(Number.isFinite(attempted), `Frost Stomp damage is invalid against ${primaryTarget.id}`);
@@ -4441,6 +4456,9 @@ function resolveTurn({ state, actions, rolls }) {
                         break;
                     }
                 }
+            }
+            if (bruteCoverApplied) {
+                effects.push('Brute Guard halved AoE damage to backline foes');
             }
             damage = totalAttempted;
             assert(Number.isFinite(totalApplied), 'Frost Stomp applied damage is not finite');
@@ -4549,7 +4567,6 @@ function resolveTurn({ state, actions, rolls }) {
         let backlineDamage = 0;
         let enemyHitCount = 0;
         let shadowWarderSavedTansy = false;
-        let bodyguardInterceptsLeft = bodyguardActive ? 1 : 0;
 
         if (!enemyMiss) {
             const castingBuffer = live(s).find(
@@ -4585,11 +4602,17 @@ function resolveTurn({ state, actions, rolls }) {
                     effects.push(`${lead.id} struck unshielded Tansy for ${frontlineDamage} damage`);
                 }
 
-                if (telegraphDestroysMeleeWeasel && actions.tansy !== 'recall') {
-                    destroyWeasel(effects, 'Sweeping Cleave');
-                    const splash = Math.ceil(crewStats.tansyMaxHp * telegraphTansySplashPercent / 100);
-                    backlineDamage += splash;
-                    effects.push(`Sweeping Cleave dealt ${splash} splash to Tansy`);
+                if (telegraphDestroysMeleeWeasel) {
+                    if (actions.tansy !== 'recall') {
+                        destroyWeasel(effects, 'Sweeping Cleave');
+                    }
+                    if (bodyguardActive) {
+                        effects.push('Bodyguard blocked Sweeping Cleave splash to Tansy');
+                    } else {
+                        const splash = Math.ceil(crewStats.tansyMaxHp * telegraphTansySplashPercent / 100);
+                        backlineDamage += splash;
+                        effects.push(`Sweeping Cleave dealt ${splash} splash to Tansy`);
+                    }
                 }
             }
 
@@ -4612,11 +4635,13 @@ function resolveTurn({ state, actions, rolls }) {
 
                 if (foe.role === 'archer') {
                     const amount = (3 * tier + foe.level) * (e === 6 ? 2 : 1);
-                    if (bodyguardInterceptsLeft > 0) {
-                        bodyguardInterceptsLeft -= 1;
-                        frontlineDamage += amount;
+                    if (bodyguardActive) {
+                        const redirected = Math.ceil(amount / 2);
+                        const toTansy = amount - redirected;
+                        frontlineDamage += redirected;
+                        backlineDamage += toTansy;
                         enemyHitCount++;
-                        effects.push(`Bodyguard intercepted ${foe.id}'s shot (${amount} damage redirected to Q'tik)`);
+                        effects.push(`Bodyguard split ${foe.id}'s shot (${redirected} to Q'tik, ${toTansy} to Tansy)`);
                     } else {
                         backlineDamage += amount;
                         enemyHitCount++;
@@ -5074,9 +5099,9 @@ function chooseInstancePackTactic(state, zone, composition, roomId) {
 }
 
 /*
- * Compositions 1–6 retain their saved three-foe identities. New
- * compositions 7–12 have four foes. Zone selects the chance of a
- * four-foe pack; the crew's level never changes local pack size.
+ * Compositions 1–6 retain their saved three-foe identities, 7–12 have
+ * four foes, and 13–18 have five foes. Zone selects the pack-size mix;
+ * the crew's level never changes local pack size.
  */
 const PACK_COMPOSITIONS = {
     1: ['brute', 'brute', 'brute'],
@@ -5091,30 +5116,40 @@ const PACK_COMPOSITIONS = {
     9: ['brute', 'hexer', 'archer', 'buffer'],
     10: ['brute', 'mender', 'hexer', 'archer'],
     11: ['brute', 'buffer', 'archer', 'archer'],
-    12: ['brute', 'hexer', 'mender', 'buffer']
+    12: ['brute', 'hexer', 'mender', 'buffer'],
+
+    13: ['brute', 'brute', 'archer', 'archer', 'mender'],
+    14: ['brute', 'mender', 'mender', 'archer', 'hexer'],
+    15: ['brute', 'hexer', 'hexer', 'archer', 'archer'],
+    16: ['brute', 'buffer', 'archer', 'archer', 'archer'],
+    17: ['brute', 'brute', 'mender', 'hexer', 'buffer'],
+    18: ['brute', 'mender', 'mender', 'archer', 'archer']
 };
 
-function fourFoeChanceSides(zone) {
+function packSizeOffsetForRoll(zone, sizeRoll10) {
     int(zone, 'pack zone', 1);
 
-    // 1-in-6, then 1-in-3, then 1-in-2.
-    return zone <= 2 ? 6 : zone <= 5 ? 3 : 2;
+    // Zone 1: 50% 3-foe / 50% 4-foe
+    if (zone === 1) return sizeRoll10 <= 5 ? 1 : 7;
+    // Zones 2–3: 20% 3-foe / 50% 4-foe / 30% 5-foe
+    if (zone <= 3) return sizeRoll10 <= 2 ? 1 : sizeRoll10 <= 7 ? 7 : 13;
+    // Zone 4+: 40% 4-foe / 60% 5-foe
+    return sizeRoll10 <= 4 ? 7 : 13;
 }
 
 function instancePackComposition(state, zone, roomId) {
     const key =
         `${state.world.seed}:instance-composition:${zone}:${roomId}`;
-    const fourFoes =
-        worldHash(`${key}:size`) % fourFoeChanceSides(zone) === 0;
+    const sizeRoll10 = 1 + (worldHash(`${key}:size`) % 10);
     const variant = worldHash(`${key}:variant`) % 6;
 
-    return (fourFoes ? 7 : 1) + variant;
+    return packSizeOffsetForRoll(zone, sizeRoll10) + variant;
 }
 
 function spawnNormalPack({ zone, bracket = 'mid', composition = 2, encounterId = `normal-pack-z${zone}` }) {
     assert(Number.isInteger(zone) && ZONES[zone], `Unknown zone: ${zone}`);
     assert(NORMAL_BRACKETS[zone]?.[bracket], `Invalid bracket for zone ${zone}: ${bracket}`);
-    assert(Number.isInteger(composition) && PACK_COMPOSITIONS[composition], 'Pack composition must identify a supported roster (1–12)');
+    assert(Number.isInteger(composition) && PACK_COMPOSITIONS[composition], 'Pack composition must identify a supported roster (1–18)');
 
     const zoneData = ZONES[zone];
     const bracketData = NORMAL_BRACKETS[zone][bracket];
@@ -5144,7 +5179,14 @@ function spawnNormalPack({ zone, bracket = 'mid', composition = 2, encounterId =
             type: 'normal_pack',
             bracket,
             composition,
-            compositionName: pureFodder ? 'Pure Fodder Swarm' : foes.length === 4 ? 'Four-Foe Tactical Pack' : 'Mixed Tactical Squad',
+            compositionName: pureFodder
+                ? 'Pure Fodder Swarm'
+                : foes.length >= 5
+                    ? 'Five-Foe Tactical Pack'
+                    : foes.length === 4
+                        ? 'Four-Foe Tactical Pack'
+                        : 'Mixed Tactical Squad',
+
             enemyTier: zoneData.tier,
             foes,
             packDropRoll: null,
@@ -5307,10 +5349,10 @@ function spawnEncounter(test) {
             ? roll(state, bracketNames.length)
             : bracketNames.indexOf(test.bracket) + 1;
         const sizeRoll = test.composition === undefined
-            ? roll(state, fourFoeChanceSides(test.zone))
+            ? roll(state, 10)
             : null;
         const compositionRoll = test.composition === undefined
-            ? (sizeRoll === 1 ? 7 : 1) + roll(state, 6) - 1
+            ? packSizeOffsetForRoll(test.zone, sizeRoll) + roll(state, 6) - 1
             : test.composition;
 
         const tactic = test.tactic || 'none';
@@ -7597,9 +7639,9 @@ function makeQuestSalvage(state, zone, slotRoll, row) {
         rarityColor: rarityInfo.color,
         rawStat: stat,
         sellValue: 2 * stat,
-        bound: false,
+        bound: true,
         classRestricted: false,
-        tradeStreamEligible: true,
+        tradeStreamEligible: false,
         bonus: lootBonus(
             slot.owner,
             slot.slot,
@@ -9864,8 +9906,10 @@ function resolveQuestAction(test) {
         ...salvage,
         acquiredFrom: 'quest',
         acquiredAtQuest: quest.id,
-        bound: false
+        bound: true,
+        tradeStreamEligible: false
     };
+
     state.inventory.bagReserves.push(acquiredSalvage);
     result.rewards.loot.push(acquiredSalvage);
 
@@ -21216,9 +21260,13 @@ function formatCombatComboPreview(state, qtikAction, tansyAction, targetId) {
         const maxEx = Math.max(1, baseAoE + 6 + primaryBonus);
         const turnMin = minEx * 3 + exposed + trinketTurnBonus;
         const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
-        const foeScope = livingFoes.length > 1
-            ? ` · AoE hits all ${livingFoes.length} foes`
-            : '';
+        const bruteCoverPreview =
+            qtikAction !== 'ice_patch' &&
+            livingFoes.some(foe => foe.role === 'brute') &&
+            livingFoes.some(foe => foe.role !== 'brute');
+        const foeScope =
+            (livingFoes.length > 1 ? ` · AoE hits all ${livingFoes.length} foes` : '') +
+            (bruteCoverPreview ? ' · Brute Cover (−50% backline)' : '');
 
         return `Combo (${qLabel} + ${tLabel} vs ${targetLabel || 'target'}): ` +
             `~${turnMin}–${turnMax} turn (~${minEx}–${maxEx}/exch ×3${foeScope}${trinketNote}${exposedNote})`;
@@ -21251,8 +21299,9 @@ function updateCombatTooltips(host, state) {
                 'Carapace can reflect Q’tik’s personal damage.',
 
             bodyguard:
-                `Hunkers down to protect Tansy: intercepts 1 Archer hit per exchange ` +
-                `onto Q’tik, adds +${Math.max(2, Math.floor(stats.def / 3))} frontline DEF, ` +
+                `Hunkers down to protect Tansy: redirects 50% of all Archer damage ` +
+                `onto Q’tik, completely blocks Sweeping Cleave splash to Tansy, ` +
+                `adds +${Math.max(2, Math.floor(stats.def / 3))} frontline DEF, ` +
                 'and reduces Base Bleed by 1 (min 1). Forfeits Q’tik’s personal attack ' +
                 'this turn (and takes no Carapace reflection).',
 
@@ -21264,13 +21313,14 @@ function updateCombatTooltips(host, state) {
 
             ice_patch:
                 'Once per encounter. Freezes the floor: enemies miss on ' +
-                'rolls 1–3 for all three exchanges and Brute Guard is ' +
-                'stripped for the turn. Works freely with Vitals.',
+                'rolls 1–3 for all three exchanges and Brute Guard (including ' +
+                'backline AoE Cover) is stripped for the turn.',
 
             frost_stomp:
                 'Hits all living enemies each exchange (50% of ATK − DEF + roll; ' +
-                '75% when paired with Overrun). Excess damage spills forward. ' +
-                'Interrupts ordinary specialists in Exchange 1 and bypasses Guard.',
+                '75% when paired with Overrun; halved on backline foes while an ' +
+                'unstunned Brute lives). Excess damage spills forward and ' +
+                'interrupts ordinary specialists in Exchange 1.',
 
             drink:
                 'Choose a stocked potion below. Four potions per ' +
@@ -21293,15 +21343,16 @@ function updateCombatTooltips(host, state) {
                 `pierces up to ${vitalsPierce} target DEF based on current summons.`,
 
             overrun:
-                'AoE weasel swarm. Bypasses Brute Guard and hits all living foes ' +
-                'each exchange (60% of ATK − DEF + roll; 75% when paired with ' +
-                'Frost Stomp). Excess damage spills forward.',
+                'AoE weasel swarm. Hits all living foes each exchange (60% of ' +
+                'ATK − DEF + roll; 75% when paired with Frost Stomp; halved on ' +
+                'backline foes while an unstunned Brute lives unless Ice Patch ' +
+                'is active). Excess damage spills forward.',
 
             recall:
                 'Removes loose-weasel attack participation and protects ' +
-                'them from Carapace/Cleave destruction. Shadow-Archer ' +
-                'attack remains; Hexer/Warder attack does not contribute. ' +
-                'Q’tik still attacks and can take reflected damage.',
+                'loose weasels from Carapace/Cleave destruction (does NOT ' +
+                'block Sweeping Cleave splash to Tansy; use Bodyguard for that). ' +
+                'Shadow-Archer attack remains; Q’tik can still take Carapace reflection.',
 
             surge:
                 'Once per encounter. Immediately refills all available ' +
@@ -22300,10 +22351,12 @@ function makeAethermoorHandoffMessage(entries, state = null) {
     const statusBlock = state?.crew
         ? '* **CREW STATUS:**\n' +
           aethermoorStatusReadouts(state).map(r => r.text).join(' | ') + '\n' +
+          "Fiction note: Tansy's HP represents her woven Shadow-Ward; while above 0 HP, hits crack or drain the ward rather than drawing blood, and potions/rest replenish it (only 0 HP shatters it and downs her).\n" +
           `Supplies: ${state.inventory?.supplies || 'None recorded.'}\n` +
           'If supplies change (used, eaten, bought, lost), emit ' +
           '<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>.\n\n'
         : '';
+
 
     return {
         is_user: false,

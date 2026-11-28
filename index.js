@@ -4876,12 +4876,29 @@ function resolveTurn({ state, actions, rolls }) {
             ? finishEncounterRespawns(s, true)
             : { fallen: [...casualties.fallen], xpLost: casualties.xpLost, respawned: false, totalDefeat: false };
 
+        encounter.hexStacks = Object.fromEntries(
+            Object.entries(encounter.hexStacks).filter(([id]) => live(s).some(foe => foe.id === id))
+        );
+        if (!currentBuffer()) delete encounter.bufferId;
+        for (const foe of eliteBossFoes) {
+            if (foe.hp === 0) foe.nextTelegraph = null;
+        }
+        if (!totalDefeat) {
+            for (const foe of eliteBossFoes.filter(foe => foe.hp > 0)) {
+                const sides = foe.role === 'boss' && foe.reinforcementsCalled !== true
+                    ? BOSS_TELEGRAPHS.length
+                    : ELITE_TELEGRAPHS.length;
+                foe.nextTelegraph = chooseNextTelegraph(foe, roll(s, sides));
+                delete foe.lastCancelledTelegraph;
+            }
+        }
+
         return {
             ok: true, turn: encounter.turn, rolls: tape, flee: fleeing ? tape.flee : null,
             itemUse, exchanges: logs,
             turnEffects: [
                 ...turnEffects,
-                totalDefeat ? 'Both protagonists fell; the encounter ended' : 'One protagonist fell; only Flee remains available'
+                totalDefeat ? 'Both protagonists fell; the encounter ended' : 'One protagonist fell; the survivor can push on or flee'
             ],
             weaselsDestroyed, momentum, kills,
             rewards: { xp: 0, silver: 0, applied: false, resolved: false, loot: [], packDrop: null, trophies: [] },
@@ -21255,15 +21272,18 @@ function formatCombatComboPreview(state, qtikAction, tansyAction, targetId) {
             0,
             Math.floor((effectiveAtk - targetDef) * aoeFactor)
         );
-        const primaryBonus = fireDmg + vitalsBonus;
-        const minEx = Math.max(1, baseAoE + 2 + primaryBonus);
-        const maxEx = Math.max(1, baseAoE + 6 + primaryBonus);
-        const turnMin = minEx * 3 + exposed + trinketTurnBonus;
-        const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
         const bruteCoverPreview =
             qtikAction !== 'ice_patch' &&
             livingFoes.some(foe => foe.role === 'brute') &&
             livingFoes.some(foe => foe.role !== 'brute');
+        const targetCovered = bruteCoverPreview && target && target.role !== 'brute';
+        const primaryBonus = fireDmg + vitalsBonus;
+        const rawMinEx = baseAoE + 2 + primaryBonus;
+        const rawMaxEx = baseAoE + 6 + primaryBonus;
+        const minEx = Math.max(1, targetCovered ? Math.floor(rawMinEx * 0.5) : rawMinEx);
+        const maxEx = Math.max(1, targetCovered ? Math.floor(rawMaxEx * 0.5) : rawMaxEx);
+        const turnMin = minEx * 3 + exposed + trinketTurnBonus;
+        const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
         const foeScope =
             (livingFoes.length > 1 ? ` · AoE hits all ${livingFoes.length} foes` : '') +
             (bruteCoverPreview ? ' · Brute Cover (−50% backline)' : '');
@@ -21957,8 +21977,9 @@ async function openCombatPanel(inlineHost) {
                         !(hasIndividualInterrupts && line === 'Frost Stomp interrupted ordinary specialists for Ex1')
                     );
                     const tansyDamageAlreadyStated = exchange.backlineDamage > 0 && cleanedEffects.some(line =>
-                        line.includes(`dealt ${exchange.backlineDamage} damage to Tansy`) ||
-                        line.includes(`dealt ${exchange.backlineDamage} splash to Tansy`)
+                        line.includes(dealt ${exchange.backlineDamage} damage to Tansy) ||
+                        line.includes(dealt ${exchange.backlineDamage} splash to Tansy) ||
+                        line.includes(, ${exchange.backlineDamage} to Tansy)`)
                     );
 
                     return [

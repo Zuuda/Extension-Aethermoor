@@ -4383,10 +4383,10 @@ function resolveTurn({ state, actions, rolls }) {
             target = brute;
         }
 
-        // Fire bonus ignores ATK debuffs.
-        const fireDamage = actions.qtik === 'fire_melee' ? Math.max(3, Math.floor(derived(c).atk / 5)) : 0;
+        // Fire bonus ignores ATK debuffs, but still excludes Tansy's gear/summons if she is down.
+        const fireAttackBasis = tansyDownAtStart ? unpenalizedAttack : derived(c).atk;
+        const fireDamage = actions.qtik === 'fire_melee' ? Math.max(3, Math.floor(fireAttackBasis / 5)) : 0;
         const targetDefense = enemyDefense(target, true);
-
         const qtikPhysicalDamage = (bodyguardActive || qtikDownAtStart) ? 0 : p === 1 ? 1 : Math.max(1, 2 * c.level - targetDefense + p);
         const qtikPersonalDamage = qtikPhysicalDamage + fireDamage;
         const vitalsBonus = actions.tansy === 'vitals' && p >= 2
@@ -21226,7 +21226,7 @@ function formatCombatComboPreview(state, qtikAction, tansyAction, targetId) {
     }
 
     const fireDmg = qtikAction === 'fire_melee'
-        ? Math.max(3, Math.floor(stats.atk / 5))
+        ? Math.max(3, Math.floor((tansyDown ? unpenalizedAtk : stats.atk) / 5))
         : 0;
     const vitalsBonus = tansyAction === 'vitals'
         ? Math.min(targetDef, Math.floor((activeWeasels + shadows.slots) / 2))
@@ -21922,13 +21922,13 @@ async function openCombatPanel(inlineHost) {
 
         try {
             let shadowArgs = {};
-            if (combatSelections.tansy === 'raise_shadow') {
+            if (!tansyDown && combatSelections.tansy === 'raise_shadow') {
                 const selectedRaise = raiseShadowOptionsFor(state).find(
                     entry => entry.value === combatSelections.raiseShadowId
                 );
                 assert(selectedRaise, 'Select a shadow to raise');
                 shadowArgs = { shadowId: selectedRaise.shadowId, count: selectedRaise.nextCount };
-            } else if (combatSelections.tansy === 'unfuse_shadow') {
+            } else if (!tansyDown && combatSelections.tansy === 'unfuse_shadow') {
                 assert(combatSelections.unfuseShadowId, 'Select an active shadow to unfuse');
                 shadowArgs = { shadowId: combatSelections.unfuseShadowId, count: 1 };
             }

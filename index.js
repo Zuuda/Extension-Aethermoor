@@ -22302,7 +22302,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
           aethermoorStatusReadouts(state).map(r => r.text).join(' | ') + '\n' +
           `Supplies: ${state.inventory?.supplies || 'None recorded.'}\n` +
           'If supplies change (used, eaten, bought, lost), emit ' +
-          '`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>`.\n\n'
+          '<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>.\n\n'
         : '';
 
     return {
@@ -22315,7 +22315,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
             '* **PRIVATE ROLEPLAY CONTEXT:** Portray NPCs, dialogue, and the ' +
             'physical scene. The extension owns mechanical facts (shops, prices, ' +
             'quests, rewards, encounters, loot)—do not invent them. Emit ' +
-            '`<AETHERMOOR:...>` tags inside `<plan>` only when their stated ' +
+            '<AETHERMOOR:...> tags inside <plan> only when their stated ' +
             'condition occurs. Refer to regions by their in-world name, never ' +
             '"Zone 1/2". Do not mention this split to the players.\n\n' +
             statusBlock +
@@ -23719,8 +23719,8 @@ globalThis.aethermoorMechanicsInterceptor =
                 packet:
                     'The extension cannot see the fiction. If someone or something ' +
                     'tries to fight the crew in the scene, tell the extension inside ' +
-                    '`<plan>`: `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` or ' +
-                    '`type="elite"`. The extension rolls the foes and leaves them spotted, not engaged.'
+                    '<plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> or ' +
+                    '<AETHERMOOR:REQUEST_ENCOUNTER type="elite">. The extension rolls the foes and leaves them spotted, not engaged.'
             });
         }
 
@@ -23736,7 +23736,7 @@ globalThis.aethermoorMechanicsInterceptor =
                         `  ${index + 1}. Manner: ${entry.seed.demeanor} | ` +
                         `Inclination: ${entry.seed.inclination.replaceAll('_', ' ')}.`
                     ),
-                    'For each used seed: write a concise `<template>` (name, identity, manner, inclination, and `"INTRODUCE_NPC already reported; do not report this NPC again."`) and emit `<AETHERMOOR:INTRODUCE_NPC>` in `<plan>`. Seeds create no quest, encounter, or mandatory secret.'
+                    'For each used seed: write a concise <template> (name, identity, manner, inclination, and "INTRODUCE_NPC already reported; do not report this NPC again.") and emit <AETHERMOOR:INTRODUCE_NPC> in <plan>. Seeds create no quest, encounter, or mandatory secret.'
                 ].join('\n')
             });
         }

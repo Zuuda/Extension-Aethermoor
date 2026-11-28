@@ -446,13 +446,18 @@ function applyOnwardOptionToNextZone(state, fromZoneNumber, option) {
 function ensureOnwardOptions(state, zoneNumber) {
     const zoneRecord = state.world?.zones?.[zoneNumber];
     if (!zoneRecord) return false;
+
+    const nextZone = state.world.zones?.[zoneNumber + 1];
     if (Array.isArray(zoneRecord.onwardOptions) && zoneRecord.onwardOptions.length === 3) {
+        if (!zoneRecord.chosenOnwardId && (!nextZone || nextZone.visited !== true)) {
+            applyOnwardOptionToNextZone(state, zoneNumber, zoneRecord.onwardOptions[0]);
+            return true;
+        }
         return false;
     }
 
     zoneRecord.onwardOptions = buildOnwardOptions(state.world, zoneNumber);
 
-    const nextZone = state.world.zones?.[zoneNumber + 1];
     if (!nextZone || nextZone.visited !== true) {
         applyOnwardOptionToNextZone(state, zoneNumber, zoneRecord.onwardOptions[0]);
     }
@@ -541,8 +546,12 @@ function resolveWorldAction(test) {
         settlementName: null,
         swerved: true
     };
-
     currentZone.onwardOptions[slotIndex] = swerved;
+    const currentZoneNames = state.cosmeticStockNames?.[state.zone];
+    if (currentZoneNames) {
+        delete currentZoneNames[`onward:${slotIndex + 1}:region`];
+        delete currentZoneNames[`onward:${slotIndex + 1}:settlement`];
+    }
     applyOnwardOptionToNextZone(state, state.zone, swerved);
 
     return {

@@ -296,6 +296,9 @@ function buildOnwardOptions(world, fromZoneNumber) {
 
     const frontierProfile = candidates[0];
     const usedFlavors = new Set(['frontier']);
+    if (fromZone.flavor?.id) {
+        usedFlavors.add(fromZone.flavor.id);
+    }
     const options = [{
         id: `onward-z${fromZoneNumber}-1`,
         direction: dirs[0],
@@ -306,7 +309,9 @@ function buildOnwardOptions(world, fromZoneNumber) {
         flavorHook: WORLD_FLAVORS.frontier.hook,
         rumor: WORLD_FLAVORS.frontier.rumor,
         transitBridge: null,
-        customPitch: null
+        customPitch: null,
+        regionName: null,
+        settlementName: null
     }];
 
     for (let slot = 1; slot <= 2; slot++) {
@@ -334,7 +339,9 @@ function buildOnwardOptions(world, fromZoneNumber) {
             flavorHook: chosen.hook,
             rumor: chosen.rumor,
             transitBridge: chosen.transitBridge || null,
-            customPitch: null
+            customPitch: null,
+            regionName: null,
+            settlementName: null
         });
     }
 
@@ -362,18 +369,24 @@ function applyOnwardOptionToNextZone(state, fromZoneNumber, option) {
 
     const placeholderRegion = `Uncharted ${geo.label}`;
     const placeholderSettlement = `Uncharted ${geo.label} settlement`;
+    const namedRegion = typeof option.regionName === 'string' && option.regionName.trim().length > 0
+        ? option.regionName.trim()
+        : null;
+    const namedSettlement = typeof option.settlementName === 'string' && option.settlementName.trim().length > 0
+        ? option.settlementName.trim()
+        : null;
+    const roadChanged =
+        previous.chosenOnwardId !== option.id ||
+        existingZone?.geography?.profile !== option.profile ||
+        existingZone?.flavor?.id !== flavor.id;
 
     world.zones[nextNumber] = {
         id: `zone-${nextNumber}`,
         number: nextNumber,
-        name: existingZone?.nameSource === 'established'
-            ? existingZone.name
-            : placeholderRegion,
+        name: namedRegion || placeholderRegion,
         levelRange: [5 * nextNumber - 4, 5 * nextNumber],
         primarySettlementId: settlementId,
-        nameSource: existingZone?.nameSource === 'established'
-            ? 'established'
-            : 'pending_arrival',
+        nameSource: namedRegion ? 'established' : 'pending_arrival',
         visited: false,
         regionStart:
             previous?.geography?.profile === option.profile
@@ -397,24 +410,23 @@ function applyOnwardOptionToNextZone(state, fromZoneNumber, option) {
         }
     };
 
+    const nextSettlementLabel = namedSettlement || placeholderSettlement;
     if (!existingSettlement) {
         world.settlements[settlementId] = {
             id: settlementId,
             zone: nextNumber,
             locationId,
-            label: placeholderSettlement,
+            label: nextSettlementLabel,
             primary: true,
-            nameEstablished: false,
+            nameEstablished: Boolean(namedSettlement),
             reputationKey: settlementId
         };
-    } else if (existingSettlement.nameEstablished !== true) {
-        existingSettlement.label = placeholderSettlement;
+    } else {
+        existingSettlement.label = nextSettlementLabel;
+        existingSettlement.nameEstablished = Boolean(namedSettlement);
     }
 
-    if (
-        state.places?.[locationId] &&
-        world.settlements[settlementId].nameEstablished !== true
-    ) {
+    if (state.places?.[locationId]) {
         state.places[locationId].label =
             world.settlements[settlementId].label;
     }
@@ -423,8 +435,8 @@ function applyOnwardOptionToNextZone(state, fromZoneNumber, option) {
     const repKey = world.settlements[settlementId].reputationKey;
     state.reputation[repKey] ||= { tier: 'Unknown', steps: 0 };
 
-    // Discard pre-warmed stock names if the player cancels and switches onward roads.
-    if (state.cosmeticStockNames?.[nextNumber]) {
+    // Discard pre-warmed stock names only when switching to a different onward road.
+    if (roadChanged && state.cosmeticStockNames?.[nextNumber]) {
         delete state.cosmeticStockNames[nextNumber];
     }
 
@@ -525,6 +537,8 @@ function resolveWorldAction(test) {
         rumor: customPitch || flavor.rumor,
         transitBridge: flavor.transitBridge || null,
         customPitch,
+        regionName: null,
+        settlementName: null,
         swerved: true
     };
 
@@ -10497,6 +10511,45 @@ function resolveCurrencyAction(test) {
     };
 }
 
+function resolveSuppliesAction(test) {
+    assert(test.state && typeof test.state === 'object', 'Supplies action requires saved state');
+    assert(typeof test.supplies === 'string', 'Supplies update requires a string');
+
+    const state = clone(test.state);
+    state.inventory ||= {};
+
+    const cleaned = test.supplies
+        .replace(/[\r\n]+/g, ', ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, 600);
+
+    const previous = typeof state.inventory.supplies === 'string'
+        ? state.inventory.supplies
+        : '';
+
+    if (cleaned === previous) {
+        return {
+            ok: true,
+            created: false,
+            action: 'update',
+            supplies: previous,
+            state
+        };
+    }
+
+    state.inventory.supplies = cleaned;
+
+    return {
+        ok: true,
+        created: true,
+        action: 'update',
+        supplies: cleaned,
+        state
+    };
+}
+
 /*
  * A healing bottle's ID includes its PURCHASE zone. Its healing and price
  * are fixed from that ID, never recalculated from the crew's current zone
@@ -11102,6 +11155,13 @@ function resolveZoneSpine(test) {
         chapterCount
     };
 
+    if (
+        !Array.isArray(zoneRecord.onwardOptions) ||
+        zoneRecord.onwardOptions.length !== 3
+    ) {
+        zoneRecord.onwardOptions = buildOnwardOptions(state.world, targetZone);
+    }
+
     return {
         ok: true,
         created: true,
@@ -11510,6 +11570,32 @@ function stockNamingEntries(state, targetZone = state.zone) {
         });
     }
 
+    const nextZoneRecord = state.world?.zones?.[targetZone + 1];
+    if (
+        Array.isArray(zoneRecord?.onwardOptions) &&
+        nextZoneRecord?.visited !== true
+    ) {
+        zoneRecord.onwardOptions.forEach((option, index) => {
+            const slot = index + 1;
+            if (!option.regionName) {
+                worldEntries.push({
+                    key: `onward:${slot}:region`,
+                    description:
+                        `evocative region name for the ${option.direction} onward road ` +
+                        `(${option.geographyLabel} · ${option.flavorLabel})`
+                });
+            }
+            if (!option.settlementName) {
+                worldEntries.push({
+                    key: `onward:${slot}:settlement`,
+                    description:
+                        `evocative main settlement name for the ${option.direction} onward road ` +
+                        `(${option.geographyLabel} · ${option.flavorLabel})`
+                });
+            }
+        });
+    }
+
     const gear = resolveVendorAction({
         action: 'stock',
         zone: targetZone,
@@ -11673,6 +11759,36 @@ function resolveStockNames(test) {
             }
             if (state.currentJourney?.destinationId === knownInstance.entranceId) {
                 state.currentJourney.destinationLabel = instanceName;
+            }
+        }
+    }
+
+    if (Array.isArray(zoneRecord?.onwardOptions)) {
+        let updatedOnward = false;
+        zoneRecord.onwardOptions.forEach((option, index) => {
+            const slot = index + 1;
+            const regionKey = `onward:${slot}:region`;
+            const settlementKey = `onward:${slot}:settlement`;
+            if (typeof names[regionKey] === 'string') {
+                option.regionName = names[regionKey].trim();
+                updatedOnward = true;
+            }
+            if (typeof names[settlementKey] === 'string') {
+                option.settlementName = names[settlementKey].trim();
+                updatedOnward = true;
+            }
+        });
+
+        if (
+            updatedOnward &&
+            targetZone === state.zone &&
+            state.world?.zones?.[targetZone + 1]?.visited !== true
+        ) {
+            const chosen = zoneRecord.onwardOptions.find(
+                entry => entry.id === zoneRecord.chosenOnwardId
+            ) || zoneRecord.onwardOptions[0];
+            if (chosen) {
+                applyOnwardOptionToNextZone(state, targetZone, chosen);
             }
         }
     }
@@ -12653,7 +12769,7 @@ function resolvePreparedNpcSeeds(test) {
     if (test.action === 'prepare_npc_seeds') {
         let created = false;
 
-        while (state.pendingNpcSeeds.length < 4) {
+        while (state.pendingNpcSeeds.length < 2) {
             const id = `prepared-npc-${state.nextNpcSeedNumber++}`;
             const rolled = resolveSocialSeed({
                 state,
@@ -12867,6 +12983,9 @@ function resolveBatch(args) {
                     break;
                 case 'currency':
                     result = resolveCurrencyAction(test);
+                    break;
+                case 'supplies':
+                    result = resolveSuppliesAction(test);
                     break;
                 case 'consumable':
                     result = resolveConsumableAction(test);
@@ -13393,7 +13512,8 @@ function createInitialCampaignState() {
             consumables: [],
             bagReserves: [],
             activeTradeListings: [],
-            curios: []
+            curios: [],
+            supplies: ''
         },
         encounter: null,
         activeQuest: null,
@@ -14118,22 +14238,38 @@ function sidequestSpineGuidance(quest, state) {
 
     if (!spine?.established) return [];
 
+    const msqCompleted =
+        state?.world?.zones?.[zone]?.msq?.status === 'completed';
+
     if (quest.spineTieIn === 'fallout') {
-        return [
-            `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s ` +
-                `open tension ("${spine.publicTension}") and active factions ` +
-                `(${spine.keyFactions.join(', ')}) — e.g. collateral fallout, ` +
-                'pressured workers, or local friction. Do NOT resolve the ' +
-                'region’s main conflict or expose hidden conspiracies.'
-        ];
+        return msqCompleted
+            ? [
+                `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the ` +
+                    `aftermath of defeating ${spine.bossConcept} and breaking ` +
+                    `"${spine.publicTension}" — e.g. cleanup, power-vacuum ` +
+                    `friction, or weakened remnants among ${spine.keyFactions.join(', ')}.`
+            ]
+            : [
+                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s ` +
+                    `open tension ("${spine.publicTension}") and active factions ` +
+                    `(${spine.keyFactions.join(', ')}) — e.g. collateral fallout, ` +
+                    'pressured workers, or local friction. Do NOT resolve the ' +
+                    'region’s main conflict or expose hidden conspiracies.'
+            ];
     }
 
     if (quest.spineTieIn === 'ripple') {
-        return [
-            `ZONE SPINE TIE-IN (COLLATERAL RIPPLE): You may link this ` +
-                `wilderness lead as a loose side-effect of "${spine.publicTension}", ` +
-                'without turning it into a main-plot MacGuffin.'
-        ];
+        return msqCompleted
+            ? [
+                `ZONE SPINE TIE-IN (AFTERMATH RIPPLE): You may frame this ` +
+                    `wilderness lead as lingering fallout from the defeated crisis ` +
+                    `("${spine.publicTension}").`
+            ]
+            : [
+                `ZONE SPINE TIE-IN (COLLATERAL RIPPLE): You may link this ` +
+                    `wilderness lead as a loose side-effect of "${spine.publicTension}", ` +
+                    'without turning it into a main-plot MacGuffin.'
+            ];
     }
 
     return [
@@ -15164,6 +15300,7 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'investigate_sign' ||
                 oneCase.kind === 'instance' ||
                 oneCase.kind === 'encounter_request' ||
+                oneCase.kind === 'supplies' ||
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
                 oneCase.kind === 'msq' ||
@@ -17903,6 +18040,33 @@ async function renderInventoryTab(host) {
     );
     host.appendChild(purseSection);
 
+    const suppliesInput = el('textarea', {
+        rows: 2,
+        className: 'text_pole',
+        value: typeof inventory.supplies === 'string' ? inventory.supplies : '',
+        placeholder: 'e.g. 2 bedrolls, 50ft rope, 2 canteens, 9 lbs cured meat'
+    });
+    const saveSuppliesButton = makeAethermoorAction('Save Supplies', 'world', async () => {
+        saveSuppliesButton.disabled = true;
+        try {
+            await runAethermoorPanelCase(
+                host,
+                'inventory',
+                { name: 'manual_supplies_update', kind: 'supplies', supplies: suppliesInput.value },
+                'Supplies saved.'
+            );
+        } finally {
+            saveSuppliesButton.disabled = false;
+        }
+    });
+    const suppliesSection = makeAethermoorSection(
+        'CAMPING GEAR & SUPPLIES',
+        'Diegetic supplies shared with the GM in every handoff.',
+        'world'
+    );
+    suppliesSection.append(suppliesInput, saveSuppliesButton);
+    host.appendChild(suppliesSection);
+
     const potionSection = makeAethermoorSection(
         'POTIONS & TONICS',
         'Saved consumables available outside combat.',
@@ -19824,6 +19988,9 @@ async function renderWorldTab(host) {
 
             for (const option of onwardOptions) {
                 const isSelected = option.id === activeId;
+                const namedPlace = option.regionName && option.settlementName
+                    ? `${option.regionName} / ${option.settlementName}`
+                    : option.regionName || option.settlementName || null;
                 onward.appendChild(el('button', {
                     type: 'button',
                     className: 'aethermoor-trade-option',
@@ -19836,13 +20003,13 @@ async function renderWorldTab(host) {
                             host,
                             'world',
                             { name: 'select_onward_road', kind: 'world', action: 'select_onward', optionId: option.id },
-                            `Selected ${option.direction} Road (${option.flavorLabel}).`
+                            `Selected ${option.direction} Road (${namedPlace || option.flavorLabel}).`
                         );
                     }
                 },
                     el('div', {
                         className: 'aethermoor-vendor-name',
-                        text: `${option.direction} Road · ${option.flavorLabel}${isSelected ? ' [SELECTED]' : ''}${option.swerved ? ' · SWERVED' : ''}`
+                        text: `${option.direction} Road${namedPlace ? ` · ${namedPlace}` : ''} · ${option.flavorLabel}${isSelected ? ' [SELECTED]' : ''}${option.swerved ? ' · SWERVED' : ''}`
                     }),
                     el('div', {
                         className: 'aethermoor-vendor-detail',
@@ -19857,9 +20024,13 @@ async function renderWorldTab(host) {
             }
 
             const activeOption = onwardOptions.find(entry => entry.id === activeId) || onwardOptions[0];
+            const activeTargetLabel =
+                activeOption.settlementName ||
+                activeOption.regionName ||
+                activeOption.flavorLabel;
             addTravelAction(
                 onward,
-                `Travel ${activeOption.direction} · ${activeOption.flavorLabel} (z${nextZone.number})`,
+                `Travel ${activeOption.direction} · ${activeTargetLabel} (z${nextZone.number})`,
                 nextSettlement.locationId
             );
 
@@ -22111,11 +22282,19 @@ function getPendingAethermoorHandoffs() {
     };
 }
 
-function makeAethermoorHandoffMessage(entries) {
+function makeAethermoorHandoffMessage(entries, state = null) {
     const packets = entries.map(entry =>
         `* **${entry.type.toUpperCase()}:**\n` +
         entry.packet
     );
+
+    const statusBlock = state?.crew
+        ? '* **CREW STATUS:**\n' +
+          aethermoorStatusReadouts(state).map(r => r.text).join(' | ') + '\n' +
+          `Supplies: ${state.inventory?.supplies || 'None recorded.'}\n` +
+          'If supplies change (used, eaten, bought, lost), emit ' +
+          '`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>`.\n\n'
+        : '';
 
     return {
         is_user: false,
@@ -22124,20 +22303,15 @@ function makeAethermoorHandoffMessage(entries) {
         send_date: Date.now(),
         mes:
             `${AETHERMOOR_HANDOFF_MARKER}\n` +
-            '* **PRIVATE ROLEPLAY CONTEXT:** As the Narrator portray NPCs, ' +
-            'dialogue, and the physical scene. A SillyTavern Aethermoor extension ' +
-            'handles mechanical facts: shop stock, prices, quests and rewards, ' +
-            'encounters, and loot. Do not invent them before the extension supplies ' +
-            'them. Commands below notify the extension of events; they are not ' +
-            'dialogue or story prose. Use a command inside <plan> only when its ' +
-            'stated condition occurs. Saved extension results are authoritative. ' +
-            'Narrate their visible consequences without changing them. Always refer ' +
-            'to regions by their in-world name; never call them "Zone 1" or "Zone 2" ' +
-            'in prose or character dialogue. Do not explain this division of ' +
-            'responsibility to the players.\n\n' +
+            '* **PRIVATE ROLEPLAY CONTEXT:** Portray NPCs, dialogue, and the ' +
+            'physical scene. The extension owns mechanical facts (shops, prices, ' +
+            'quests, rewards, encounters, loot)—do not invent them. Emit ' +
+            '`<AETHERMOOR:...>` tags inside `<plan>` only when their stated ' +
+            'condition occurs. Refer to regions by their in-world name, never ' +
+            '"Zone 1/2". Do not mention this split to the players.\n\n' +
+            statusBlock +
             packets.join('\n\n') +
             `\n${AETHERMOOR_HANDOFF_MARKER}`
-
     };
 }
 
@@ -22373,7 +22547,6 @@ function extractAethermoorQuestEvents(text) {
                 encounterType: match[1]
             });
         }
-
         const breadcrumbPattern =
             /<AETHERMOOR:FOLLOW_BREADCRUMB\s+id=["']?([A-Za-z0-9._:-]+)["']?\s*\/?>/g;
 
@@ -22381,6 +22554,16 @@ function extractAethermoorQuestEvents(text) {
             events.push({
                 event: 'follow_breadcrumb',
                 breadcrumbId: match[1]
+            });
+        }
+
+        const suppliesPattern =
+            /<AETHERMOOR:SUPPLIES>([\s\S]*?)<\/AETHERMOOR:SUPPLIES>/g;
+
+        for (const match of plan[1].matchAll(suppliesPattern)) {
+            events.push({
+                event: 'supplies',
+                supplies: match[1].trim()
             });
         }
     }
@@ -22475,6 +22658,24 @@ async function processAethermoorAssistantEvents(data) {
                         action: 'request',
                         socialId: messageId,
                         encounterType: event.encounterType
+                    }]
+                });
+
+                if (result?.results?.[0]?.result?.created === true) {
+                    const label = event.encounterType === 'elite'
+                        ? 'an Elite'
+                        : 'a Normal Pack';
+                    globalThis.toastr?.info(
+                        `GM triggered ${label} encounter (spotted).`,
+                        'Aethermoor'
+                    );
+                }
+            } else if (event.event === 'supplies') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_supplies_update',
+                        kind: 'supplies',
+                        supplies: event.supplies
                     }]
                 });
             } else if (event.event === 'instance_theme') {
@@ -22742,18 +22943,24 @@ function onwardRoadsContextPacket(state) {
         return null;
     }
 
+    const anyUnnamed = options.some(o => !o.regionName || !o.settlementName);
+
     return [
-        `PRIVATE ROADS OUT OF ${zoneDisplayName(state, state.zone).toUpperCase()} — do not recite.`,
-        'If the crew asks locals, carters, or tavern Immortals about roads onward, ' +
-            'reference these exact 3 routes (do NOT invent proper region or settlement ' +
-            'names yet; those are named only upon arrival):',
-        ...options.map(option =>
-            `- ${option.direction} Road (${option.geographyLabel} · ${option.flavorLabel}): ` +
-            `${option.rumor}` +
-            (option.transitBridge
-                ? ` Reached via ${option.transitBridge}.`
-                : '')
-        )
+        `Roads out of ${zoneDisplayName(state, state.zone)} (optional flavor for Immortal/traveler chatter or if the crew asks` +
+            (anyUnnamed ? '; unnamed routes are named via STOCK_NAMES' : '') +
+            '):',
+        ...options.map(option => {
+            const namedPlace = option.regionName && option.settlementName
+                ? ` — ${option.regionName} / ${option.settlementName}`
+                : option.regionName
+                    ? ` — ${option.regionName}`
+                    : '';
+            return (
+                `- ${option.direction}${namedPlace} (${option.geographyLabel} · ${option.flavorLabel}): ` +
+                `${option.rumor}` +
+                (option.transitBridge ? ` Via ${option.transitBridge}.` : '')
+            );
+        })
     ].join('\n');
 }
 
@@ -22790,12 +22997,8 @@ function settlementWorkContextPacket(state, settlement) {
     );
 
     if (!pending) {
-        return [
-            `PRIVATE LOCAL OPPORTUNITY — ${settlement.label}.`,
-            'No local work offer is saved for this reply. If asked for ' +
-                'jobs, NPCs have no specific paid opening to offer or ' +
-                'recommend right now nor do they know of anyone who might have something to offer.'
-        ].join('\n');
+        return `${settlement.label}: No local work offer is saved for this reply. ` +
+            'If asked for jobs, NPCs have no paid openings or leads to recommend right now.';
     }
 
     const quest = pending.pendingQuest;
@@ -23504,44 +23707,27 @@ globalThis.aethermoorMechanicsInterceptor =
             entries.push({
                 id: 'narrative-encounter-request-context',
                 type: 'narrative_encounter_request',
-                packet: [
-                    'All combat is handled by the SillyTavern extension.',
-                    'If this scene genuinely calls for opponents, choose ONE:',
-                    '- Normal pack: <plan><AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"></plan>',
-                    '- Elite: <plan><AETHERMOOR:REQUEST_ENCOUNTER type="elite"></plan>',
-                    'The extension chooses the opponents and leaves them spotted, NOT engaged.',
-                    'Do not begin combat or choose the roster, stats, or rewards.'
-                ].join('\n')
+                packet:
+                    'The extension cannot see the fiction. If someone or something ' +
+                    'tries to fight the crew in the scene, tell the extension inside ' +
+                    '`<plan>`: `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` or ' +
+                    '`type="elite"`. The extension rolls the foes and leaves them spotted, not engaged.'
             });
-
         }
 
-        if (contextState) {
-            const seeds = contextState.pendingNpcSeeds || [];
+        if (contextState && contextState.encounter?.status !== 'active') {
+            const seeds = (contextState.pendingNpcSeeds || []).slice(0, 2);
 
             entries.push({
                 id: 'npc-introduction-context',
                 type: 'npc_introduction_context',
                 packet: [
-                    'PRIVATE NAMED NPC SEEDS — use now; do not recite:',
+                    'Seeds for NEWLY NAMED NPCs interacting with the crew (use in order; skip passersby, prior NPCs, or seeded travelers):',
                     ...seeds.map((entry, index) =>
-                        `  ${index + 1}. First-meeting manner: ` +
-                        `${entry.seed.demeanor}; private inclination: ` +
-                        `${entry.seed.inclination.replaceAll('_', ' ')}.`
+                        `  ${index + 1}. Manner: ${entry.seed.demeanor} | ` +
+                        `Inclination: ${entry.seed.inclination.replaceAll('_', ' ')}.`
                     ),
-                    'Follow these rules:',
-                    '1. Use seeds IN ORDER, only for NEWLY NAMED NPCs ' +
-                        'directly interacting with the crew. Do not use ' +
-                        'one for a nameless passerby, previously introduced ' +
-                        'NPC, or already seeded traveler.',
-                    '2. For EACH new named NPC, immediately write one concise ' +
-                        '<template> with their name, identity, first-meeting ' +
-                        'manner, private inclination, and this exact sentence: ' +
-                        '"INTRODUCE_NPC already reported; do not report this NPC again."',
-                    '3. Emit ONE <AETHERMOOR:INTRODUCE_NPC> inside <plan> ' +
-                        'for EACH such NPC, in the same order.',
-                        'Do not wait for another profile handoff. Seeds ' +
-                        'create no quest, reward, encounter, or mandatory secret.'
+                    'For each used seed: write a concise `<template>` (name, identity, manner, inclination, and `"INTRODUCE_NPC already reported; do not report this NPC again."`) and emit `<AETHERMOOR:INTRODUCE_NPC>` in `<plan>`. Seeds create no quest, encounter, or mandatory secret.'
                 ].join('\n')
             });
         }
@@ -23655,14 +23841,25 @@ globalThis.aethermoorMechanicsInterceptor =
                 const currentSpine = currentZoneRecord?.spine;
 
                 if (currentSpine?.established === true) {
+                    const msqCompleted =
+                        currentZoneRecord?.msq?.status === 'completed';
+
                     entries.push({
                         id: `zone-spine-ambient-${contextState.zone}`,
                         type: 'zone_spine_context',
-                        packet: [
-                            `PRIVATE REGIONAL ATMOSPHERE — ${zoneDisplayName(contextState, contextState.zone)} (do not recite).`,
-                            `Open local tension: ${currentSpine.publicTension}`,
-                            `Active factions: ${currentSpine.keyFactions.join(', ')}.`
-                        ].join('\n')
+                        packet: msqCompleted
+                            ? [
+                                `${zoneDisplayName(contextState, contextState.zone)} (Aftermath): ` +
+                                    `The main crisis—${currentSpine.publicTension}—was broken ` +
+                                    `when the crew defeated ${currentSpine.bossConcept}. ` +
+                                    'The defeated side has not vanished, but they are weakened, ' +
+                                    'laying low, or scrambling to regroup while the crew is still in town.',
+                                `Active factions: ${currentSpine.keyFactions.join(', ')}.`
+                            ].join('\n')
+                            : [
+                                `${zoneDisplayName(contextState, contextState.zone)} — Open tension: ${currentSpine.publicTension}`,
+                                `Active factions: ${currentSpine.keyFactions.join(', ')}.`
+                            ].join('\n')
                     });
                 }
 
@@ -23761,7 +23958,7 @@ globalThis.aethermoorMechanicsInterceptor =
 
         // The handoff is inserted for generation. Retain its exact object
         // and metadata reference so cleanup cannot affect another chat.
-        const message = makeAethermoorHandoffMessage(entries);
+        const message = makeAethermoorHandoffMessage(entries, contextState);
 
         recordNarrationDebug('handoff_injected', {
             handoffIds: entries.map(entry => entry.id),

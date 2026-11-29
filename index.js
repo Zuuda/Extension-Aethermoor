@@ -4927,15 +4927,11 @@ function resolveInstanceAction(test) {
             Boolean(instance.currentRoomId),
             'Enter this instance before leaving it'
         );
-        assert(
-            instance.currentRoomId === 'entrance' ||
-            instance.status === 'exhausted',
-            'Return to the entrance or clear the instance before leaving'
-        );
 
         exitedFromRoomId = instance.currentRoomId;
         instance.currentRoomId = null;
         state.activeInstanceId = null;
+
     } else {
         throw new Error(
             `Unsupported instance action: ${test.action}`

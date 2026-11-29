@@ -635,9 +635,12 @@ export function instanceNarrationPacket(result) {
 
         return [
             quickExit
-                ? 'The instance is cleared; the crew made their way back out ' +
-                    'to the surface (retracing the cleared halls or taking a ' +
-                    'side passage out).'
+                ? (result.status === 'exhausted'
+                    ? 'The instance is cleared; the crew made their way back out ' +
+                        'to the surface (retracing the cleared halls or taking a ' +
+                        'side passage out).'
+                    : 'The crew retraced their steps through the cleared rooms ' +
+                        'and exited the instance back to the surface.')
                 : 'The crew left the instance through its entrance.',
             'They are at the saved overland entrance; no travel segment ' +
                 'or random encounter was rolled.',

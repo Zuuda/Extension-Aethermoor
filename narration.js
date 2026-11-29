@@ -681,7 +681,7 @@ export function instanceNarrationPacket(result) {
                 '* **UNOPENED CHEST SPOTTED!** This chamber holds a sealed or hidden chest/container.',
                 ...(result.chest.obstacle
                     ? [
-                        `Environmental obstacle around the chest: ${result.chest.obstacle}. Stage this as a brief fictional complication for the crew to deal with.'
+                        `Environmental obstacle around the chest: ${result.chest.obstacle}. Stage this as a brief fictional complication for the crew to deal with.`
                     ]
                     : []),
                 'Do NOT open the chest or invent its contents yet. Wait for the player to open it in the fiction.'
@@ -752,8 +752,9 @@ export function travelNarrationPacket(result) {
         lines.push(
             '* **LANDMARK DISCOVERED!** The crew came across a memorable landmark, vista, Pre-Calamity monument, natural wonder, or local curiosity fitting the saved geography and regional flavor (bigger and more lasting than a minor passing vignette).',
             'Give the landmark an evocative name and weave a short blurb of local or Pre-Calamity lore around it. Do NOT add hidden loot, encounters, or quests.',
-            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. Display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs), replacing ONLY [Landmark Name] and [Short 1–2 sentence lore blurb]:',
+            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. Display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs), replacing ONLY [Landmark Name] and [Short 1–2 sentence lore blurb]:`,
             landmarkDiscoveredCardHtml(xp, result.state?.crew),
+
             ...(levelUps.length > 0
                 ? xpProgressNarrationLines(result.state?.crew, levelUps)
                 : [])
@@ -802,7 +803,7 @@ export function travelNarrationPacket(result) {
 
         if (journey.status === 'paused') {
             lines.push(
-                `The journey toward ${journey.destinationLabel} is paused by a spotted encounter. The crew has not reached the destination.',
+                `The journey toward ${journey.destinationLabel} is paused by a spotted encounter. The crew has not reached the destination.`,
                 'Do not narrate arrival. The crew must resolve or avoid the encounter before travel continues.'
             );
         } else {

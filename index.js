@@ -12803,7 +12803,9 @@ function makeAethermoorHandoffMessage(entries, state = null) {
             `${AETHERMOOR_HANDOFF_MARKER}\n` +
             '* **PRIVATE ROLEPLAY CONTEXT:** Portray NPCs, dialogue, and the ' +
             'physical scene. The extension owns mechanical facts (shops, prices, ' +
-            'quests, rewards, encounters, loot)—do not invent them. Emit ' +
+            'quests, rewards, encounters, loot)—do not invent them. Unless a ' +
+            'quest, job offer, or rumor appears in this handoff, NPCs have no ' +
+            'paid work, contracts, or leads to offer. Emit ' +
             '<AETHERMOOR:...> tags inside <plan> only when their stated ' +
             'condition occurs. Refer to regions by their in-world name, never ' +
             '"Zone 1/2". Do not mention this split to the players.\n\n' +

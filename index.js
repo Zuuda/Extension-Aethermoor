@@ -12749,7 +12749,7 @@ function aethermoorTechnicalMessage(chat) {
         /(?:^|\n)\s*(?:##\s*)?CODE COPY\s*:/i.test(text);
 }
 
-function getPendingAethermoorHandoffs() {
+function getPendingAethermoorHandoffs(userIndex = -1) {
     const context = getContext();
     const metadata = context.chatMetadata;
     const stored = metadata?.[AETHERMOOR_METADATA_KEY];
@@ -12761,9 +12761,31 @@ function getPendingAethermoorHandoffs() {
         };
     }
 
+    const queue = migrateAethermoorHandoffs(stored);
+    const snapshot = stored.lastTurnHandoff;
+
+    // If the user is swiping or regenerating the same turn, restore the
+    // locked handoff entries from metadata so a provider cutoff never loses them.
+    if (
+        userIndex >= 0 &&
+        snapshot?.userIndex === userIndex &&
+        Array.isArray(snapshot.entries) &&
+        snapshot.entries.length > 0
+    ) {
+        const seen = new Set(queue.map(entry => entry.id));
+        const restored = [
+            ...snapshot.entries.filter(entry => !seen.has(entry.id)),
+            ...queue
+        ];
+        return {
+            metadata,
+            entries: clone(restored)
+        };
+    }
+
     return {
         metadata,
-        entries: migrateAethermoorHandoffs(stored)
+        entries: queue
     };
 }
 
@@ -13801,8 +13823,9 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const pending = getPendingAethermoorHandoffs();
+        const pending = getPendingAethermoorHandoffs(lastUserIndex);
         const metadata = pending.metadata;
+        const persistentEntries = clone(pending.entries);
 
         // Remove obsolete queued copies of private scene instructions.
         const entries = pending.entries.filter(
@@ -14297,6 +14320,8 @@ globalThis.aethermoorMechanicsInterceptor =
             chat,
             message,
             metadata,
+            userIndex: lastUserIndex,
+            persistentEntries,
             ids: entries.map(entry => entry.id),
             pendingWorkReveals: entries
                 .map(entry => entry.pendingWorkReveal)
@@ -14334,6 +14359,34 @@ async function consumeAethermoorHandoff(injected) {
 
         const consumedIds = new Set(injected.ids);
         const queue = migrateAethermoorHandoffs(stored);
+
+        if (
+            Number.isInteger(injected.userIndex) &&
+            injected.userIndex >= 0 &&
+            Array.isArray(injected.persistentEntries) &&
+            injected.persistentEntries.length > 0
+        ) {
+            const existingSnap =
+                stored.lastTurnHandoff?.userIndex === injected.userIndex
+                    ? stored.lastTurnHandoff.entries || []
+                    : [];
+            const seenSnap = new Set(existingSnap.map(entry => entry.id));
+            stored.lastTurnHandoff = {
+                userIndex: injected.userIndex,
+                entries: [
+                    ...existingSnap,
+                    ...clone(injected.persistentEntries).filter(
+                        entry => !seenSnap.has(entry.id)
+                    )
+                ]
+            };
+        } else if (
+            Number.isInteger(injected.userIndex) &&
+            stored.lastTurnHandoff &&
+            stored.lastTurnHandoff.userIndex !== injected.userIndex
+        ) {
+            delete stored.lastTurnHandoff;
+        }
 
         stored.handoffQueue = queue.filter(
             entry => !consumedIds.has(entry.id)

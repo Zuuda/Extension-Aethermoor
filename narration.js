@@ -548,18 +548,11 @@ export function chestLootNarrationLines(cache) {
         const curio = cache.curio;
         const interestGuidance = {
             uninterested:
-                'LOCAL BUYER INTEREST (PRIVATE): Uninterested. Ordinary ' +
-                'shopkeepers treat it as common junk or clutter and will ' +
-                'NOT fawn over it; it is only worth modest pawn value ' +
-                'unless the crew specifically hunts down a niche buyer.',
+                'LOCAL BUYER INTEREST (PRIVATE): Uninterested. Ordinary shopkeepers treat it as common junk or clutter and will NOT fawn over it; it is only worth modest pawn value unless the crew specifically hunts down a niche buyer.',
             practical:
-                'LOCAL BUYER INTEREST (PRIVATE): Practical. A relevant ' +
-                'tradesman or pawnbroker recognizes modest workmanship ' +
-                'and will buy it without making a fuss.',
+                'LOCAL BUYER INTEREST (PRIVATE): Practical. A relevant tradesman or pawnbroker recognizes modest workmanship and will buy it without making a fuss.',
             collector:
-                'LOCAL BUYER INTEREST (PRIVATE): Collector interest. A ' +
-                'local scholar, jeweler, or antiquarian will genuinely ' +
-                'care about its origin and gladly buy it.'
+                'LOCAL BUYER INTEREST (PRIVATE): Collector interest. A local scholar, jeweler, or antiquarian will genuinely care about its origin and gladly buy it.'
         }[curio.buyerInterest];
 
         return [
@@ -568,9 +561,7 @@ export function chestLootNarrationLines(cache) {
             interestGuidance,
             'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
             acquiredItemsCardHtml([{ kind: 'curio', curio }]),
-            'Write a concise <template> note recording this curio’s name, ' +
-                'physical appearance, locked value, and private buyer-interest ' +
-                'attitude so future NPCs react consistently.'
+            'Write a concise <template> note recording this curio’s name, physical appearance, locked value, and private buyer-interest attitude so future NPCs react consistently.'
         ];
     }
 
@@ -616,9 +607,7 @@ export function instanceChestNarrationPacket(result) {
     return [
         '* **INSTANCE CHEST OPENED!**',
         `Location: ${result.instanceLabel} — ${result.roomLabel}.`,
-        'Portray the crew opening the chest and discovering the exact ' +
-            'contents below. The contents are ALREADY added to saved state. ' +
-            'Do not add extra coin, gear, traps, or combat.',
+        'Portray the crew opening the chest and discovering the exact contents below. The contents are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
         ...chestLootNarrationLines(result.loot),
         ...trinketLines,
         ...(result.status === 'exhausted'
@@ -636,14 +625,10 @@ export function instanceNarrationPacket(result) {
         return [
             quickExit
                 ? (result.status === 'exhausted'
-                    ? 'The instance is cleared; the crew made their way back out ' +
-                        'to the surface (retracing the cleared halls or taking a ' +
-                        'side passage out).'
-                    : 'The crew retraced their steps through the cleared rooms ' +
-                        'and exited the instance back to the surface.')
+                    ? 'The instance is cleared; the crew made their way back out to the surface (retracing the cleared halls or taking a side passage out).'
+                    : 'The crew retraced their steps through the cleared rooms and exited the instance back to the surface.')
                 : 'The crew left the instance through its entrance.',
-            'They are at the saved overland entrance; no travel segment ' +
-                'or random encounter was rolled.',
+            'They are at the saved overland entrance; no travel segment or random encounter was rolled.',
             'Previously visited rooms and room threats remain saved.'
         ].join('\n');
     }
@@ -661,18 +646,15 @@ export function instanceNarrationPacket(result) {
             : []),
         result.firstVisit
             ? 'This is the first visit to this room.'
-            : 'This room was already visited. Do not treat this revisit ' +
-                'as a new discovery or reward roll.'
+            : 'This room was already visited. Do not treat this revisit as a new discovery or reward roll.'
     ];
 
     if (result.encounter) {
         lines.push(
             `The room contains its saved ${result.encounter.type} threat.`,
             `Encounter ${result.encounter.id} is spotted, not engaged.`,
-            'Describe signs of the threat and leave engagement, avoidance, ' +
-                'or retreat to the protagonists.',
-            'Do not create another encounter if the protagonists return ' +
-                'to this room.'
+            'Describe signs of the threat and leave engagement, avoidance, or retreat to the protagonists.',
+            'Do not create another encounter if the protagonists return to this room.'
         );
     } else if (result.roomThreatStatus === 'cleared') {
         lines.push(
@@ -681,18 +663,11 @@ export function instanceNarrationPacket(result) {
         );
     } else if (result.roomFeature === 'lore' && result.firstVisit) {
         lines.push(
-            'This dead-end side room has no combat threat. It holds a quiet ' +
-                'narrative scrap of local or Pre-Calamity lore (e.g., an ' +
-                'inscription, weathered mural, forgotten ledger, or architectural ' +
-                'clue). Purely narrative world-building—no mechanical loot, XP, ' +
-                'or quest.'
+            'This dead-end side room has no combat threat. It holds a quiet narrative scrap of local or Pre-Calamity lore (e.g., an inscription, weathered mural, forgotten ledger, or architectural clue). Purely narrative world-building—no mechanical loot, XP, or quest.'
         );
     } else if (result.roomFeature === 'scenic' && result.firstVisit) {
         lines.push(
-            'This dead-end side room has no combat threat. Portray it as a ' +
-                'memorable scenic or liminal pocket (ecological reclamation, ' +
-                'still water, striking ruins, or quiet atmosphere). No mechanical ' +
-                'loot, XP, or quest.'
+            'This dead-end side room has no combat threat. Portray it as a memorable scenic or liminal pocket (ecological reclamation, still water, striking ruins, or quiet atmosphere). No mechanical loot, XP, or quest.'
         );
     } else {
         lines.push(
@@ -703,16 +678,13 @@ export function instanceNarrationPacket(result) {
     if (result.chest) {
         if (!result.chest.opened) {
             lines.push(
-                '* **UNOPENED CHEST SPOTTED!** This chamber holds a sealed ' +
-                    'or hidden chest/container.',
+                '* **UNOPENED CHEST SPOTTED!** This chamber holds a sealed or hidden chest/container.',
                 ...(result.chest.obstacle
                     ? [
-                        `Environmental obstacle around the chest: ${result.chest.obstacle}. ` +
-                            'Stage this as a brief fictional complication for the crew to deal with.'
+                        `Environmental obstacle around the chest: ${result.chest.obstacle}. Stage this as a brief fictional complication for the crew to deal with.'
                     ]
                     : []),
-                'Do NOT open the chest or invent its contents yet. Wait for ' +
-                    'the player to open it in the fiction.'
+                'Do NOT open the chest or invent its contents yet. Wait for the player to open it in the fiction.'
             );
         } else {
             lines.push(
@@ -730,11 +702,9 @@ export function instanceNarrationPacket(result) {
             ).join(', ') || 'none'
         }.`,
         result.status === 'exhausted'
-            ? 'All required instance content has been cleared. The ' +
-                'instance is exhausted.'
+            ? 'All required instance content has been cleared. The instance is exhausted.'
             : 'Other instance content may remain unresolved.',
-        'Describe only architecture, atmosphere, and the engine-established ' +
-            'threat or chest. Do not add extra loot, quests, bosses, or rewards.'
+        'Describe only architecture, atmosphere, and the engine-established threat or chest. Do not add extra loot, quests, bosses, or rewards.'
     );
 
     return lines.join('\n');
@@ -752,22 +722,14 @@ export function travelNarrationPacket(result) {
         );
     } else if (result.event === 'passing_vignette') {
         lines.push(
-            'PASSING VIGNETTE — weave one brief, zero-mechanics living-world ' +
-                'moment into this stretch for the crew to notice or react to ' +
-                '(fits the current scene, region, or companions — e.g. passing ' +
-                'locals or Immortals, weather or terrain quirk, weasel antics, ' +
-                'or a Pre-Calamity detail).',
-            'Keep it purely diegetic: do NOT start combat, grant loot or silver, ' +
-                'offer a quest, or invent a rumor destination.'
+            'PASSING VIGNETTE — weave one brief, zero-mechanics living-world moment into this stretch for the crew to notice or react to (fits the current scene, region, or companions — e.g. passing locals or Immortals, weather or terrain quirk, weasel antics, or a Pre-Calamity detail).',
+            'Keep it purely diegetic: do NOT start combat, grant loot or silver, offer a quest, or invent a rumor destination.'
         );
     } else if (result.event === 'hidden_cache' && result.cache) {
         lines.push(
-            '* **HIDDEN CACHE FOUND!** Tansy’s shadow-weasels sniffed out ' +
-                'a hidden stash, buried box, or tucked-away cache along the route.',
-            'Portray the weasels alerting Tansy and the crew recovering ' +
-                'the cache. Dress the hiding spot to fit the saved geography.',
-            'The contents below are ALREADY added to saved state. Do not ' +
-                'add extra coin, gear, traps, or combat.',
+            '* **HIDDEN CACHE FOUND!** Tansy’s shadow-weasels sniffed out a hidden stash, buried box, or tucked-away cache along the route.',
+            'Portray the weasels alerting Tansy and the crew recovering the cache. Dress the hiding spot to fit the saved geography.',
+            'The contents below are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
             ...chestLootNarrationLines(result.cache)
         );
     } else if (result.event === 'hidden_instance' && result.hiddenInstance) {
@@ -775,15 +737,8 @@ export function travelNarrationPacket(result) {
         lines.push(
             '* **RARE HIDDEN INSTANCE DISCOVERED!**',
             site.atEntrance
-                ? 'Tansy’s shadow-weasels or the crew uncovered the concealed ' +
-                    'entrance to a rare, one-time hidden site right here ' +
-                    '(e.g., a collapsed smuggling tunnel, sealed Pre-Calamity ' +
-                    'cellar, forgotten vault, or hidden shrine). They are ' +
-                    'standing at its entrance and may enter or leave it for later.'
-                : 'Along the route, the crew spotted the concealed entrance to ' +
-                    'a rare, one-time hidden site tucked off the path. Its ' +
-                    'location is now recorded for a future visit while their ' +
-                    'current journey continues.',
+                ? 'Tansy’s shadow-weasels or the crew uncovered the concealed entrance to a rare, one-time hidden site right here (e.g., a collapsed smuggling tunnel, sealed Pre-Calamity cellar, forgotten vault, or hidden shrine). They are standing at its entrance and may enter or leave it for later.'
+                : 'Along the route, the crew spotted the concealed entrance to a rare, one-time hidden site tucked off the path. Its location is now recorded for a future visit while their current journey continues.',
             'Do NOT enter the site, start combat, or grant loot automatically.'
         );
     } else if (result.event === 'environmental_sign') {
@@ -795,17 +750,9 @@ export function travelNarrationPacket(result) {
         const { xp, levelUps = [] } = result.discovery;
 
         lines.push(
-            '* **LANDMARK DISCOVERED!** The crew came across a memorable ' +
-                'landmark, vista, Pre-Calamity monument, natural wonder, or ' +
-                'local curiosity fitting the saved geography and regional flavor ' +
-                '(bigger and more lasting than a minor passing vignette).',
-            'Give the landmark an evocative name and weave a short blurb of ' +
-                'local or Pre-Calamity lore around it. Do NOT add hidden loot, ' +
-                'encounters, or quests.',
-            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. ` +
-                'Display this exact System HTML card verbatim (visible to Q’tik ' +
-                'and Tansy, not ordinary NPCs), replacing ONLY [Landmark Name] ' +
-                'and [Short 1–2 sentence lore blurb]:',
+            '* **LANDMARK DISCOVERED!** The crew came across a memorable landmark, vista, Pre-Calamity monument, natural wonder, or local curiosity fitting the saved geography and regional flavor (bigger and more lasting than a minor passing vignette).',
+            'Give the landmark an evocative name and weave a short blurb of local or Pre-Calamity lore around it. Do NOT add hidden loot, encounters, or quests.',
+            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. Display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs), replacing ONLY [Landmark Name] and [Short 1–2 sentence lore blurb]:',
             landmarkDiscoveredCardHtml(xp, result.state?.crew),
             ...(levelUps.length > 0
                 ? xpProgressNarrationLines(result.state?.crew, levelUps)
@@ -825,21 +772,15 @@ export function travelNarrationPacket(result) {
                 result.social.sincerity ||
                 'not recorded'
             }.`,
-            'The manner is observable; the inclination is not. ' +
-            'Give any consequential hidden truth a plausible, ' +
-            'scene-specific one-line <template> precommit. ' +
-            'If the inclination is no_hidden_complication, do not invent a secret ' +
-            'or create a <template> merely to fill the profile.',
-            'This traveler has already been seeded. Do not report them ' +
-            'again with INTRODUCE_NPC if they acquire a name.'
+            'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, scene-specific one-line <template> precommit. If the inclination is no_hidden_complication, do not invent a secret or create a <template> merely to fill the profile.',
+            'This traveler has already been seeded. Do not report them again with INTRODUCE_NPC if they acquire a name.'
         );
 
         if (result.rumor) {
             lines.push(
                 `The traveler shares this claim: ${result.rumor.claim}`,
                 `The claim points to ${result.rumor.targetLabel}.`,
-                'Whether the claim is true has not been established. ' +
-                'The crew has not visited that place or received a quest.'
+                'Whether the claim is true has not been established. The crew has not visited that place or received a quest.'
             );
         } else {
             lines.push(
@@ -851,21 +792,17 @@ export function travelNarrationPacket(result) {
     if (result.movement?.arrivalOnly) {
         lines.push(
             result.movement.journeySegmentConsumed
-                ? `The crew completed the final route segment and ` +
-                  `arrived at ${result.destinationLabel}.`
-                : `Arrival at ${result.destinationLabel} was finalized ` +
-                  'without consuming another route segment.',
+                ? `The crew completed the final route segment and arrived at ${result.destinationLabel}.`
+                : `Arrival at ${result.destinationLabel} was finalized without consuming another route segment.',
             'No random travel event was rolled for this arrival.',
-            'Any destination opportunity or threat must come from the ' +
-                'established quest, rumor, or site mechanics.'
+            'Any destination opportunity or threat must come from the established quest, rumor, or site mechanics.'
         );
     } else if (result.journey) {
         const journey = result.journey;
 
         if (journey.status === 'paused') {
             lines.push(
-                `The journey toward ${journey.destinationLabel} is paused ` +
-                'by a spotted encounter. The crew has not reached the destination.',
+                `The journey toward ${journey.destinationLabel} is paused by a spotted encounter. The crew has not reached the destination.',
                 'Do not narrate arrival. The crew must resolve or avoid the encounter before travel continues.'
             );
         } else {
@@ -882,13 +819,10 @@ export function travelNarrationPacket(result) {
             : '';
 
         lines.push(
-            `Evidence found at the destination${questLabel}: ` +
-                `${questGate.evidence || 'established arrival evidence'}.`,
-            `Quest gate ${questGate.completed.step} completed: ` +
-                `${questGate.completed.objective}`,
+            `Evidence found at the destination${questLabel}: ${questGate.evidence || 'established arrival evidence'}.`,
+            `Quest gate ${questGate.completed.step} completed: ${questGate.completed.objective}`,
             questGate.next
-                ? `Next gate ${questGate.next.step}: ` +
-                    `${questGate.next.objective}`
+                ? `Next gate ${questGate.next.step}: ${questGate.next.objective}`
                 : 'This gate has no further field objective.',
             'This gate clearance alone granted no quest payout.'
         );
@@ -898,8 +832,7 @@ export function travelNarrationPacket(result) {
         lines.push(
             `${ready.cargo} has returned to ${ready.recipient}'s settlement.`,
             `Cargo handover is ready for quest ${ready.questId}.`,
-            'Arrival did not hand over the cargo or pay quest rewards. ' +
-                'Leave the actual handover to the player.'
+            'Arrival did not hand over the cargo or pay quest rewards. Leave the actual handover to the player.'
         );
     }
 
@@ -962,8 +895,7 @@ export function travelNarrationPacket(result) {
                                 (flavor.previousRegionName
                                     ? ` in ${flavor.previousRegionName}`
                                     : '') +
-                                '. Twist it into a distinct splinter tradition, ' +
-                                'rival guild, or local mutation.'
+                                '. Twist it into a distinct splinter tradition, rival guild, or local mutation.'
                         ]
                         : [])
                 ]
@@ -984,8 +916,7 @@ export function trailSignInvestigationNarrationPacket(result) {
     if (result.event === 'cold_trail') {
         lines.push(
             'INVESTIGATION RESULT: Cold trail / benign oddity.',
-            'Following the sign leads to a grounded, mundane explanation or a trail that fades out cleanly. ' +
-                'Make it clear there is nothing further to find here—do not add encounters, loot, or quests.'
+            'Following the sign leads to a grounded, mundane explanation or a trail that fades out cleanly. Make it clear there is nothing further to find here—do not add encounters, loot, or quests.'
         );
     } else if (result.event === 'wild_encounter') {
         lines.push(
@@ -995,8 +926,7 @@ export function trailSignInvestigationNarrationPacket(result) {
     } else if (result.event === 'hidden_cache' && result.cache) {
         lines.push(
             '* **INVESTIGATION RESULT: HIDDEN CACHE FOUND!**',
-            'Following the sign led the crew to a tucked-away stash or salvageable cache. ' +
-                'The contents below are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
+            'Following the sign led the crew to a tucked-away stash or salvageable cache. The contents below are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
             ...chestLootNarrationLines(result.cache)
         );
     } else if (result.event === 'social_opportunity' && result.social) {
@@ -1004,8 +934,7 @@ export function trailSignInvestigationNarrationPacket(result) {
             'INVESTIGATION RESULT: Following the sign led to a traveler or local nearby.',
             `First-meeting manner: ${result.social.demeanor}.`,
             `Private inclination: ${result.social.inclination || 'not recorded'}.`,
-            'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, ' +
-                'scene-specific one-line <template> precommit. Do not report this traveler with INTRODUCE_NPC.',
+            'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, scene-specific one-line <template> precommit. Do not report this traveler with INTRODUCE_NPC.',
             ...(result.rumor
                 ? [
                     `The traveler shares this claim: ${result.rumor.claim}`,
@@ -1053,11 +982,7 @@ export function discoveryNarrationPacket(encounter, state = null) {
         'A new encounter has been discovered.',
         `Region: ${regionLabel}.`,
         `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
-        'These cues describe combat roles, not fixed species or gear. ' +
-            'Dress each opponent to fit the saved quest and location so ' +
-            'their role makes fictional sense (e.g., if a beast pack has a ' +
-            'ranged attacker or healer, explain how—such as a rider, ' +
-            'spitting variant, or shamanic leader). Keep the opponent count consistent.',
+        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location so their role makes fictional sense (e.g., if a beast pack has a ranged attacker or healer, explain how—such as a rider, spitting variant, or shamanic leader). Keep the opponent count consistent.',
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id !== 'none'
             ? [
@@ -1065,10 +990,8 @@ export function discoveryNarrationPacket(encounter, state = null) {
                 encounter.packTactic.description
             ]
             : []),
-        'They are spotted, not engaged. Do not narrate an attack or ' +
-            'assume a special ability was used before combat records it.',
-        'Leave the choice to engage, avoid, investigate, negotiate, ' +
-            'or retreat to the protagonists.'
+        'They are spotted, not engaged. Do not narrate an attack or assume a special ability was used before combat records it.',
+        'Leave the choice to engage, avoid, investigate, negotiate, or retreat to the protagonists.'
     ].join('\n');
 }
 
@@ -1099,10 +1022,7 @@ export function sidequestSpineGuidance(quest, state) {
 
     if (quest.seed?.channel === 'instance') {
         return [
-            'INDEPENDENT RUIN LEAD: Keep this ancient site strictly ' +
-                'independent of current town politics. At most allow ambient ' +
-                'resonance (e.g. old salvage relevant to local needs), never ' +
-                'a convenient main-plot MacGuffin.'
+            'INDEPENDENT RUIN LEAD: Keep this ancient site strictly independent of current town politics. At most allow ambient resonance (e.g. old salvage relevant to local needs), never a convenient main-plot MacGuffin.'
         ];
     }
 
@@ -1114,16 +1034,10 @@ export function sidequestSpineGuidance(quest, state) {
     if (quest.spineTieIn === 'fallout') {
         return msqCompleted
             ? [
-                `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the ` +
-                    `aftermath of defeating ${spine.bossConcept} and breaking ` +
-                    `"${spine.publicTension}" — e.g. cleanup, power-vacuum ` +
-                    `friction, or weakened remnants among ${spine.keyFactions.join(', ')}.`
+                `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the aftermath of defeating ${spine.bossConcept} and breaking "${spine.publicTension}" — e.g. cleanup, power-vacuum friction, or weakened remnants among ${spine.keyFactions.join(', ')}.`
             ]
             : [
-                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s ` +
-                    `open tension ("${spine.publicTension}") and active factions ` +
-                    `(${spine.keyFactions.join(', ')}) — e.g. collateral fallout, ` +
-                    'pressured workers, or local friction. Do NOT resolve the ' +
+                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open tension ("${spine.publicTension}") and active factions (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, pressured workers, or local friction. Do NOT resolve the ' +
                     'region’s main conflict or expose hidden conspiracies.'
             ];
     }
@@ -1148,6 +1062,13 @@ export function sidequestSpineGuidance(quest, state) {
     ];
 }
 
+const SYSTEM_REWARD_BOUNDARY_LINES = [
+    '**HARD RULE — SYSTEM PAYS, NEVER THE NPC:**',
+    '- The System generates and pays ALL rewards on the card below (XP, silver, Rep, and the Salvage item).',
+    '- NPCs cannot see the System window and do NOT offer, promise, own, or mention the silver or Salvage item as payment—even if the Salvage item’s name fits their trade or region. Do NOT invent alternate NPC payment either.',
+    '- The NPC voices only the local problem, need, or urgency.'
+];
+
 export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
     const zone = quest.msq?.zone ?? quest.seed?.zone ?? state?.zone;
     const spine = state?.world?.zones?.[zone]?.spine;
@@ -1158,40 +1079,38 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
 
     const secretLines = phase === 'finale'
         ? [
-            `HIDDEN TRUTH (CLIMAX): ${spine?.hiddenTruth || ''}`,
-            `ZONE BOSS CONCEPT: ${spine?.bossConcept || ''}`,
-            'This is the regional Main Story climax culminating in the Zone Boss showdown. ' +
-                'Build directly on the NPCs, factions, and choices established in chat.'
+            `- **HIDDEN TRUTH (CLIMAX):** ${spine?.hiddenTruth || ''}`,
+            `- **ZONE BOSS CONCEPT:** ${spine?.bossConcept || ''}`,
+            '- This is the regional Main Story climax culminating in the Zone Boss showdown. Build directly on the NPCs, factions, and choices established in chat.'
         ]
         : phase === 'escalation'
             ? [
-                `HIDDEN TRUTH (NOW SURFACING): ${spine?.hiddenTruth || ''}`,
-                'The deeper conspiracy or root cause is now coming into focus. ' +
-                    'Weave this chapter directly out of what the crew has already done in chat. ' +
-                    'Do NOT spawn or reveal the Zone Boss yet.'
+                `- **HIDDEN TRUTH (NOW SURFACING):** ${spine?.hiddenTruth || ''}`,
+                '- The deeper conspiracy or root cause is now coming into focus. Weave this chapter directly out of what the crew has already done in chat. Do NOT spawn or reveal the Zone Boss yet.'
             ]
             : [
-                'EARLY CHAPTER: Keep this grounded in the open local tension and ' +
-                    'everyday fallout. Do NOT reveal the hidden truth or Zone Boss yet.'
+                '- **EARLY CHAPTER:** Keep this grounded in the open local tension and everyday fallout. Do NOT reveal the hidden truth or Zone Boss yet.'
             ];
 
     return [
-        '* **MAIN STORY CHAPTER OFFERED!**',
-        `Region: ${zoneDisplayName(state, zone)}.`,
-        ...(shape ? [`Arc Shape: ${shape.label} — ${shape.guidance}`] : []),
+        '**MAIN STORY CHAPTER OFFERED!**',
+        `- **Region:** ${zoneDisplayName(state, zone)}.`,
+        ...(shape ? [`- **Arc Shape:** ${shape.label} — ${shape.guidance}`] : []),
         ...(spine
             ? [
-                `Open Tension: ${spine.publicTension}`,
-                `Active Factions: ${spine.keyFactions.join(', ')}.`
+                `- **Open Tension:** ${spine.publicTension}`,
+                `- **Active Factions:** ${spine.keyFactions.join(', ')}.`
             ]
             : []),
         ...secretLines,
-        `Mechanical Skeleton: ${quest.pitch}`,
-        ...publicQuestFactLines(quest),
-        `First objective: ${quest.currentGate.objective}`,
-        'Portray the story hook naturally in-world first (NPCs cannot see System ' +
-            'windows; do NOT mention total chapter count or meta story structure). ' +
-            'Then display this exact System HTML card verbatim (visible only to Q’tik and Tansy):',
+        `- **Mechanical Skeleton:** ${quest.pitch}`,
+        ...publicQuestFactLines(quest).map(line => `- ${line}`),
+        `- **First Objective:** ${quest.currentGate.objective}`,
+        '',
+        ...SYSTEM_REWARD_BOUNDARY_LINES,
+        '- Do NOT mention total chapter count or meta story structure.',
+        '- Portray the in-world hook first, then display this exact System HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
+        '',
         contractOfferedCardHtml(quest)
     ].join('\n');
 }
@@ -1209,30 +1128,30 @@ export function questOfferNarrationPacket(quest, state = null) {
               'A local concern has been established.';
 
     return [
-        '* **QUEST OFFERED!**',
-        sourceText,
-        `Concern: ${quest.pitch || quest.title}`,
-        ...publicQuestFactLines(quest),
-        ...sidequestSpineGuidance(quest, state),
-        `First objective: ${quest.currentGate.objective}`,
-        'First portray the concern in-world (NPCs do not know about System ' +
-            'rewards). Then display this exact System offer HTML card verbatim ' +
-            '(visible only to Q’tik and Tansy; do not accept it for them):',
+        '**QUEST OFFERED!**',
+        `- **Trigger:** ${sourceText}`,
+        `- **Concern:** ${quest.pitch || quest.title}`,
+        ...publicQuestFactLines(quest).map(line => `- ${line}`),
+        ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
+        `- **First Objective:** ${quest.currentGate.objective}`,
+        '',
+        ...SYSTEM_REWARD_BOUNDARY_LINES,
+        '- Portray the concern in-world first, then display this exact System offer HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
+        '',
         contractOfferedCardHtml(quest)
     ].join('\n');
 }
+
 
 export function inventoryActionNarrationPacket(result, action) {
     if (action === 'equip') {
         return [
             'PRIVATE EQUIPMENT RESULT — do not recite this heading.',
-            `${result.equipped.owner === 'qtik' ? "Q'tik" : 'Tansy'} ` +
-                `equipped ${result.equipped.name}.`,
+            `${result.equipped.owner === 'qtik' ? "Q'tik" : 'Tansy'} equipped ${result.equipped.name}.`,
             ...(result.replaced?.name
                 ? [`Replaced ${result.replaced.name}; it is now in Bag Reserves.`]
                 : []),
-            'The engine has already applied the equipment and stat changes. ' +
-                'Describe the change naturally; do not apply it again.'
+            'The engine has already applied the equipment and stat changes. Describe the change naturally; do not apply it again.'
         ].join('\n');
     }
 
@@ -1242,8 +1161,7 @@ export function inventoryActionNarrationPacket(result, action) {
             `${result.recipient === 'qtik' ? "Q'tik" : 'Tansy'}.`,
         `Actual HP restored: ${result.healing}.`,
         `Bottles remaining: ${result.stockAfter}.`,
-        'The bottle and healing have already been applied. ' +
-            'Describe the use naturally; do not consume or heal again.'
+        'The bottle and healing have already been applied. Describe the use naturally; do not consume or heal again.'
     ].join('\n');
 }
 
@@ -2061,42 +1979,23 @@ export function settlementWorkContextPacket(state, settlement) {
         : 'the current settlement';
 
     return [
-        `* **QUEST FOUND!** A quest from The System must appear in this reply.`,
-        `Local concern: ${quest.pitch}`,
-        ...publicQuestFactLines(quest),
-        ...sidequestSpineGuidance(quest, state),
-        `CREATIVE FREEDOM: Treat the concern and facts above as a loose ` +
-            `mechanical skeleton. Dress the sponsor, target, site, and motive ` +
-            `using ${settlement.label}'s active NPCs, factions, tensions, and ` +
-            `regional flavor: ${flavorHint}. Keep the mechanical scope intact ` +
-            `(do not add extra gates, encounters, or rewards).`,
-        `System offer: ${quest.title}.`,
-        `First objective: ${quest.currentGate.objective}`,
-        `System rewards on completion: ${quest.payout.xp} XP, ` +
-            `${quest.payout.silver} silver, ` +
-            `${quest.payout.repSteps} reputation step(s), and ` +
-            `${quest.salvage.name} (${quest.salvage.rarity}).`,
-        '**Follow these steps in order — do not skip the story beat:**',
-        '1. FIRST, establish why THIS quest appears NOW. Show a ' +
-            'specific in-world request, remark, need, notice, or clue ' +
-            'that makes the quest above apparent to Q’tik and Tansy. ' +
-            'Do this on the page before mentioning its System window.',
-        '   If another quest in the current scene sounds similar, ' +
-            'explicitly make this offer legible as additional work. ' +
-            'The same NPC, conversation, or clue may reveal both quests; but they ' +
-            'may not share a destination or be gathered on the same trip. ' +
-            'Do not silently treat a second System window as the first ' +
-            'quest repeating, or skip its in-world reason.',
-        '   Fit the reason to the established scene and the saved ' +
-            'concern. Do not invent a new mandatory meeting, ' +
-            'different objective, extra quantity, or separate journey.',
-        '2. THEN display this exact System offer HTML card verbatim to ' +
-            'Q’tik and Tansy (ordinary NPCs cannot see it; do not accept it for the crew):',
+        '**QUEST FOUND!** A contract from The System must appear in this reply.',
+        `- **Local Concern:** ${quest.pitch}`,
+        ...publicQuestFactLines(quest).map(line => `- ${line}`),
+        ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
+        `- **Creative Freedom:** Treat the concern and facts above as a loose mechanical skeleton. Dress the sponsor, target, site, and motive using ${settlement.label}'s active NPCs, factions, tensions, and regional flavor (${flavorHint}). Keep the mechanical scope intact (do not add extra gates, encounters, or rewards).`,
+        `- **System Offer:** ${quest.title}`,
+        `- **First Objective:** ${quest.currentGate.objective}`,
+        '',
+        ...SYSTEM_REWARD_BOUNDARY_LINES,
+        '',
+        '**Follow these steps in order:**',
+        '1. **In-world beat first:** Show a specific request, remark, need, notice, or clue that makes this concern apparent to Q’tik and Tansy before showing the System window. If another quest in the scene sounds similar, make it clear this is separate work (never share a destination or trip).',
+        '2. **System card second:** Display this exact System offer HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
+        '',
         contractOfferedCardHtml(quest),
-        '3. Immediately write a concise and thematic <template> ' +
-            'recording this quest, objective, and rewards.',
-        'The System offers and pays this quest, NOT the affected local ' +
-            'party. Do not invent another objective, encounter, or reward.'
+        '',
+        '3. **Continuity note:** Write a concise `<template>` recording this quest, objective, and rewards.'
     ].join('\n');
 }
 
@@ -2108,17 +2007,14 @@ export function zoneSpineRequestPacket(state, targetZone) {
     return [
         'PRIVATE ZONE SPINE REQUEST — do not recite or discuss in prose.',
         isCurrentZone
-            ? `Establish the compact regional story spine for ${zoneDisplayName(state, targetZone)} ` +
-              `(build naturally on any tensions, factions, or NPCs already established in chat).`
-            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). ` +
-              'Pre-generate its compact regional story spine before arrival.',
+            ? `Establish the compact regional story spine for ${zoneDisplayName(state, targetZone)} (build naturally on any tensions, factions, or NPCs already established in chat).`
+            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its compact regional story spine before arrival.',
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
             : []),
         'Return ONE JSON object inside <plan> using this exact tag:',
         `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the open local conflict or pressure locals talk about","hiddenTruth":"One sentence describing the deeper secret or real driver behind it (kept private until later chapters)","keyFactions":["Faction 1","Faction 2"],"bossConcept":"Short concept for the region's climactic Zone Boss (person, construct, or creature)"}</AETHERMOOR:ZONE_SPINE>`,
-        'Keep stakes grounded and regional (town-level prize, turf war, failing Imperial infrastructure, or local menace—not world-ending). ' +
-            'Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
+        'Keep stakes grounded and regional (town-level prize, turf war, failing Imperial infrastructure, or local menace—not world-ending). Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
     ].join('\n');
 }
 

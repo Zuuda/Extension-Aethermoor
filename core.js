@@ -1,0 +1,1086 @@
+/*
+ * Core pure math, RNG, stat formulas, loot generation, and shared helpers.
+ * Depends only on ./data.js — never imports from narration, UI, or index.js.
+ */
+
+import {
+    ZONE_NAMES,
+    KEYSTONE_TRINKETS,
+    AETHERMOOR_ACHIEVEMENTS
+} from './data.js';
+
+export function worldHash(text) {
+    let hash = 2166136261;
+
+    for (let index = 0; index < text.length; index++) {
+        hash ^= text.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+    }
+
+    return hash >>> 0;
+}
+
+export function worldChoice(world, key, values) {
+    assert(values.length > 0, 'World choice needs options');
+
+    return values[
+        worldHash(`${world.seed}:${key}`) % values.length
+    ];
+}
+
+export function createWorldSeed() {
+    const values = new Uint32Array(1);
+
+    if (globalThis.crypto?.getRandomValues) {
+        globalThis.crypto.getRandomValues(values);
+        return values[0] || 1;
+    }
+
+    return worldHash(`${Date.now()}:${Math.random()}`) || 1;
+}
+
+export function zoneDisplayName(state, zone = state?.zone) {
+    const record = state?.world?.zones?.[zone];
+    if (record?.name && !/^Zone\s+\d+$/i.test(record.name)) {
+        return record.name;
+    }
+    if (ZONE_NAMES[zone]) return ZONE_NAMES[zone];
+    if (record?.geography?.description) {
+        return `Uncharted ${record.geography.description}`;
+    }
+    return 'Uncharted Region';
+}
+
+export function zoneNumber(key) {
+    if (typeof key !== 'string') return null;
+
+    const zone = Number(key);
+    return Number.isSafeInteger(zone) &&
+        zone >= 1 &&
+        String(zone) === key
+            ? zone
+            : null;
+}
+
+export const ZONES = new Proxy({}, {
+    get(_target, key) {
+        const zone = zoneNumber(key);
+        if (zone === null) return undefined;
+
+        return {
+            name: ZONE_NAMES[zone] || `Zone ${zone}`,
+            base: Math.floor((5 * zone - 1) / 2),
+            tier: Math.ceil(zone / 2),
+            levels: [
+                5 * zone - 3,
+                5 * zone - 2,
+                5 * zone - 1
+            ]
+        };
+    }
+});
+
+export const TANSY_SLOTS = [
+    'weapon', 'gloves', 'chest', 'trousers',
+    'headgear', 'boots', 'neck', 'ring1', 'ring2'
+];
+export const QTIK_SLOTS = ['ring1', 'ring2', 'amulet', 'wristCuffs'];
+export const MODULAR_TANSY = new Set([
+    'headgear', 'boots', 'neck', 'ring1', 'ring2'
+]);
+
+export function assert(condition, message) {
+    if (!condition) throw new Error(message);
+}
+
+export function int(value, label, minimum = 0) {
+    assert(Number.isInteger(value) && value >= minimum,
+        `${label} must be an integer >= ${minimum}`);
+    return value;
+}
+
+export function clone(value) {
+    return structuredClone(value);
+}
+
+export function enemyTier(level) {
+    return 1 + Math.floor(level / 10);
+}
+
+export function nextXp(level) {
+    int(level, 'level', 1);
+
+    if (level < 10) {
+        return 250 * level;
+    }
+
+    const targetPunchUpPacks =
+        10 + 0.3 * (level - 10);
+
+    const mixedPackXpAtTenLevelsAbove =
+        16 * (level + 10);
+
+    return Math.round(
+        targetPunchUpPacks *
+        mixedPackXpAtTenLevelsAbove
+    );
+}
+
+export function mobStats(level, role) {
+    int(level, 'mob level', 1);
+    const specialist = ['archer', 'mender', 'hexer', 'buffer'].includes(role);
+
+    if (specialist || role === 'trash') {
+        return {
+            maxHp: 10 + 5 * level,
+            atk: 4 + 3 * level,
+            def: Math.floor(level / 2),
+            xpBase: 2 * level
+        };
+    }
+    if (role === 'brute') {
+        return {
+            maxHp: 15 + 8 * level,
+            atk: 6 + 4 * level,
+            def: 2 + level,
+            xpBase: 4 * level
+        };
+    }
+    if (role === 'elite') {
+        return {
+            maxHp: 30 + 15 * level,
+            atk: 10 + 5 * level,
+            def: 2 + Math.floor(1.5 * level),
+            xpBase: 20 * level
+        };
+    }
+    if (role === 'boss') {
+        return {
+            maxHp: 60 + 30 * level,
+            atk: 15 + 7 * level,
+            def: 6 + 2 * level,
+            xpBase: 50 * level
+        };
+    }
+    throw new Error(`Unknown mob role: ${role}`);
+}
+
+export function gearBonus(owner, slot, item) {
+    /*
+     * Empty slot objects are treated as empty gear. This allows compact
+     * test fixtures such as gear: { tansy: {}, qtik: {} }.
+     */
+    if (item === null || item === undefined || Object.keys(item).length === 0) {
+        return { atk: 0, def: 0, hp: 0, luk: 0 };
+    }
+
+    const stat = int(item.stat, `${owner}.${slot}.stat`);
+    const variant = item.variant;
+    const result = { atk: 0, def: 0, hp: 0, luk: 0 };
+
+    if (owner === 'tansy') {
+        assert(TANSY_SLOTS.includes(slot), `Invalid Tansy slot: ${slot}`);
+        if (slot === 'weapon') {
+            result.atk = 2 * stat;
+        } else if (slot === 'gloves') {
+            result.atk = stat;
+        } else if (slot === 'chest' || slot === 'trousers') {
+            result.hp = 5 * stat;
+            result.luk = stat > 0 ? 1 : 0;
+        } else {
+            assert(MODULAR_TANSY.has(slot), `Invalid Tansy slot: ${slot}`);
+            if (stat > 0) {
+                assert(['vitality', 'luck'].includes(variant), `${slot} needs exactly one tuning variant`);
+                if (variant === 'vitality') result.hp = 5 * stat;
+                else result.luk = stat;
+            }
+        }
+    } else if (owner === 'qtik') {
+        assert(QTIK_SLOTS.includes(slot), `Invalid Q'tik slot: ${slot}`);
+        if (stat > 0) {
+            assert(['vitality', 'bulwark'].includes(variant), `${slot} needs exactly one tuning variant`);
+            if (variant === 'vitality') result.hp = 15 * stat;
+            else result.def = 2 * stat;
+        }
+    } else {
+        throw new Error(`Unknown gear owner: ${owner}`);
+    }
+
+    return result;
+}
+
+/*
+ * KEYSTONE TRINKET & LUK SCALING MATH
+ *
+ * Random crits (1-in-6 normally, 1-in-3 with Vitals, adding 0.5x baseHit + LUK)
+ * were removed to eliminate feast-or-famine RNG. Their average per-turn damage
+ * budget across a 3-exchange turn was:
+ *   Normal: 0.25 * baseHit + 0.5 * LUK
+ *   Vitals: 0.50 * baseHit + 1.0 * LUK
+ *
+ * That exact budget is redistributed into once-per-turn Keystone Trinkets on
+ * Tansy's `neck` slot and reactive frontline Keystones on Q'tik's `amulet` slot.
+ * Trinkets KEEP their normal modular slot stats (HP/LUK or HP/DEF) so Q'tik
+ * never loses one of her 4 stat slots.
+ *
+ * Tansy Trinket Power Formula:
+ *   baseBudget     = trinketStat * 2
+ *   lukMultiplier  = 1 + LUK / (LUK + 10 + 2 * level)
+ *   vitalsBoost    = 1.5 when Tansy uses Vitals, else 1.0
+ *   power          = round(baseBudget * lukMultiplier * vitalsBoost)
+ *
+ * Diminishing-returns LUK curve:
+ *   - No hard cap needed; smoothly approaches 2.0x asymptotically.
+ *   - Because (2 * level) rises on every level-up, old LUK gear gradually loses
+ *     potency until upgraded.
+ *   - Reference check (Zone 2, Lv 6, Uncommon stat 5, LUK 13):
+ *     10 * (1 + 13 / 35) = 13.7 (~14 dmg/turn vs ~14.5 old crit average).
+ *
+ * When adding new trinkets:
+ *   - Tansy (`neck`) effects fire once per turn on Exchange 1 and scale from
+ *     `power` (100% for single-target, ~55% for AoE, ~50% dmg + 25% heal for
+ *     siphon, ~35% dmg + 30% DEF shred for sunder).
+ *   - Q'tik (`amulet`) effects are reactive (1/turn) and scale from trinket
+ *     `stat` and/or frontline DEF, never Crew ATK or LUK.
+ */
+
+export function lukTrinketMultiplier(luk, level) {
+    const safeLuk = Math.max(0, Number(luk || 0));
+    const safeLevel = Math.max(1, Number(level || 1));
+    return 1 + safeLuk / (safeLuk + 10 + 2 * safeLevel);
+}
+
+export function equippedTrinket(crew, owner) {
+    const slot = owner === 'tansy' ? 'neck' : 'amulet';
+    const item = crew?.gear?.[owner]?.[slot];
+    const stat = Number(item?.stat ?? item?.rawStat ?? 0);
+    return item?.trinket?.id && stat > 0 ? item : null;
+}
+
+export function trinketBudget(item, luk, level, vitalsActive = false) {
+    const stat = Number(item?.stat ?? item?.rawStat ?? 0);
+    if (!item?.trinket?.id || stat <= 0) return 0;
+    const base = stat * 2;
+    const scaled = base * lukTrinketMultiplier(luk, level) * (vitalsActive ? 1.5 : 1);
+    return Math.max(1, Math.round(scaled));
+}
+
+export function rollTrinketFromState(
+    state,
+    zone,
+    rarity = 'uncommon',
+    source = 'instance',
+    sourceId = null
+) {
+    assert(ZONES[zone], `Unknown trinket zone: ${zone}`);
+    const owner = roll(state, 2) === 1 ? 'tansy' : 'qtik';
+    const slot = owner === 'tansy' ? 'neck' : 'amulet';
+    const pool = KEYSTONE_TRINKETS[owner];
+    const def = pool[roll(state, pool.length) - 1];
+    const variant = owner === 'tansy'
+        ? (roll(state, 2) === 1 ? 'luck' : 'vitality')
+        : (roll(state, 2) === 1 ? 'bulwark' : 'vitality');
+    const rarityInfo = LOOT_RARITY_INFO[rarity];
+    assert(rarityInfo, `Unsupported trinket rarity: ${rarity}`);
+    const rawStat = lootStatFromRarity(zone, rarity);
+
+    return {
+        name: `${ZONE_LOOT_MATERIALS[zone]} ${def.name}`,
+        owner,
+        slot,
+        variant,
+        rarity: rarityInfo.label,
+        rarityColor: rarityInfo.color,
+        rawStat,
+        sellValue: rawStat * 2,
+        bound: false,
+        classRestricted: false,
+        tradeStreamEligible: true,
+        bonus: lootBonus(owner, slot, variant, rawStat),
+        trinket: {
+            id: def.id,
+            name: def.name,
+            summary: def.summary
+        },
+        acquiredFrom: source,
+        ...(sourceId ? { acquiredAtSource: sourceId } : {})
+    };
+}
+
+export const SHADOW_UNLOCK_LEVEL = 10;
+
+export const SHADOW_SOURCE_ROLE_MAP = {
+    archer: 'archer',
+    mender: 'mender',
+    hexer: 'hexer',
+    brute: 'warder'
+};
+
+export const SHADOW_TYPE_LABELS = {
+    archer: 'Shadow-Ranged',
+    mender: 'Shadow-Mender',
+    hexer: 'Shadow-Hexer',
+    warder: 'Shadow-Warder'
+};
+
+export function shadowTierFromLevel(level) {
+    return Math.ceil(int(level, 'shadow.sourceMobLevel', 1) / 5);
+}
+
+export function shadowSummaryText(type, tier) {
+    if (type === 'archer') {
+        return '+5 ATK · Ranged (immune to Carapace & Cleave · 3 slots)';
+    }
+    if (type === 'mender') {
+        return `Drains ${1 + tier} HP/exch to lowest-HP% ally · 1 cleanse/turn (3 slots)`;
+    }
+    if (type === 'hexer') {
+        return `+${tier} ATK · −${2 * tier} Target DEF (3 slots)`;
+    }
+    if (type === 'warder') {
+        const bleedRed = Math.floor((tier + 1) / 2);
+        return `+${tier} ATK · −${bleedRed} Frontline Bleed · 1/fight lethal save (3 slots)`;
+    }
+    return '';
+}
+
+export function detectPostCombatShadowImprints(state) {
+    if ((state.crew?.level || 1) < SHADOW_UNLOCK_LEVEL) return null;
+    const foes = state.encounter?.foes || [];
+    if (!foes.length) return null;
+
+    const bestByType = new Map();
+    for (const foe of foes) {
+        const shadowType = SHADOW_SOURCE_ROLE_MAP[foe.role];
+        if (!shadowType) continue;
+        const prev = bestByType.get(shadowType) || 0;
+        if (foe.level > prev) bestByType.set(shadowType, foe.level);
+    }
+
+    const deck = state.crew.shadows?.deck || [];
+    const imprints = [];
+
+    for (const [type, sourceMobLevel] of bestByType.entries()) {
+        const existing = deck.find(entry => entry.type === type);
+        const tier = shadowTierFromLevel(sourceMobLevel);
+
+        if (!existing) {
+            imprints.push({
+                type,
+                shadowId: `shadow-${type}`,
+                sourceMobLevel,
+                shadowTier: tier,
+                isNew: true,
+                previousLevel: null,
+                previousTier: null
+            });
+        } else if (type !== 'archer') {
+            const prevTier = shadowTierFromLevel(existing.sourceMobLevel);
+            if (tier > prevTier) {
+                imprints.push({
+                    type,
+                    shadowId: existing.id,
+                    sourceMobLevel,
+                    shadowTier: tier,
+                    isNew: false,
+                    previousLevel: existing.sourceMobLevel,
+                    previousTier: prevTier
+                });
+            }
+        }
+    }
+
+    if (imprints.length === 0) return null;
+
+    return {
+        encounterId: state.encounter.id,
+        zone: state.encounter.zone,
+        imprints
+    };
+}
+
+export function shadowMechanics(crew) {
+    const active = crew.shadows?.active || [];
+    const deck = crew.shadows?.deck || [];
+    assert(Array.isArray(active) && Array.isArray(deck),
+        'Shadow deck and active shadows must be arrays');
+
+    const result = {
+        slots: 0, attack: 0, archerAttack: 0,
+        menderDrain: 0, hexStrip: 0, bruteReduction: 0
+    };
+    const ids = new Set();
+    const uniqueRoles = new Set();
+
+    for (const shadow of active) {
+        assert(shadow && typeof shadow.id === 'string' && !ids.has(shadow.id),
+            'Active shadows need unique deck IDs');
+        ids.add(shadow.id);
+
+        const entry = deck.find(item => item.id === shadow.id);
+        assert(entry && entry.type === shadow.type &&
+            entry.sourceMobLevel === shadow.sourceMobLevel,
+            `Active shadow ${shadow.id} must match its deck entry`);
+
+        const count = int(shadow.count, `${shadow.id}.count`, 1);
+        const tier = shadowTierFromLevel(shadow.sourceMobLevel);
+        assert(shadow.shadowTier === tier,
+            `${shadow.id} has an incorrect Shadow Tier`);
+
+        if (shadow.type !== 'archer') {
+            assert(count === 1 && !uniqueRoles.has(shadow.type),
+                `Only one active Shadow ${shadow.type} is allowed`);
+            uniqueRoles.add(shadow.type);
+        }
+
+        result.slots += 3 * count;
+        if (shadow.type === 'archer') {
+            // 5 ATK per Shadow-Ranged (~83% of 3 loose weasels' 6 ATK): always the
+            // safe ranged trade-off without overtaking loose-weasel DPS.
+            result.archerAttack += count * 5;
+            result.attack += count * 5;
+        } else if (shadow.type === 'mender') {
+            result.menderDrain += 1 + tier;
+        } else if (shadow.type === 'hexer') {
+            result.attack += tier;
+            result.hexStrip += 2 * tier;
+        } else if (shadow.type === 'warder') {
+            result.attack += tier;
+            result.bruteReduction += Math.floor((tier + 1) / 2);
+        } else {
+            throw new Error(`Unsupported active shadow type: ${shadow.type}`);
+        }
+    }
+    return result;
+}
+
+/*
+ * Achievements are zero-RNG milestones with small flat stat rewards.
+ * Unlocked IDs are stored on state.crew.achievements so derived() can
+ * apply them automatically without changing any combat/UI callers.
+ * Tiered entries share a `chain` key so the Unearned drawer & chat table
+ * only display the next chaseable rung.
+ */
+
+export function achievementBonuses(crew) {
+    const unlocked = new Set(
+        Array.isArray(crew?.achievements) ? crew.achievements : []
+    );
+    const totals = { qtikHp: 0, tansyHp: 0, atk: 0, def: 0, luk: 0 };
+
+    for (const ach of AETHERMOOR_ACHIEVEMENTS) {
+        if (!unlocked.has(ach.id) || !ach.bonus) continue;
+        const sharedHp = Number(ach.bonus.hp || 0);
+        totals.qtikHp += sharedHp + Number(ach.bonus.qtikHp || 0);
+        totals.tansyHp += sharedHp + Number(ach.bonus.tansyHp || 0);
+        totals.atk += Number(ach.bonus.atk || 0);
+        totals.def += Number(ach.bonus.def || 0);
+        totals.luk += Number(ach.bonus.luk || 0);
+    }
+
+    return totals;
+}
+
+export function formatAchievementBonus(bonus) {
+    if (!bonus) return 'None';
+    const parts = [];
+    if (bonus.hp) {
+        parts.push(`+${bonus.hp} Crew MaxHP`);
+    } else if (bonus.qtikHp && bonus.tansyHp && bonus.qtikHp === bonus.tansyHp) {
+        parts.push(`+${bonus.qtikHp} Crew MaxHP`);
+    } else {
+        if (bonus.qtikHp) parts.push(`+${bonus.qtikHp} Q'tik MaxHP`);
+        if (bonus.tansyHp) parts.push(`+${bonus.tansyHp} Tansy MaxHP`);
+    }
+    if (bonus.atk) parts.push(`+${bonus.atk} ATK`);
+    if (bonus.def) parts.push(`+${bonus.def} DEF`);
+    if (bonus.luk) parts.push(`+${bonus.luk} LUK`);
+    return parts.join(', ') || 'None';
+}
+
+export function derived(crew) {
+    assert(crew && typeof crew === 'object', 'Crew state is required');
+    const level = int(crew.level, 'crew.level', 1);
+    assert(crew.weasels, 'Crew weasel state is required');
+
+    const weasels = int(crew.weasels.active, 'weasels.active');
+    const totalSlots = 3 + Math.floor(level / 2);
+    const shadows = shadowMechanics(crew);
+    assert(weasels + shadows.slots <= totalSlots,
+        `Active summons exceed ${totalSlots} total summon slots`);
+
+    const totals = {
+        atk: 2 * level + 2 * weasels + shadows.attack,
+        def: level,
+        luk: Math.floor(level / 2),
+        qtikMaxHp: 125 + 25 * level,
+        tansyMaxHp: 35 + 15 * level
+    };
+
+    for (const slot of TANSY_SLOTS) {
+        const bonus = gearBonus('tansy', slot, crew.gear?.tansy?.[slot]);
+        totals.atk += bonus.atk;
+        totals.luk += bonus.luk;
+        totals.tansyMaxHp += bonus.hp;
+    }
+    for (const slot of QTIK_SLOTS) {
+        const bonus = gearBonus('qtik', slot, crew.gear?.qtik?.[slot]);
+        totals.def += bonus.def;
+        totals.qtikMaxHp += bonus.hp;
+    }
+
+    const achBonus = achievementBonuses(crew);
+    totals.atk += achBonus.atk;
+    totals.def += achBonus.def;
+    totals.luk += achBonus.luk;
+    totals.qtikMaxHp += achBonus.qtikHp;
+    totals.tansyMaxHp += achBonus.tansyHp;
+
+    totals.regen = Math.round(totals.qtikMaxHp / 100);
+    return totals;
+}
+
+export function live(state) {
+    return state.encounter.foes.filter(foe => foe.hp > 0);
+}
+
+export function roll(state, sides) {
+    int(sides, 'roll sides', 1);
+
+    /*
+     * The RNG seed belongs to the saved extension state. Initialize it
+     * once if this is an older save that does not have a seed yet.
+     */
+    if (!Number.isInteger(state.rngState) || state.rngState < 1) {
+        const seed = new Uint32Array(1);
+
+        if (globalThis.crypto?.getRandomValues) {
+            globalThis.crypto.getRandomValues(seed);
+            state.rngState = seed[0] || 1;
+        } else {
+            state.rngState =
+                (Math.floor(Math.random() * 0xffffffff) >>> 0) || 1;
+        }
+    }
+
+    let x = state.rngState >>> 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+
+    state.rngState = (x >>> 0) || 1;
+
+    return 1 + (state.rngState % sides);
+}
+
+export function xpForKill(crewLevel, foe) {
+    const base = mobStats(foe.level, foe.role).xpBase;
+    const gap = foe.level - crewLevel;
+
+    if (gap <= -10) return 0;
+    if (gap <= -5) return Math.floor(base * 0.5);
+    if (gap >= 10) return Math.floor(base * 2);
+    if (gap >= 5) return Math.floor(base * 1.5);
+
+    return base;
+}
+
+export function silverForKill(foe) {
+    const base = Math.max(1, Math.floor(foe.level / 3));
+
+    if (foe.role === 'elite') return base * 3;
+    if (foe.role === 'boss') return base * 6;
+
+    return base;
+}
+
+export function applyXp(crew, xp) {
+    assert(
+        Number.isInteger(xp) && xp >= 0,
+        'XP reward must be a non-negative integer'
+    );
+
+    crew.xp += xp;
+    const changes = [];
+
+    while (crew.xp >= nextXp(crew.level)) {
+        const before = derived(crew);
+        const xpCost = nextXp(crew.level);
+
+        crew.xp -= xpCost;
+        crew.level += 1;
+
+        if (crew.weasels) {
+            const beforeMax = 3 + Math.floor((crew.level - 1) / 2);
+            const afterMax = 3 + Math.floor(crew.level / 2);
+            crew.weasels.max = afterMax;
+            crew.weasels.active += Math.max(0, afterMax - beforeMax);
+        }
+
+        const after = derived(crew);
+
+        // Preserve the existing level-up HP increase: maximum HP gained
+        // is also added to current HP, capped at the new maximum.
+        crew.qtik.hp = Math.min(
+            after.qtikMaxHp,
+            crew.qtik.hp + (after.qtikMaxHp - before.qtikMaxHp)
+        );
+
+        crew.tansy.hp = Math.min(
+            after.tansyMaxHp,
+            crew.tansy.hp + (after.tansyMaxHp - before.tansyMaxHp)
+        );
+
+        // Keep the saved readouts synchronized with derived stats.
+        crew.qtik.maxHp = after.qtikMaxHp;
+        crew.qtik.def = after.def;
+        crew.qtik.regen = after.regen;
+        crew.tansy.maxHp = after.tansyMaxHp;
+
+        changes.push({
+            level: crew.level,
+            xpRemaining: crew.xp,
+            nextXp: nextXp(crew.level),
+            before,
+            after
+        });
+    }
+    return changes;
+}
+
+/*
+ * A healing bottle's ID includes its PURCHASE zone. Its healing and price
+ * are fixed from that ID, never recalculated from the crew's current zone
+ * or maximum HP. The GM may give it a local cosmetic name, but cannot
+ * change its mechanical grade or effect.
+ *
+ * Ungraded IDs remain readable as Zone 1 bottles for the current chat.
+ * Cleansing Tonic retains its existing fixed utility effect and price.
+ */
+export const CONSUMABLE_CATALOG = {
+    basic_health_potion: {
+        name: 'Basic Health Potion',
+        type: 'potion',
+        heal: 50,
+        buyPrice: 10,
+        sellPrice: 2
+    },
+    mid_health_potion: {
+        name: 'Mid-Tier Health Potion',
+        type: 'potion',
+        heal: 120,
+        buyPrice: 20,
+        sellPrice: 5
+    },
+    cleansing_tonic: {
+        name: 'Cleansing Tonic',
+        type: 'tonic',
+        heal: 0,
+        buyPrice: 14,
+        sellPrice: 3
+    }
+};
+
+export function consumableDefinition(id) {
+    if (CONSUMABLE_CATALOG[id]) {
+        return CONSUMABLE_CATALOG[id];
+    }
+
+    const match = typeof id === 'string'
+        ? /^(basic|mid)_health_potion_z([1-9]\d*)$/.exec(id)
+        : null;
+
+    if (!match) return null;
+
+    const zone = Number(match[2]);
+
+    if (!Number.isSafeInteger(zone) || !ZONES[zone]) {
+        return null;
+    }
+
+    const basic = match[1] === 'basic';
+
+    return {
+        name:
+            `${basic ? 'Basic' : 'Mid-Tier'} Health Potion ` +
+            `(${basic ? 50 * zone : 120 * zone} HP)`,
+        type: 'potion',
+        heal: (basic ? 50 : 120) * zone,
+        buyPrice: (basic ? 10 : 20) * zone,
+        sellPrice: (basic ? 2 : 5) * zone,
+        purchaseZone: zone
+    };
+}
+
+export function herbalistStock(zone) {
+    int(zone, 'herbalist zone', 1);
+
+    const ids = [
+        `basic_health_potion_z${zone}`,
+        `mid_health_potion_z${zone}`,
+        'cleansing_tonic'
+    ];
+
+    return ids.map(id => ({
+        id,
+        ...consumableDefinition(id)
+    }));
+}
+
+export function consumableDisplayName(entry) {
+    const definition = consumableDefinition(entry.id);
+    const base = entry.name || definition?.name || entry.id;
+
+    if (
+        definition?.type === 'potion' &&
+        definition.heal > 0 &&
+        !/\(\d+\s*HP\)/i.test(base)
+    ) {
+        return `${base} (${definition.heal} HP)`;
+    }
+
+    return base;
+}
+
+export function normalizeConsumableInventory(inventory) {
+    inventory.consumables ||= [];
+
+    assert(
+        Array.isArray(inventory.consumables),
+        'inventory.consumables must be an array'
+    );
+
+    for (const entry of inventory.consumables) {
+        assert(
+            entry &&
+            typeof entry.id === 'string' &&
+            consumableDefinition(entry.id),
+            'Consumable inventory entry has an unknown item ID'
+        );
+
+        int(
+            entry.quantity,
+            `${entry.id}.quantity`,
+            1
+        );
+    }
+}
+
+export function cosmeticStockName(state, key, fallback, zone = state?.zone) {
+    const name =
+        state?.cosmeticStockNames?.[zone]?.[key];
+
+    return typeof name === 'string' && name.trim().length > 0
+        ? name
+        : fallback;
+}
+
+export function gearCosmeticStockKey(owner, slot, variant) {
+    return (
+        `gear:${owner}:${slot}:` +
+        `${variant || 'standard'}`
+    );
+}
+
+export function potionCosmeticStockKey(id) {
+    return `potion:${id}`;
+}
+
+export const LOOT_RARITY_INFO = {
+    common:   { label: 'Common',   color: '#ffffff' },
+    uncommon: { label: 'Uncommon', color: '#4ade80' },
+    rare:     { label: 'Rare',     color: '#38bdf8' },
+    epic:     { label: 'Epic',     color: '#c084fc' },
+    legendary:{ label: 'Legendary',color: '#fbbf24' }
+};
+
+const ZONE_MATERIAL_NAMES = {
+    1: 'Valley Iron',
+    2: 'Fen-Bronze',
+    3: 'Cold Bog-Iron',
+    4: 'Karst Chitin',
+    5: 'Highgate Steel'
+};
+
+export const ZONE_LOOT_MATERIALS = new Proxy({}, {
+    get(_target, key) {
+        const zone = zoneNumber(key);
+        if (zone === null) return undefined;
+
+        return ZONE_MATERIAL_NAMES[zone] || ZONES[zone].name;
+    }
+});
+
+function usable(owner, slot, variant = null) {
+    return { owner, slot, variant, usable: true };
+}
+
+function restricted(slot, restriction) {
+    return {
+        owner: null,
+        slot,
+        variant: null,
+        usable: false,
+        restriction
+    };
+}
+
+const OFF_CLASS_LOOT = [
+    restricted('heavy_plate', 'Off-Class Heavy Plate / Brigandine'),
+    restricted('great_weapon', 'Off-Class 2H Greatsword / Halberd'),
+    restricted('shield', 'Off-Class Tower Shield / Buckler'),
+    restricted(
+        'heavy_mail',
+        'Off-Class Heavy Mail Gauntlets / Greathelm'
+    ),
+    restricted(
+        'skill_tome',
+        'Off-Class Martial / Mage Skill Tome'
+    )
+];
+
+/*
+ * These are separate source tables. Keep their order aligned with
+ * the original SillyTavern random-option lists.
+ */
+const WILD_ELITE_LOOT_SLOTS = [
+    usable('tansy', 'weapon'),
+    usable('tansy', 'gloves'),
+    usable('tansy', 'chest'),
+    usable('tansy', 'trousers'),
+    usable('tansy', 'ring1', 'vitality'),
+    usable('tansy', 'ring1', 'luck'),
+    usable('tansy', 'neck', 'vitality'),
+    usable('tansy', 'boots', 'luck'),
+    usable('qtik', 'ring1', 'bulwark'),
+    usable('qtik', 'ring1', 'vitality'),
+    usable('qtik', 'amulet', 'bulwark'),
+    usable('qtik', 'wristCuffs', 'vitality'),
+    ...OFF_CLASS_LOOT
+];
+
+const BOSS_LOOT_SLOTS = [
+    usable('tansy', 'weapon'),
+    usable('tansy', 'gloves'),
+    usable('tansy', 'chest'),
+    usable('tansy', 'trousers'),
+    usable('tansy', 'ring1', 'vitality'),
+    usable('tansy', 'neck', 'luck'),
+    usable('qtik', 'ring1', 'bulwark'),
+    usable('qtik', 'amulet', 'vitality'),
+    usable('qtik', 'wristCuffs', 'bulwark'),
+    ...OFF_CLASS_LOOT
+];
+
+function lootRarityFromRoll(rollValue) {
+    assert(
+        Number.isInteger(rollValue) && rollValue >= 1 && rollValue <= 6,
+        'rarityRoll must be 1-6'
+    );
+
+    if (rollValue <= 3) return 'common';
+    if (rollValue <= 5) return 'uncommon';
+    return 'rare';
+}
+
+export function lootStatFromRarity(zone, rarity) {
+    const base = ZONES[zone].base;
+
+    if (rarity === 'common') return base;
+    if (rarity === 'uncommon') {
+        return Math.max(base + 1, Math.round(base * 1.25));
+    }
+    if (rarity === 'rare') {
+        return Math.max(base + 3, Math.round(base * 1.45));
+    }
+    if (rarity === 'epic') {
+        return Math.max(base + 5, Math.round(base * 1.7));
+    }
+    if (rarity === 'legendary') {
+        return Math.max(base + 8, Math.round(base * 2));
+    }
+
+    throw new Error(`Unsupported loot rarity: ${rarity}`);
+}
+
+export function lootBonus(owner, slot, variant, stat) {
+    const result = {
+        crewAtk: 0,
+        tansyMaxHp: 0,
+        qtikMaxHp: 0,
+        frontlineDef: 0,
+        crewLuk: 0
+    };
+
+    if (owner === 'tansy') {
+        if (slot === 'weapon') {
+            result.crewAtk = stat * 2;
+        } else if (slot === 'gloves') {
+            result.crewAtk = stat;
+        } else if (slot === 'chest' || slot === 'trousers') {
+            result.tansyMaxHp = stat * 5;
+            result.crewLuk = 1;
+        } else if (variant === 'vitality') {
+            result.tansyMaxHp = stat * 5;
+        } else if (variant === 'luck') {
+            result.crewLuk = stat;
+        }
+    }
+
+    if (owner === 'qtik') {
+        if (variant === 'bulwark') {
+            result.frontlineDef = stat * 2;
+        } else if (variant === 'vitality') {
+            result.qtikMaxHp = stat * 15;
+        }
+    }
+
+    return result;
+}
+
+function lootItemName(material, loot) {
+    if (!loot.usable) {
+        return `${material} ${loot.restriction}`;
+    }
+
+    const variantName = loot.variant
+        ? ` ${loot.variant[0].toUpperCase()}${loot.variant.slice(1)}`
+        : '';
+
+    const slotNames = {
+        weapon: 'Focus',
+        gloves: 'Bracers',
+        chest: 'Chest',
+        trousers: 'Trousers',
+        ring1: 'Ring',
+        neck: 'Necklace',
+        boots: 'Boots',
+        amulet: 'Amulet',
+        wristCuffs: 'Wrist Cuffs'
+    };
+
+    return `${material}${variantName} ${slotNames[loot.slot]}`;
+}
+
+export function rollLootFromState(
+    state,
+    source,
+    zone = state.encounter?.zone ?? state.zone
+) {
+    assert(ZONES[zone], `Unknown loot zone: ${zone}`);
+
+    const slots = source === 'boss'
+        ? BOSS_LOOT_SLOTS
+        : WILD_ELITE_LOOT_SLOTS;
+
+    const slotRoll = roll(state, slots.length);
+    const rarityRoll = source === 'wild'
+        ? roll(state, 6)
+        : undefined;
+
+    return {
+        ...resolveLootSeed({
+            zone,
+            source,
+            slotRoll,
+            rarityRoll
+        }, state),
+        rolls: { slotRoll, rarityRoll }
+    };
+}
+
+export function resolveLootSeed(test, state = null) {
+    assert(ZONES[test.zone], `Unknown zone: ${test.zone}`);
+
+    assert(
+        ['wild', 'elite', 'boss'].includes(test.source),
+        `Unsupported loot source: ${test.source}`
+    );
+
+    const slots = test.source === 'boss'
+        ? BOSS_LOOT_SLOTS
+        : WILD_ELITE_LOOT_SLOTS;
+
+    assert(
+        Number.isInteger(test.slotRoll) &&
+        test.slotRoll >= 1 &&
+        test.slotRoll <= slots.length,
+        `slotRoll must be 1-${slots.length} for ${test.source}`
+    );
+
+    const loot = slots[test.slotRoll - 1];
+
+    const rarity = test.source === 'wild'
+        ? lootRarityFromRoll(test.rarityRoll)
+        : test.source === 'elite'
+            ? 'uncommon'
+            : 'epic';
+
+    const rarityInfo = LOOT_RARITY_INFO[rarity];
+    const rawStat = lootStatFromRarity(test.zone, rarity);
+    const fallbackName = lootItemName(
+        ZONE_LOOT_MATERIALS[test.zone],
+        loot
+    );
+
+    const item = {
+        name: loot.usable && state
+            ? cosmeticStockName(
+                state,
+                gearCosmeticStockKey(loot.owner, loot.slot, loot.variant),
+                fallbackName,
+                test.zone
+            )
+            : fallbackName,
+
+        source: test.source,
+        slot: loot.slot,
+        owner: loot.owner,
+        variant: loot.variant,
+        rarity: rarityInfo.label,
+        rarityColor: rarityInfo.color,
+        rawStat,
+        bound: false,
+        sellValue: rawStat * 2,
+        bonus: lootBonus(
+            loot.owner,
+            loot.slot,
+            loot.variant,
+            rawStat
+        ),
+        classRestricted: !loot.usable,
+
+        // Any never-equipped gear is unbound and may be listed.
+        tradeStreamEligible: true
+    };
+
+    if (!loot.usable) {
+        item.restriction = loot.restriction;
+    }
+
+    // The Trade-Stream values skill tomes using S=10. Their
+    // NPC pawn value still follows the raw-stat gear rule.
+    if (loot.slot === 'skill_tome') {
+        item.tradeStat = 10;
+    }
+
+    return { ok: true, item };
+}
+
+export function combatFoeLabel(foe, index) {
+    const roleNames = {
+        brute: 'Brute',
+        archer: 'Ranged',
+        mender: 'Mender',
+        hexer: 'Hexer',
+        buffer: 'Buffer',
+        elite: 'Elite',
+        boss: 'Boss'
+    };
+
+    return `${roleNames[foe.role] || foe.role} ${index + 1}`;
+}
+
+export function narrativeFoeLabel(_foe, index) {
+    return `Opponent ${index + 1}`;
+}

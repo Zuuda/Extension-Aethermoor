@@ -1,0 +1,5861 @@
+import { getContext } from '../../../extensions.js';
+import {
+    WORLD_GEOGRAPHY,
+    WORLD_FLAVORS,
+    AETHERMOOR_ACHIEVEMENTS
+} from './data.js';
+import {
+    assert,
+    clone,
+    derived,
+    nextXp,
+    zoneDisplayName,
+    enemyTier,
+    TANSY_SLOTS,
+    QTIK_SLOTS,
+    gearBonus,
+    lukTrinketMultiplier,
+    equippedTrinket,
+    trinketBudget,
+    SHADOW_UNLOCK_LEVEL,
+    SHADOW_TYPE_LABELS,
+    shadowTierFromLevel,
+    shadowSummaryText,
+    shadowMechanics,
+    achievementBonuses,
+    formatAchievementBonus,
+    consumableDefinition,
+    herbalistStock,
+    consumableDisplayName,
+    cosmeticStockName,
+    potionCosmeticStockKey,
+    LOOT_RARITY_INFO,
+    combatFoeLabel
+} from './core.js';
+import {
+    escapeSystemLogHtml,
+    GEAR_SLOT_LABELS,
+    gearSlotLabel,
+    formatGearLabel,
+    TRADE_MARKET_LABELS
+} from './narration.js';
+
+/*
+ * The status strip reads saved mechanics only. It does not infer values
+ * from narration, change campaign state, or trigger a save.
+ */
+export function aethermoorStatusReadouts(state) {
+    const crew = state.crew;
+    const stats = derived(crew);
+
+    return [
+        { key: 'level', text: `Level: ${crew.level}` },
+        { key: 'xp', text: `XP: ${crew.xp}/${nextXp(crew.level)}` },
+        {
+            key: 'qtik',
+            text: `Q'tik HP: ${crew.qtik.hp}/${stats.qtikMaxHp}`
+        },
+        {
+            key: 'tansy',
+            text: `Tansy HP: ${crew.tansy.hp}/${stats.tansyMaxHp}`
+        },
+        { key: 'silver', text: `Silver: ${crew.purse}s` }
+    ];
+}
+
+export function createAethermoorUi(api) {
+    const {
+        AETHERMOOR_METADATA_KEY,
+        AETHERMOOR_DEBUG_KEY,
+        AETHERMOOR_DEBUG_LIMIT,
+        INN_SERVICES,
+        AETHERMOOR_INSTANCE_COMMAND,
+        AETHERMOOR_MOVE_COMMAND,
+        AETHERMOOR_INVESTIGATE_SIGN_COMMAND,
+        AETHERMOOR_EXPLORE_COMMAND,
+        runStoredMechanic,
+        resetAethermoorCampaign,
+        reportAethermoorError,
+        ensureQuestJournal,
+        freeZoneSettlement,
+        resolveVendorAction,
+        resolveShadowDeckAction,
+        normalizeEncounterPotionUses,
+        telegraphLabel,
+        telegraphEffects,
+        passiveAttackPenalty,
+        packTacticDefinition,
+        findInstancePath,
+        shortestRoute,
+        routeNodeId,
+        destinationCommand,
+        exploreRegionCommand,
+        investigateSignCommand,
+        instanceCommand,
+        saveNarrationDebugChange,
+        isHandoffsPaused,
+        setHandoffsPaused
+    } = api;
+
+    const aethermoorContractNotifications = [];
+    let aethermoorContractNotificationBusy = false;
+    let aethermoorContractNotificationEpoch = 0;
+
+    function clearAethermoorContractNotifications() {
+        aethermoorContractNotificationEpoch++;
+        aethermoorContractNotifications.length = 0;
+        aethermoorContractNotificationBusy = false;
+        document.getElementById('aethermoor_contract_popup')?.remove();
+        document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
+    }
+
+    function scheduleAethermoorContractNotifications(before, after, metadata) {
+        const oldJournal = ensureQuestJournal(clone(before));
+        const newJournal = ensureQuestJournal(clone(after));
+
+        const oldOffers = new Set(
+            oldJournal.offered.map(quest => quest.id)
+        );
+        const oldCompleted = new Set(
+            oldJournal.completed.map(quest => quest.id)
+        );
+        const oldAccepted = new Map(
+            oldJournal.accepted.map(quest => [quest.id, quest])
+        );
+
+        const notices = [];
+
+        for (const quest of newJournal.offered) {
+            if (!oldOffers.has(quest.id)) {
+                notices.push({
+                    type: 'offered',
+                    questId: quest.id
+                });
+            }
+        }
+
+        for (const quest of newJournal.accepted) {
+            const previous = oldAccepted.get(quest.id);
+            if (
+                previous &&
+                (quest.completedGates?.length || 0) >
+                    (previous.completedGates?.length || 0)
+            ) {
+                notices.push({
+                    type: 'gate',
+                    quest: clone(quest),
+                    gate: clone(quest.completedGates.at(-1))
+                });
+            }
+        }
+
+        for (const quest of newJournal.completed) {
+            if (!oldCompleted.has(quest.id)) {
+                notices.push({
+                    type: 'complete',
+                    quest: clone(quest)
+                });
+            }
+        }
+
+        const oldImprintId = before?.pendingShadowImprints?.encounterId || null;
+        const newImprints = after?.pendingShadowImprints;
+        if (
+            newImprints?.imprints?.length > 0 &&
+            newImprints.encounterId !== oldImprintId
+        ) {
+            notices.push({
+                type: 'shadow_imprints',
+                encounterId: newImprints.encounterId
+            });
+        }
+
+        if (!notices.length) return;
+        const epoch = aethermoorContractNotificationEpoch;
+        const scheduledNotices = notices.map(notice => ({
+            ...notice,
+            metadata
+        }));
+
+        // Ignore callbacks scheduled by a campaign that has since been reset.
+        setTimeout(() => {
+            if (
+                epoch !== aethermoorContractNotificationEpoch ||
+                getContext().chatMetadata !== metadata
+            ) {
+                return;
+            }
+
+            aethermoorContractNotifications.push(...scheduledNotices);
+            void showNextAethermoorContractNotification();
+        }, 0);
+    }
+
+    async function showNextAethermoorContractNotification() {
+        if (
+            aethermoorContractNotificationBusy ||
+            !aethermoorContractNotifications.length
+        ) {
+            return;
+        }
+
+        aethermoorContractNotificationBusy = true;
+        const notice = aethermoorContractNotifications.shift();
+        const epoch = aethermoorContractNotificationEpoch;
+
+        if (getContext().chatMetadata !== notice.metadata) {
+            aethermoorContractNotificationBusy = false;
+            void showNextAethermoorContractNotification();
+            return;
+        }
+
+        try {
+            if (notice.type === 'offered') {
+                await showAethermoorContractOffer(
+                    notice.questId,
+                    notice.metadata,
+                    epoch
+                );
+            } else if (notice.type === 'shadow_imprints') {
+                await showAethermoorShadowImprintPopup(
+                    notice.metadata,
+                    epoch,
+                    true
+                );
+            } else if (
+                epoch === aethermoorContractNotificationEpoch &&
+                getContext().chatMetadata === notice.metadata
+            ) {
+                showAethermoorContractProgress(notice);
+            }
+        } catch (error) {
+            if (epoch !== aethermoorContractNotificationEpoch) return;
+
+            aethermoorContractNotificationBusy = false;
+            reportAethermoorError(
+                error,
+                'Contract notification failed'
+            );
+            void showNextAethermoorContractNotification();
+        }
+    }
+
+    function finishAethermoorContractNotification() {
+        document.getElementById('aethermoor_contract_popup')?.remove();
+        document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
+        aethermoorContractNotificationBusy = false;
+        void showNextAethermoorContractNotification();
+    }
+
+    function formatQuestStatus(quest) {
+        if (!quest) {
+            return 'No active quest offer.';
+        }
+
+        const variantLabels = {
+            paymaster_strongbox: 'Paymaster Strongbox',
+            cipher_compartment: 'Cipher Compartment',
+            scout_dead_drop: 'Scout Dead-Drop',
+            rogue_automaton: 'Rogue Pre-Calamity Construct',
+            breached_seal: 'Breached Sister-Vault',
+            leyline_anomaly: 'Leaking Conduit Anomaly',
+            lost: 'Lost Person',
+            abducted: 'Abducted Person'
+        };
+
+        const lines = [
+            `Quest: ${quest.title}`,
+            `Status: ${quest.status}`,
+            `Rank: ${quest.rank}`,
+            ...(variantLabels[quest.variant?.id]
+                ? [`Variant: ${variantLabels[quest.variant.id]}`]
+                : []),
+            `Gates: ${quest.gates}`,
+            `Payout: ${quest.payout.xp} XP, ` +
+                `${quest.payout.silver} silver, ` +
+                `${quest.payout.repSteps} reputation step(s)`,
+            `Salvage: ${quest.salvage.name} ` +
+                `(${quest.salvage.rarity})`,
+            ''
+        ];
+
+        if (quest.status === 'offered') {
+            lines.push(
+                'This quest has been offered but not accepted.',
+                `First objective: ${quest.currentGate?.objective || 'not established'}`
+            );
+        } else if (quest.status === 'in_progress') {
+            lines.push(
+                `Current gate: ${quest.currentGate?.step || 1}/` +
+                `${quest.currentGate?.total || quest.gates}`,
+                `Mode: ${quest.currentGate?.mode || 'not established'}`,
+                `Objective: ${quest.currentGate?.objective || 'not established'}`,
+                `Terminal threat: ${
+                    quest.terminalThreat?.revealed
+                        ? quest.terminalThreat.resolved
+                            ? 'resolved'
+                            : 'revealed'
+                        : 'not revealed'
+                }`
+            );
+        } else if (quest.status === 'abandoned') {
+            lines.push(
+                `Abandoned at gate ${quest.abandonedAtGate || 'unknown'}.`,
+                'No quest rewards or reputation were granted.'
+            );
+        } else if (quest.status === 'cancelled') {
+            lines.push(
+                `Cancelled at gate ${quest.cancelledAtGate || 'unknown'}.`,
+                'No quest rewards or reputation were granted.'
+            );
+        } else if (quest.status === 'failed') {
+            lines.push(
+                `Failed at gate ${quest.failedAtGate || 'unknown'}.`,
+                'No quest rewards or reputation were granted.'
+            );
+        } else if (quest.status === 'declined') {
+            lines.push('This quest was declined.');
+        } else if (quest.status === 'complete') {
+            lines.push('This quest has been completed.');
+        } else if (quest.status === 'retired_test') {
+            lines.push(
+                `This test quest was retired: ${
+                    quest.retiredReason || 'no reason recorded'
+                }.`,
+                'No rewards were granted.'
+            );
+        }
+
+        if (
+            quest.status === 'in_progress' &&
+            quest.objectiveResolution &&
+            quest.structureV2?.family === 'rescue_person'
+        ) {
+            lines.push(
+                'The person must reach the origin settlement safely. ' +
+                'Confirmed arrival completes the quest automatically.'
+            );
+        }
+
+        return lines.join('\n');
+    }
+
+    function openAethermoorTab(tab) {
+        aethermoorActiveTab = tab;
+
+        if (aethermoorPanelOpen && aethermoorPanelElement?.hidden === false) {
+            renderAethermoorTab(tab);
+        } else {
+            openAethermoorPanel();
+        }
+    }
+
+    let aethermoorPanelElement = null;
+    let aethermoorPanelOpen = false;
+    let aethermoorActiveTab = 'combat';
+
+    function addAethermoorPanelStyles() {
+        if (document.getElementById('aethermoor_panel_styles')) return;
+        const style = document.createElement('style');
+        style.id = 'aethermoor_panel_styles';
+        style.textContent = `
+.aethermoor-panel { position:fixed; left:auto; top:auto; right:16px; bottom:82px; z-index:10001; width:520px; height:560px; min-width:320px; min-height:240px; max-width:calc(100vw - 24px); max-height:calc(100vh - 24px); overflow:hidden; display:flex; flex-direction:column; resize:both; color:#d0d7de; background:#12161c; border:1px solid #2b3542; border-radius:3px; box-shadow:0 12px 36px rgba(0,0,0,0.55); }
+.aethermoor-panel[hidden], .aethermoor-status-strip[hidden], .aethermoor-queued-move[hidden], .aethermoor-tab-view[hidden], .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-group[hidden] { display:none; }
+.aethermoor-panel-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 12px; border-bottom:1px solid #1f2730; background:#101419; cursor:move; user-select:none; touch-action:none; }
+.aethermoor-panel-title { color:#4da6ff; font-family:Consolas,monospace; font-size:12px; font-weight:700; letter-spacing:1px; }
+.aethermoor-status-strip { display:flex; flex-wrap:wrap; gap:4px 12px; padding:7px 12px; color:#d0d7de; background:#101419; border-bottom:1px solid #1f2730; font:11px/1.4 Consolas,monospace; }
+.aethermoor-status-strip span { white-space:nowrap; }
+.aethermoor-status-strip [data-stat="level"] { color:#c084fc; }
+.aethermoor-status-strip [data-stat="xp"] { color:#4ade80; }
+.aethermoor-status-strip [data-stat="qtik"] { color:#38bdf8; }
+.aethermoor-status-strip [data-stat="tansy"] { color:#f9a8d4; }
+.aethermoor-status-strip [data-stat="silver"] { color:#ffd166; }
+.aethermoor-status-copy { margin-left:auto; padding:1px 7px; color:#9caab8; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; }
+.aethermoor-status-copy:hover, .aethermoor-status-copy:focus-visible { color:#ffffff; border-color:#4da6ff; }
+.aethermoor-queued-move { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 12px; color:#ffd166; background:#181d23; border-bottom:1px solid #2b3542; border-left:3px solid #ffd166; font:11px/1.4 Consolas,monospace; }
+.aethermoor-queued-move-cancel { padding:2px 7px; color:#f87171; background:#12161c; border:1px solid #f87171; border-radius:2px; cursor:pointer; font:inherit; flex-shrink:0; }
+.aethermoor-queued-move-cancel:hover, .aethermoor-queued-move-cancel:focus-visible { color:#ffffff; background:#2b181c; }
+.aethermoor-panel-close { min-width:28px; padding:3px 8px; color:#9caab8; background:transparent; border:1px solid #2b3542; cursor:pointer; }
+.aethermoor-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:7px 8px; background:#101419; border-bottom:1px solid #1f2730; }
+.aethermoor-tab { min-width:0; padding:6px; color:#9caab8; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font-size:11px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aethermoor-tab.active { color:#ffffff; }
+.aethermoor-tab[data-tab="combat"].active { border-top:2px solid #ef4444; }
+.aethermoor-tab[data-tab="quests"].active { border-top:2px solid #d99b26; }
+.aethermoor-tab[data-tab="world"].active { border-top:2px solid #4da6ff; }
+.aethermoor-tab[data-tab="instances"].active { border-top:2px solid #c084fc; }
+.aethermoor-tab[data-tab="inventory"].active { border-top:2px solid #4ade80; }
+.aethermoor-tab[data-tab="shops"].active { border-top:2px solid #ffd166; }
+.aethermoor-tab[data-tab="achievements"].active { border-top:2px solid #fbbf24; }
+.aethermoor-tab[data-tab="aethernet"].active { border-top:2px solid #38bdf8; }
+.aethermoor-tab:disabled { opacity:0.4; cursor:not-allowed; }
+.aethermoor-panel-content { min-height:150px; overflow:auto; padding:12px; }
+.aethermoor-contract-popup { position:fixed; z-index:10003; top:50%; left:50%; transform:translate(-50%,-50%); width:min(450px,calc(100vw - 24px)); box-sizing:border-box; padding:12px; color:#d0d7de; background:#12161c; border:1px solid #2b3542; border-left:3px solid #d99b26; border-radius:2px; box-shadow:0 12px 36px rgba(0,0,0,0.65); font:11px/1.45 'Segoe UI',Tahoma,sans-serif; }
+.aethermoor-contract-popup-header { display:flex; justify-content:space-between; gap:10px; padding-bottom:5px; margin-bottom:8px; border-bottom:1px solid #1f2730; }
+.aethermoor-contract-popup-heading { color:#d99b26; font-weight:700; text-transform:uppercase; letter-spacing:0.8px; }
+.aethermoor-contract-popup-rank { color:#4ade80; font-weight:700; }
+.aethermoor-contract-popup-title { color:#ffffff; font-weight:700; }
+.aethermoor-contract-popup-rewards { margin-top:8px; }
+.aethermoor-contract-popup-salvage { margin-top:6px; overflow-wrap:anywhere; }
+.aethermoor-contract-popup-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+.aethermoor-contract-popup-actions button { padding:6px 9px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; font:inherit; }
+.aethermoor-contract-popup-actions button:hover, .aethermoor-contract-popup-actions button:focus-visible { border-color:#d99b26; color:#ffffff; }
+.aethermoor-contract-popup-actions button:disabled { opacity:0.45; cursor:not-allowed; }
+#aethermoor_main_button { border-left:2px solid #4da6ff; }
+.aethermoor-tab-view { display:grid; align-content:start; gap:10px; }
+.aethermoor-ui-section { display:grid; gap:7px; padding:10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #4da6ff; }
+.aethermoor-ui-section[data-accent="combat"] { border-left-color:#ef4444; }
+.aethermoor-ui-section[data-accent="quest"] { border-left-color:#d99b26; }
+.aethermoor-ui-section[data-accent="msq"] { border-left-color:#c084fc; }
+.aethermoor-ui-section[data-accent="world"] { border-left-color:#4da6ff; }
+.aethermoor-ui-section[data-accent="shadow"] { border-left-color:#7c3aed; background:#100c18; border-color:#2e1f47; }
+.aethermoor-quest-drawer { padding:10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #d99b26; }
+.aethermoor-quest-drawer[data-msq="true"] { border-left-color:#c084fc; background:#161420; }
+.aethermoor-quest-drawer[data-history="true"] { border-left-color:#6e7f91; }
+.aethermoor-quest-drawer > summary { cursor:pointer; color:#ffffff; font-family:Consolas,monospace; font-size:11px; font-weight:700; letter-spacing:0.6px; list-style-position:outside; }
+.aethermoor-quest-drawer[data-msq="true"] > summary { color:#c084fc; }
+.aethermoor-quest-drawer-body { display:grid; gap:7px; margin-top:8px; }
+.aethermoor-ui-heading { color:#ffffff; font-family:Consolas,monospace; font-size:11px; font-weight:700; letter-spacing:0.6px; }
+.aethermoor-ui-text { color:#9caab8; font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.aethermoor-shop { position:fixed; z-index:10002; top:50%; left:50%; transform:translate(-50%,-50%); width:min(620px,calc(100vw - 24px)); height:min(75vh,720px); min-width:min(320px,calc(100vw - 24px)); min-height:min(260px,calc(100vh - 24px)); max-width:calc(100vw - 24px); max-height:calc(100vh - 24px); resize:both; overflow:auto; box-sizing:border-box; padding:12px; color:#d0d7de; background:#12161c; border:1px solid #2b3542; border-left:3px solid #4da6ff; box-shadow:0 12px 36px rgba(0,0,0,0.65); font:12px/1.5 Consolas,monospace; }
+.aethermoor-shop-header { position:sticky; top:-12px; z-index:2; display:flex; justify-content:space-between; align-items:center; gap:12px; margin:-12px -12px 0; padding:12px 12px 8px; background:#12161c; border-bottom:1px solid #1f2730; cursor:move; user-select:none; touch-action:none; }
+.aethermoor-shop-header-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+.aethermoor-shop-confirm { color:#4ade80; border-color:#4ade80; }
+.aethermoor-shop-title { color:#ffffff; font-weight:700; }
+.aethermoor-shop-summary { margin:8px 0; color:#9caab8; white-space:pre-wrap; }
+.aethermoor-vendor-row { padding:9px 0; border-top:1px solid #1f2730; }
+.aethermoor-vendor-name { color:#ffffff; font-weight:700; }
+.aethermoor-vendor-detail { color:#9caab8; }
+.aethermoor-inventory-item { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-top:1px solid #1f2730; }
+.aethermoor-inventory-item:first-child { border-top:0; }
+.aethermoor-inventory-item-main { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.aethermoor-inventory-item-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; }
+.aethermoor-inventory-item-actions button { padding:4px 7px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; font:inherit; white-space:nowrap; }
+.aethermoor-inventory-item-actions button:hover, .aethermoor-inventory-item-actions button:focus-visible { border-color:#4da6ff; color:#ffffff; }
+.aethermoor-rarity-common { color:#ffffff; }
+.aethermoor-rarity-uncommon, .aethermoor-inventory-gain, .aethermoor-trade-gain { color:#4ade80; }
+.aethermoor-rarity-rare { color:#38bdf8; }
+.aethermoor-rarity-epic { color:#c084fc; }
+.aethermoor-rarity-legendary { color:#fbbf24; }
+.aethermoor-inventory-loss, .aethermoor-trade-loss { color:#f87171; }
+.aethermoor-inventory-neutral, .aethermoor-trade-even { color:#9caab8; }
+.aethermoor-herbalist-window .aethermoor-vendor-name { color:#4ade80; }
+.aethermoor-inn-window .aethermoor-vendor-name, .aethermoor-inn-window .aethermoor-inn-price { color:#ffffff; }
+.aethermoor-inn-price { font-weight:700; }
+.aethermoor-herbalist-window .aethermoor-vendor-row button, .aethermoor-inn-window .aethermoor-vendor-row button { min-width:28px; margin:7px 6px 0 0; padding:3px 7px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; }
+.aethermoor-herbalist-window .aethermoor-vendor-row button:hover, .aethermoor-inn-window .aethermoor-vendor-row button:hover { border-color:#4da6ff; }
+.aethermoor-herbalist-window .aethermoor-vendor-row button:disabled, .aethermoor-inn-window .aethermoor-vendor-row button:disabled { opacity:0.4; cursor:not-allowed; }
+.aethermoor-herbalist-window .aethermoor-vendor-row span, .aethermoor-inn-window .aethermoor-vendor-row span { display:inline-block; min-width:30px; text-align:center; color:#ffd166; }
+.aethermoor-inn-window .aethermoor-vendor-row span.aethermoor-inn-price { min-width:0; text-align:left; color:#ffffff; }
+.aethermoor-trade-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.aethermoor-trade-column { min-width:0; padding:10px; background:#181d23; border:1px solid #2b3542; box-shadow:inset 0 1px 8px rgba(0,0,0,0.25); }
+.aethermoor-trade-column > h3 { margin:0 0 8px; color:#ffffff; font-size:12px; }
+.aethermoor-trade-option { display:block; width:100%; margin-top:6px; padding:8px; color:#d0d7de; background:#12161c; border:1px solid #2b3542; text-align:left; white-space:pre-wrap; cursor:pointer; font:inherit; }
+.aethermoor-trade-option:hover, .aethermoor-trade-option:focus-visible { border-color:#4da6ff; }
+.aethermoor-trade-option[aria-pressed="true"] { border-color:#4ade80; box-shadow:0 0 0 1px #4ade80,0 0 12px rgba(74,222,128,0.16); }
+.aethermoor-trade-option:disabled { opacity:0.45; cursor:not-allowed; }
+.aethermoor-trade-ledger { position:sticky; bottom:-12px; margin:12px -12px -12px; padding:12px; color:#ffd166; background:#101419; border-top:1px solid #2b3542; box-shadow:0 -8px 20px rgba(0,0,0,0.45); }
+.aethermoor-knowledge { padding:10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #4da6ff; }
+.aethermoor-knowledge > summary, .aethermoor-knowledge-group > summary { cursor:pointer; padding:4px 0; }
+.aethermoor-knowledge-group { margin-top:8px; padding-left:8px; border-left:1px solid #2b3542; }
+.aethermoor-knowledge-group > summary { color:#d0d7de; font-size:12px; font-weight:700; }
+.aethermoor-knowledge-group > .aethermoor-ui-section, .aethermoor-knowledge-group > .aethermoor-ui-text { margin-top:8px; }
+.aethermoor-knowledge summary:focus-visible { outline:2px solid #4da6ff; outline-offset:3px; }
+.aethermoor-ui-actions { display:grid; gap:6px; }
+.aethermoor-ui-action { width:100%; padding:8px 10px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; text-align:left; }
+.aethermoor-ui-action:hover:not(:disabled), .aethermoor-ui-action:focus-visible:not(:disabled) { color:#ffffff; border-color:#4da6ff; }
+.aethermoor-ui-action:disabled { opacity:0.45; cursor:not-allowed; }
+.aethermoor-ui-action[data-accent="quest"]:hover, .aethermoor-ui-action[data-accent="quest"]:focus-visible { border-color:#d99b26; }
+.aethermoor-action-row { display:flex; flex-wrap:wrap; gap:6px; }
+.aethermoor-action-row .aethermoor-ui-action { width:auto; flex:1 1 0; min-width:110px; padding:6px 9px; text-align:center; font-size:11px; font-weight:700; }
+.aethermoor-action-row-danger .aethermoor-ui-action { padding:4px 8px; font-size:10px; font-weight:400; color:#9caab8; }
+.aethermoor-action-row-danger .aethermoor-ui-action:hover:not(:disabled) { color:#f87171; border-color:#f87171; }
+.aethermoor-debug-records { display:grid; gap:8px; }
+.aethermoor-debug-record { display:grid; gap:6px; padding:8px; background:#181d23; border:1px solid #2b3542; border-left:3px solid #c084fc; }
+.aethermoor-map-node-clickable { cursor:pointer; }
+.aethermoor-map-node-clickable:hover .aethermoor-map-node-main { filter:brightness(1.35); stroke-width:2.5; }
+.aethermoor-charsheet-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:10px 0 12px; }
+.aethermoor-charsheet-stat { padding:8px 10px; background:#181d23; border:1px solid #2b3542; border-left:3px solid #4da6ff; cursor:help; }
+.aethermoor-charsheet-stat:hover { border-color:#4da6ff; background:#1d242c; }
+.aethermoor-charsheet-stat-label { color:#9caab8; font-size:10px; text-transform:uppercase; letter-spacing:0.6px; }
+.aethermoor-charsheet-stat-value { color:#ffffff; font-size:14px; font-weight:700; margin-top:2px; }
+.aethermoor-charsheet-stat-sub { color:#6e7f91; font-size:10px; margin-top:2px; }
+.aethermoor-doll-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:stretch; margin-top:8px; }
+.aethermoor-doll-slot { display:flex; flex-direction:column; justify-content:space-between; min-height:68px; padding:7px 8px; background:#12161c; border:1px solid #2b3542; border-radius:2px; box-sizing:border-box; }
+.aethermoor-doll-slot[data-empty="true"] { background:#0e1217; border:1px dashed #2b3542; opacity:0.72; }
+.aethermoor-doll-slot[data-passive="true"] { background:#141920; border:1px solid #2b3542; border-left:2px solid #38bdf8; }
+.aethermoor-doll-slot-header { display:flex; justify-content:space-between; gap:4px; color:#6e7f91; font-size:10px; text-transform:uppercase; letter-spacing:0.5px; }
+.aethermoor-doll-slot-name { font-size:11px; font-weight:700; line-height:1.3; margin:4px 0; overflow-wrap:anywhere; }
+.aethermoor-doll-slot-bonus { color:#4ade80; font-size:10px; }
+.aethermoor-doll-spacer { display:flex; align-items:center; justify-content:center; min-height:68px; opacity:0.22; pointer-events:none; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-group { min-width:0; margin:10px 0; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choices { display:flex; flex-direction:row; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice { display:inline-flex; flex:0 0 auto; flex-direction:column; align-items:center; justify-content:center; min-width:82px; max-width:100%; min-height:42px; padding:7px 10px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; text-align:center; line-height:1.25; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice:hover, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice:focus-visible { color:#ffffff; border-color:#4da6ff; background:#202b36; transform:none; animation:none; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice[aria-pressed="true"] { border-color:#4ade80; outline:2px solid #4ade80; outline-offset:1px; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice:disabled, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice[aria-disabled="true"] { opacity:0.35; cursor:not-allowed; transform:none; animation:none; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-controls { width:100%; max-width:100%; min-width:0; box-sizing:border-box; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-status, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-result { width:100%; max-width:100%; min-width:0; box-sizing:border-box; white-space:pre-wrap !important; overflow-wrap:anywhere; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-result { max-height:260px; overflow-y:auto; margin:8px 0 0; padding:8px 10px; background:#101419; border:1px solid #2b3542; border-left:3px solid #ef4444; border-radius:2px; font:11px/1.45 Consolas,monospace; color:#d0d7de; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-forecast { margin:8px 0; padding:7px 10px; background:#101419; border:1px solid #2b3542; border-left:3px solid #ffd166; border-radius:2px; font:11px/1.45 Consolas,monospace; color:#ffd166; white-space:pre-wrap; overflow-wrap:anywhere; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-title, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-detail, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-telegraph { display:block; width:100%; text-align:center; overflow-wrap:anywhere; }
+.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-telegraph { color:#ffd166; font-size:11px; }
+.aethermoor-tab-view[data-tab="combat"] button, .aethermoor-tab-view[data-tab="combat"] button:hover, .aethermoor-tab-view[data-tab="combat"] button:focus, .aethermoor-tab-view[data-tab="combat"] button:active { animation:none !important; transition:none !important; transform:none !important; }
+.aethermoor-shadow-popup { position:fixed; z-index:10003; top:50%; left:50%; transform:translate(-50%,-50%); width:min(450px,calc(100vw - 24px)); box-sizing:border-box; padding:12px; color:#d0d7de; background:#100c18; border:1px solid #2e1f47; border-left:3px solid #7c3aed; border-radius:2px; box-shadow:0 12px 36px rgba(0,0,0,0.72); font:11px/1.45 'Segoe UI',Tahoma,sans-serif; }
+.aethermoor-shadow-popup-header { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:6px; margin-bottom:8px; border-bottom:1px solid #241838; }
+.aethermoor-shadow-row { display:flex; align-items:flex-start; gap:8px; padding:7px 8px; margin-top:6px; background:#161024; border:1px solid #2e1f47; border-radius:2px; cursor:pointer; }
+.aethermoor-shadow-row:hover { border-color:#7c3aed; }
+.aethermoor-shadow-row input[type="checkbox"] { margin-top:2px; accent-color:#a855f7; cursor:pointer; }
+.aethermoor-shadow-popup-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; margin-top:12px; padding-top:8px; border-top:1px solid #241838; }
+.aethermoor-shadow-popup-actions button { padding:5px 10px; color:#d0d7de; background:#14101f; border:1px solid #2e1f47; border-radius:2px; cursor:pointer; font:inherit; font-weight:700; }
+.aethermoor-shadow-popup-actions button[data-primary="true"] { background:#1c1330; border-color:#7c3aed; color:#e9d5ff; }
+.aethermoor-shadow-popup-actions button:hover:not(:disabled), .aethermoor-shadow-popup-actions button:focus-visible:not(:disabled) { border-color:#a855f7; color:#ffffff; }
+.aethermoor-shadow-popup-actions button:disabled { opacity:0.45; cursor:not-allowed; }
+@media (max-width:600px) {.aethermoor-panel { right:8px; bottom:72px; width:calc(100vw - 16px); height:min(70vh,560px); min-width:0; resize:both; } .aethermoor-tab { padding-inline:4px; } .aethermoor-trade-columns { grid-template-columns:1fr; } .aethermoor-charsheet-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+`;
+        document.head.appendChild(style);
+    }
+
+    function el(tag, props = null, ...children) {
+        const node = document.createElement(tag);
+        if (props) {
+            for (const [k, v] of Object.entries(props)) {
+                if (v === undefined || v === null) continue;
+                if (k === 'className') node.className = v;
+                else if (k === 'text') node.textContent = v;
+                else if (k === 'dataset') Object.assign(node.dataset, v);
+                else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+                else if (k === 'attrs') {
+                    for (const [ak, av] of Object.entries(v)) {
+                        if (av !== undefined && av !== null) node.setAttribute(ak, String(av));
+                    }
+                } else if (k.startsWith('on') && typeof v === 'function') {
+                    node.addEventListener(k.slice(2).toLowerCase(), v);
+                } else {
+                    node[k] = v;
+                }
+            }
+        }
+        for (const child of children.flat()) {
+            if (child !== null && child !== undefined && child !== false) {
+                node.append(child);
+            }
+        }
+        return node;
+    }
+
+    async function copyTextToClipboard(text, failMessage = 'Could not copy to clipboard') {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (_error) {
+            const input = el('textarea', {
+                value: text,
+                style: { position: 'fixed', opacity: '0' }
+            });
+            document.body.appendChild(input);
+            input.focus();
+            input.select();
+            const copied = document.execCommand('copy');
+            input.remove();
+            assert(copied, failMessage);
+        }
+    }
+
+    let aethermoorTabViews = null;
+
+    function ensureAethermoorTabViews() {
+        if (aethermoorTabViews) return aethermoorTabViews;
+        const content = aethermoorPanelElement.querySelector('.aethermoor-panel-content');
+        content.replaceChildren();
+        aethermoorTabViews = {};
+
+        for (const tab of [
+            'combat', 'quests', 'world', 'instances', 'inventory', 'shops',
+            'achievements', 'aethernet'
+        ]) {
+            const view = el('section', {
+                className: 'aethermoor-tab-view',
+                dataset: { tab },
+                hidden: true
+            });
+            content.appendChild(view);
+            aethermoorTabViews[tab] = view;
+        }
+        return aethermoorTabViews;
+    }
+
+    function makeAethermoorSection(title, text, accent = 'world') {
+        return el('section', { className: 'aethermoor-ui-section', dataset: { accent } },
+            el('div', { className: 'aethermoor-ui-heading', text: title }),
+            el('div', { className: 'aethermoor-ui-text', text })
+        );
+    }
+
+    function makeAethermoorAction(label, accent, handler) {
+        return el('button', {
+            type: 'button',
+            className: 'aethermoor-ui-action',
+            dataset: { accent },
+            text: label,
+            onClick: handler
+        });
+    }
+
+    const SALVAGE_BONUS_LABELS = {
+        crewAtk: 'Crew ATK',
+        tansyMaxHp: 'Tansy MaxHP',
+        qtikMaxHp: "Q'tik MaxHP",
+        frontlineDef: 'Frontline DEF',
+        crewLuk: 'Crew LUK'
+    };
+
+    function formatSalvageBonuses(salvage) {
+        return Object.entries(salvage?.bonus || {})
+            .filter(([, value]) => Number(value) > 0)
+            .map(([key, value]) => `+${value} ${SALVAGE_BONUS_LABELS[key] || key}`)
+            .join(', ');
+    }
+
+    function showAethermoorContractProgress(notice) {
+        addAethermoorPanelStyles();
+        const quest = notice.quest;
+        const complete = notice.type === 'complete';
+        const isMsq = quest.isMsq === true;
+
+        const close = el('button', {
+            type: 'button',
+            text: 'Close',
+            onClick: finishAethermoorContractNotification
+        });
+
+        const bonusText = complete && quest.salvage ? formatSalvageBonuses(quest.salvage) : '';
+        const popup = el('section', {
+            id: 'aethermoor_contract_popup',
+            className: 'aethermoor-contract-popup',
+            style: isMsq ? { borderLeftColor: '#c084fc' } : null,
+            attrs: {
+                role: 'dialog',
+                'aria-label': `${complete ? 'Contract complete' : 'Gate cleared'}: ${quest.title}`
+            }
+        },
+            el('div', { className: 'aethermoor-contract-popup-header' },
+                el('b', {
+                    className: 'aethermoor-contract-popup-heading',
+                    style: isMsq ? { color: '#c084fc' } : null,
+                    text: complete
+                        ? (isMsq ? 'System Log // Main Story Complete' : 'System Log // Contract Complete')
+                        : (isMsq ? 'System Log // Main Story Gate Cleared' : 'System Log // Gate Cleared')
+                }),
+                el('b', {
+                    className: 'aethermoor-contract-popup-rank',
+                    text: complete ? `RANK ${quest.rank}` : `GATE ${notice.gate.step}/${quest.gates}`
+                })
+            ),
+            el('div', {
+                text: complete
+                    ? `Completed: ${quest.title}`
+                    : `${quest.title} — ${notice.gate.objective}`
+            }),
+            el('div', {
+                style: { marginTop: '6px' },
+                text: complete
+                    ? `+${quest.payout.xp} XP | +${quest.payout.silver} silver | +${quest.payout.repSteps} reputation step(s)`
+                    : `Next: ${quest.currentGate?.objective || 'Not recorded'}`
+            }),
+            complete && quest.salvage && el('div', {
+                className: 'aethermoor-contract-popup-salvage',
+                style: { color: quest.salvage.rarityColor || '#d0d7de' },
+                text: `System salvage: ${formatGearLabel(quest.salvage)}${bonusText ? ` — ${bonusText}` : ''}`
+            }),
+            el('div', { className: 'aethermoor-contract-popup-actions' }, close)
+        );
+
+        document.body.appendChild(popup);
+        close.focus();
+    }
+
+    async function showAethermoorContractOffer(
+        questId,
+        expectedMetadata = getContext().chatMetadata,
+        expectedEpoch = aethermoorContractNotificationEpoch
+    ) {
+        if (
+            getContext().chatMetadata !== expectedMetadata ||
+            expectedEpoch !== aethermoorContractNotificationEpoch
+        ) {
+            if (expectedEpoch === aethermoorContractNotificationEpoch) {
+                aethermoorContractNotificationBusy = false;
+                void showNextAethermoorContractNotification();
+            }
+            return;
+        }
+
+        const snapshot = await readStoredCombatState();
+
+        if (
+            getContext().chatMetadata !== expectedMetadata ||
+            expectedEpoch !== aethermoorContractNotificationEpoch
+        ) {
+            if (expectedEpoch === aethermoorContractNotificationEpoch) {
+                aethermoorContractNotificationBusy = false;
+                void showNextAethermoorContractNotification();
+            }
+            return;
+        }
+
+        const quest = ensureQuestJournal(snapshot.state).offered.find(
+            entry => entry.id === questId && entry.status === 'offered'
+        );
+
+        if (!quest) {
+            finishAethermoorContractNotification();
+            return;
+        }
+
+        addAethermoorPanelStyles();
+        document.getElementById('aethermoor_contract_popup')?.remove();
+
+        const isMsq = quest.isMsq === true;
+        const accept = el('button', { type: 'button', text: 'Accept', onClick: () => void decide('accept') });
+        const decline = el('button', { type: 'button', text: 'Decline', onClick: () => void decide('decline') });
+        const later = el('button', { type: 'button', text: 'Close / Later', onClick: finishAethermoorContractNotification });
+
+        async function decide(action) {
+            accept.disabled = true;
+            decline.disabled = true;
+            try {
+                assert(
+                    getContext().chatMetadata === expectedMetadata &&
+                    expectedEpoch === aethermoorContractNotificationEpoch,
+                    'Chat or campaign changed; reopen this offer in its original chat'
+                );
+                const output = await runStoredMechanic({
+                    cases: [{ name: `contract_popup_${action}`, kind: 'quest', action, questId }]
+                });
+                assert(
+                    output?.ok === true && output.results?.[0]?.ok !== false,
+                    output?.results?.[0]?.error || `Could not ${action} the contract`
+                );
+                finishAethermoorContractNotification();
+                toastr.info(action === 'accept' ? 'Contract accepted.' : 'Contract declined.', 'Aethermoor');
+                if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+            } catch (error) {
+                accept.disabled = false;
+                decline.disabled = false;
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            }
+        }
+
+        const bonusText = formatSalvageBonuses(quest.salvage);
+        const popup = el('section', {
+            id: 'aethermoor_contract_popup',
+            className: 'aethermoor-contract-popup',
+            style: isMsq ? { borderLeftColor: '#c084fc' } : null,
+            attrs: { role: 'dialog', 'aria-label': `Contract offered: ${quest.title}` }
+        },
+            el('div', { className: 'aethermoor-contract-popup-header' },
+                el('span', {
+                    className: 'aethermoor-contract-popup-heading',
+                    style: isMsq ? { color: '#c084fc' } : null,
+                    text: isMsq ? 'System Log // Main Story Offered' : 'System Log // Contract Offered'
+                }),
+                el('span', {
+                    className: 'aethermoor-contract-popup-rank',
+                    style: isMsq ? { color: '#c084fc' } : null,
+                    text: isMsq
+                        ? `${(quest.msq?.isClimax || quest.msq?.phase === 'finale') ? 'FINALE' : `CH. ${quest.msq?.chapter || 1}`} · RANK ${quest.rank}`
+                        : `RANK ${quest.rank}`
+                })
+            ),
+            el('div', { className: 'aethermoor-contract-popup-title', text: quest.title }),
+            el('div', { text: quest.pitch || '' }),
+            el('div', {
+                style: { marginTop: '6px' },
+                text: `First objective: ${quest.currentGate?.objective || 'Not recorded'}`
+            }),
+            el('div', { className: 'aethermoor-contract-popup-rewards' },
+                el('b', { style: { color: '#4ade80' }, text: `${quest.payout.xp} XP` }),
+                ' | ',
+                el('b', { style: { color: '#ffd166' }, text: `${quest.payout.silver} silver` }),
+                ' | ',
+                el('b', { style: { color: '#38bdf8' }, text: `${quest.payout.repSteps} reputation step(s)` })
+            ),
+            el('div', { className: 'aethermoor-contract-popup-salvage' },
+                'System salvage: ',
+                el('b', {
+                    style: { color: quest.salvage.rarityColor || '#d0d7de' },
+                    text: formatGearLabel(quest.salvage)
+                }),
+                bonusText ? ` — ${bonusText}` : ''
+            ),
+            el('div', { className: 'aethermoor-contract-popup-actions' }, accept, decline, later)
+        );
+
+        document.body.appendChild(popup);
+        accept.focus();
+    }
+
+    async function showAethermoorShadowImprintPopup(
+        expectedMetadata = getContext().chatMetadata,
+        expectedEpoch = aethermoorContractNotificationEpoch,
+        fromQueue = false
+    ) {
+        const closePopup = () => {
+            if (fromQueue) {
+                finishAethermoorContractNotification();
+            } else {
+                document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
+            }
+        };
+
+        if (
+            getContext().chatMetadata !== expectedMetadata ||
+            (fromQueue && expectedEpoch !== aethermoorContractNotificationEpoch)
+        ) {
+            if (fromQueue && expectedEpoch === aethermoorContractNotificationEpoch) {
+                aethermoorContractNotificationBusy = false;
+                void showNextAethermoorContractNotification();
+            }
+            return;
+        }
+
+        const snapshot = await readStoredCombatState();
+
+        if (
+            getContext().chatMetadata !== expectedMetadata ||
+            (fromQueue && expectedEpoch !== aethermoorContractNotificationEpoch)
+        ) {
+            if (fromQueue && expectedEpoch === aethermoorContractNotificationEpoch) {
+                aethermoorContractNotificationBusy = false;
+                void showNextAethermoorContractNotification();
+            }
+            return;
+        }
+
+        const offer = snapshot.state?.pendingShadowImprints;
+        const imprints = offer?.imprints || [];
+        if (imprints.length === 0) {
+            closePopup();
+            return;
+        }
+
+        addAethermoorPanelStyles();
+        document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
+
+        const selected = new Set(imprints.map(entry => entry.type));
+        const bindBtn = el('button', {
+            type: 'button',
+            dataset: { primary: 'true' },
+            text: imprints.length > 1 ? 'Bind Selected' : 'Bind'
+        });
+        const dismissBtn = el('button', { type: 'button', text: 'Dismiss' });
+        const laterBtn = el('button', { type: 'button', text: 'Later', onClick: closePopup });
+
+        const refreshBindButton = () => {
+            bindBtn.disabled = selected.size === 0;
+            bindBtn.textContent = selected.size > 1
+                ? `Bind Selected (${selected.size})`
+                : 'Bind';
+        };
+
+        const rows = imprints.map(entry => {
+            const name = SHADOW_TYPE_LABELS[entry.type] || entry.type;
+            const meta = entry.type === 'archer'
+                ? `(Lv ${entry.sourceMobLevel})`
+                : `(Lv ${entry.sourceMobLevel} · Tier ${entry.shadowTier})`;
+            const checkbox = el('input', {
+                type: 'checkbox',
+                checked: true,
+                onChange: () => {
+                    if (checkbox.checked) selected.add(entry.type);
+                    else selected.delete(entry.type);
+                    refreshBindButton();
+                }
+            });
+
+            return el('label', { className: 'aethermoor-shadow-row' },
+                checkbox,
+                el('div', { style: { minWidth: '0', flex: '1' } },
+                    el('div', null,
+                        el('b', { style: { color: '#e9d5ff' }, text: name }),
+                        ' ',
+                        el('span', { style: { color: '#9caab8' }, text: meta }),
+                        ' — ',
+                        entry.isNew
+                            ? el('b', { style: { color: '#4ade80' }, text: 'New Imprint' })
+                            : el('b', {
+                                style: { color: '#ffd166' },
+                                text: `Replaces Tier ${entry.previousTier} (Lv ${entry.previousLevel})`
+                            })
+                    ),
+                    el('div', {
+                        style: { color: '#9caab8', marginTop: '2px' },
+                        text: shadowSummaryText(entry.type, entry.shadowTier)
+                    })
+                )
+            );
+        });
+
+        bindBtn.addEventListener('click', async () => {
+            if (selected.size === 0) return;
+            bindBtn.disabled = true;
+            dismissBtn.disabled = true;
+            try {
+                assert(
+                    getContext().chatMetadata === expectedMetadata,
+                    'Chat changed; reopen this imprint offer in its original chat'
+                );
+                const output = await runStoredMechanic({
+                    cases: [{
+                        name: 'bind_shadow_imprints',
+                        kind: 'shadows',
+                        action: 'bind_imprints',
+                        shadowTypes: [...selected]
+                    }]
+                });
+                assert(
+                    output?.ok === true && output.results?.[0]?.ok !== false,
+                    output?.results?.[0]?.error || 'Could not bind shadow imprints'
+                );
+                closePopup();
+                toastr.success(
+                    `Bound ${selected.size} shadow imprint${selected.size === 1 ? '' : 's'}. Queued for the GM.`,
+                    'Aethermoor'
+                );
+                if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+            } catch (error) {
+                bindBtn.disabled = false;
+                dismissBtn.disabled = false;
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            }
+        });
+
+        dismissBtn.addEventListener('click', async () => {
+            bindBtn.disabled = true;
+            dismissBtn.disabled = true;
+            try {
+                assert(
+                    getContext().chatMetadata === expectedMetadata,
+                    'Chat changed; reopen this imprint offer in its original chat'
+                );
+                const output = await runStoredMechanic({
+                    cases: [{
+                        name: 'dismiss_shadow_imprints',
+                        kind: 'shadows',
+                        action: 'dismiss_imprints'
+                    }]
+                });
+                assert(
+                    output?.ok === true && output.results?.[0]?.ok !== false,
+                    output?.results?.[0]?.error || 'Could not dismiss shadow imprints'
+                );
+                closePopup();
+                toastr.info('Shadow imprints dismissed.', 'Aethermoor');
+                if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+            } catch (error) {
+                bindBtn.disabled = false;
+                dismissBtn.disabled = false;
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            }
+        });
+
+        const popup = el('section', {
+            id: 'aethermoor_shadow_imprint_popup',
+            className: 'aethermoor-shadow-popup',
+            attrs: { role: 'dialog', 'aria-label': 'Shadow imprints detected' }
+        },
+            el('div', { className: 'aethermoor-shadow-popup-header' },
+                el('i', { style: { color: '#d8b4fe', letterSpacing: '0.2px' }, text: 'Lingering shadow-imprints cling to the fallen.' }),
+                Number.isInteger(offer.zone)
+                    ? el('span', { style: { color: '#9caab8', whiteSpace: 'nowrap' }, text: `Zone ${offer.zone}` })
+                    : null
+            ),
+            rows,
+            el('div', { className: 'aethermoor-shadow-popup-actions' }, bindBtn, dismissBtn, laterBtn)
+        );
+
+        refreshBindButton();
+        document.body.appendChild(popup);
+        bindBtn.focus();
+    }
+
+    async function runAethermoorPanelCase(host, tab, caseData, successText) {
+        try {
+            const output = await runStoredMechanic({
+                cases: [caseData]
+            });
+
+            assert(
+                output?.ok === true &&
+                output.results?.[0]?.ok !== false,
+                output?.results?.[0]?.error ||
+                    'Aethermoor operation failed'
+            );
+
+            if (successText) {
+                toastr.info(successText, 'Aethermoor');
+            }
+
+            if (tab === 'quests') {
+                await renderQuestTab(host);
+            } else if (tab === 'inventory') {
+                await renderInventoryTab(host);
+            } else if (tab === 'aethernet') {
+                await renderAetherNetTab(host);
+            } else {
+                await renderWorldTab(host);
+            }
+
+            return output;
+        } catch (error) {
+            toastr.error(
+                error instanceof Error ? error.message : String(error),
+                'Aethermoor'
+            );
+            return null;
+        }
+    }
+
+    async function loadTabSnapshot(host, heading, accent = 'world') {
+        try {
+            return await readStoredCombatState();
+        } catch (error) {
+            host.replaceChildren(
+                makeAethermoorSection(
+                    heading,
+                    !getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]
+                        ? 'No campaign yet. Open World to start one.'
+                        : error instanceof Error ? error.message : String(error),
+                    accent
+                )
+            );
+            return null;
+        }
+    }
+
+    async function renderQuestTab(host) {
+        const snapshot = await loadTabSnapshot(host, 'QUEST JOURNAL', 'quest');
+        if (!snapshot) return;
+
+        const state = snapshot.state;
+        const movementBlocked =
+            Boolean(state.activeInstanceId) ||
+            ['active', 'spotted'].includes(state.encounter?.status);
+
+        const journal = ensureQuestJournal(state);
+        const accepted = journal.accepted.filter(
+            quest => quest.status === 'in_progress'
+        );
+        const offered = journal.offered.filter(
+            quest => quest.status === 'offered'
+        );
+
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        function makeQuestDrawer(summaryText, bodyText, { isMsq = false, isHistory = false, open = true } = {}) {
+            const body = el('div', { className: 'aethermoor-quest-drawer-body' },
+                bodyText ? el('div', { className: 'aethermoor-ui-text', text: bodyText }) : null
+            );
+            const drawer = el('details', {
+                className: 'aethermoor-quest-drawer',
+                open,
+                dataset: {
+                    ...(isMsq ? { msq: 'true' } : {}),
+                    ...(isHistory ? { history: 'true' } : {})
+                }
+            }, el('summary', { text: summaryText }), body);
+            return { drawer, body };
+        }
+
+        function addQuestAction(container, quest, label, action) {
+            const button = makeAethermoorAction(
+                label,
+                'quest',
+                async () => {
+                    button.disabled = true;
+
+                    try {
+                        await runAethermoorPanelCase(
+                            host,
+                            'quests',
+                            {
+                                name: `journal_quest_${action}`,
+                                kind: 'quest',
+                                action,
+                                questId: quest.id
+                            },
+                            action === 'accept'
+                                ? 'Quest accepted.'
+                                : action === 'decline'
+                                    ? 'Quest declined.'
+                                    : action === 'fail'
+                                        ? (quest.isMsq
+                                            ? 'Main Story chapter failed forward. No rewards were granted.'
+                                            : 'Quest marked as failed. No rewards were granted.')
+                                        : 'Quest cancelled. No rewards were granted.'
+                        );
+                    } finally {
+                        button.disabled = false;
+                    }
+                }
+            );
+
+            container.appendChild(button);
+        }
+
+        function renderAcceptedQuest(quest) {
+            const isMsq = quest.isMsq === true;
+            const gateStep = quest.currentGate?.step || 1;
+            const prefix = isMsq ? 'MAIN STORY' : 'IN PROGRESS';
+            const { drawer, body } = makeQuestDrawer(
+                `${prefix} · ${quest.title} (${gateStep}/${quest.gates})`,
+                formatQuestStatus(quest),
+                { isMsq, open: true }
+            );
+
+            const hasPendingCompletion = (state.pendingQuestCompletions || []).some(
+                entry => entry.questId === quest.id
+            );
+            const primaryRow = el('div', { className: 'aethermoor-action-row' });
+
+            if (hasPendingCompletion) {
+                body.appendChild(el('div', {
+                    className: 'aethermoor-ui-text',
+                    style: { color: '#4ade80' },
+                    text: 'Completion pending — rewards and System cards will land on your next reply.'
+                }));
+            }
+
+            const canRevealTerminal =
+                quest.currentGate?.mode === 'combat_twist_showdown' &&
+                quest.terminalThreat?.resolved !== true &&
+                quest.destinationId === state.currentLocationId &&
+                !state.currentJourney &&
+                !state.activeInstanceId &&
+                !['active', 'spotted'].includes(state.encounter?.status);
+
+            if (canRevealTerminal) {
+                primaryRow.appendChild(
+                    makeAethermoorAction(
+                        'Reveal Quest Threat',
+                        'combat',
+                        () => runAethermoorPanelCase(
+                            host,
+                            'quests',
+                            {
+                                name: 'reveal_quest_terminal',
+                                kind: 'quest_reveal_terminal',
+                                questId: quest.id
+                            },
+                            'Quest threat revealed. Open Combat to resolve it.'
+                        )
+                    )
+                );
+            }
+
+            const pendingDiscovery =
+                !hasPendingCompletion &&
+                !quest.objectiveResolution &&
+                !state.currentJourney &&
+                !state.activeInstanceId &&
+                !['active', 'spotted'].includes(state.encounter?.status) &&
+                quest.currentGate?.requiredDiscoveryId
+                    ? quest.discoveries?.find(item =>
+                        item.id === quest.currentGate.requiredDiscoveryId &&
+                        item.locationId === state.currentLocationId &&
+                        item.state !== 'acquired'
+                    )
+                    : null;
+
+            if (pendingDiscovery) {
+                const markFound = makeAethermoorAction(
+                    `Mark Found · ${pendingDiscovery.name}`,
+                    'quest',
+                    async () => {
+                        markFound.disabled = true;
+
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'quests',
+                                {
+                                    name: 'manual_quest_found',
+                                    kind: 'quest_event',
+                                    event: 'found',
+                                    questId: quest.id,
+                                    questItemId: pendingDiscovery.id
+                                },
+                                `Marked found: ${pendingDiscovery.name}.`
+                            );
+                        } finally {
+                            markFound.disabled = false;
+                        }
+                    }
+                );
+
+                markFound.title =
+                    'Manual fallback if the GM misses the <AETHERMOOR:FOUND> tag.';
+                primaryRow.appendChild(markFound);
+            }
+
+            const bringingPersonToSafety =
+                Boolean(quest.objectiveResolution) &&
+                quest.structureV2?.family === 'rescue_person';
+
+            const returningWithCargo =
+                Boolean(quest.objectiveResolution) &&
+                quest.structureV2?.family === 'retrieve_item';
+
+            const cargoDiscovery = returningWithCargo
+                ? quest.discoveries?.find(
+                    item => item.id === quest.turnIn?.discoveryId
+                  ) || null
+                : null;
+
+            const cargoName = cargoDiscovery?.name || 'the quest cargo';
+
+            if (bringingPersonToSafety) {
+                body.appendChild(
+                    makeAethermoorSection(
+                        'BRING PERSON TO SAFETY',
+                        `${quest.facts.person} must reach the origin ` +
+                            'settlement. The System completes and pays this ' +
+                            'quest on confirmed arrival; no NPC handover is required.',
+                        isMsq ? 'msq' : 'quest'
+                    )
+                );
+            }
+
+            if (returningWithCargo) {
+                body.appendChild(
+                    makeAethermoorSection(
+                        quest.deliveryReady
+                            ? 'CARGO READY TO DELIVER'
+                            : 'RETURN WITH THE CARGO',
+                        quest.deliveryReady
+                            ? `Press "Finish Quest (Deliver on Next Reply)" right ` +
+                                `before sending your handover scene with ` +
+                                `${quest.turnIn.recipient} so completion, ` +
+                                'level-up, and achievements all land together.'
+                            : `Bring ${cargoName} back to ` +
+                                `${quest.turnIn.recipient}. Recovery alone ` +
+                                'does not complete the quest.',
+                        isMsq ? 'msq' : 'quest'
+                    )
+                );
+
+                const canConfirmHandover =
+                    !hasPendingCompletion &&
+                    quest.deliveryReady === true &&
+                    state.currentLocationId === quest.turnIn?.locationId &&
+                    !state.currentJourney &&
+                    !state.activeInstanceId &&
+                    !['active', 'spotted'].includes(state.encounter?.status) &&
+                    cargoDiscovery?.kind === 'quest_item' &&
+                    cargoDiscovery.state === 'acquired';
+
+                if (canConfirmHandover) {
+                    const confirmHandover = makeAethermoorAction(
+                        'Finish Quest (Deliver on Next Reply)',
+                        'quest',
+                        async () => {
+                            confirmHandover.disabled = true;
+
+                            try {
+                                await runAethermoorPanelCase(
+                                    host,
+                                    'quests',
+                                    {
+                                        name: 'manual_quest_delivery',
+                                        kind: 'quest_delivery',
+                                        questId: quest.id
+                                    },
+                                    'Quest completed! Send your handover scene to trigger the System cards.'
+                                );
+                            } finally {
+                                confirmHandover.disabled = false;
+                            }
+                        }
+                    );
+
+                    confirmHandover.title =
+                        'Click right before sending your handover message so completion, level-up, and achievements land in that reply (also works as a fallback if <AETHERMOOR:DELIVERED> was missed).';
+                    primaryRow.appendChild(confirmHandover);
+                }
+            }
+
+            const hasLiveEncounter = ['active', 'spotted'].includes(
+                state.encounter?.status
+            );
+            const isQuestLinkedFight =
+                hasLiveEncounter &&
+                state.encounter?.questTerminal?.questId === quest.id;
+
+            if (isQuestLinkedFight) {
+                primaryRow.appendChild(
+                    makeAethermoorAction(
+                        'Fight!',
+                        'combat',
+                        () => openAethermoorTab('combat')
+                    )
+                );
+            }
+
+            const destinationId =
+                bringingPersonToSafety || returningWithCargo
+                    ? quest.turnIn.locationId
+                    : quest.destinationId;
+
+            if (
+                destinationId &&
+                destinationId !== state.currentLocationId
+            ) {
+                const journey = state.currentJourney?.destinationId === destinationId
+                    ? state.currentJourney
+                    : null;
+
+                if (journey) {
+                    body.appendChild(el('div', {
+                        className: 'aethermoor-ui-text',
+                        text: `Journey: ${journey.completedSegments}/${journey.totalSegments} segments` +
+                            (journey.status === 'paused' ? ' · interrupted' : '')
+                    }));
+                }
+
+                if (journey?.status === 'paused' && hasLiveEncounter) {
+                    primaryRow.appendChild(
+                        makeAethermoorAction(
+                            'Fight!',
+                            'combat',
+                            () => openAethermoorTab('combat')
+                        )
+                    );
+                } else {
+                    const move = makeAethermoorAction(
+                        journey?.completedSegments === journey?.totalSegments
+                            ? 'Finish Journey'
+                            : journey
+                                ? 'Continue Journey'
+                                : bringingPersonToSafety
+                                    ? 'Bring to Safety'
+                                    : returningWithCargo
+                                        ? 'Return Cargo'
+                                        : 'Travel to Objective',
+                        'quest',
+                        () => copyAethermoorCommand(
+                            destinationCommand(destinationId)
+                        )
+                    );
+
+                    move.disabled = movementBlocked;
+                    primaryRow.appendChild(move);
+
+                    if (journey && state.trailSign && !movementBlocked) {
+                        const investigate = makeAethermoorAction(
+                            'Pause & Investigate',
+                            'world',
+                            () => copyAethermoorCommand(
+                                investigateSignCommand(state.trailSign.id)
+                            )
+                        );
+                        investigate.title = `Investigate: ${state.trailSign.sign}`;
+                        primaryRow.appendChild(investigate);
+                    }
+                }
+            }
+
+            if (primaryRow.childElementCount > 0) {
+                body.appendChild(primaryRow);
+            }
+
+            const dangerRow = el('div', { className: 'aethermoor-action-row aethermoor-action-row-danger' });
+            addQuestAction(dangerRow, quest, 'Fail Quest', 'fail');
+            addQuestAction(dangerRow, quest, 'Cancel Quest', 'cancel');
+            body.appendChild(dangerRow);
+            host.appendChild(drawer);
+        }
+
+        function renderOfferedQuest(quest) {
+            const isMsq = quest.isMsq === true;
+            const prefix = isMsq ? 'MAIN STORY OFFER' : 'QUEST OFFER';
+            const { drawer, body } = makeQuestDrawer(
+                `${prefix} · ${quest.title}`,
+                formatQuestStatus(quest) + '\n\n' + (quest.pitch || ''),
+                { isMsq, open: true }
+            );
+
+            const row = el('div', { className: 'aethermoor-action-row' });
+            addQuestAction(row, quest, 'Accept Quest', 'accept');
+            addQuestAction(row, quest, 'Decline Quest', 'decline');
+            body.appendChild(row);
+            host.appendChild(drawer);
+        }
+
+        const msqAccepted = accepted.filter(quest => quest.isMsq === true);
+        const msqOffered = offered.filter(quest => quest.isMsq === true);
+        const sideAccepted = accepted.filter(quest => quest.isMsq !== true);
+        const sideOffered = offered.filter(quest => quest.isMsq !== true);
+
+        for (const quest of msqAccepted) renderAcceptedQuest(quest);
+        for (const quest of msqOffered) renderOfferedQuest(quest);
+        for (const quest of sideAccepted) renderAcceptedQuest(quest);
+        for (const quest of sideOffered) renderOfferedQuest(quest);
+
+        if (accepted.length === 0 && offered.length === 0) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'NO CURRENT QUESTS',
+                    'No offered or in-progress quests. Explore or follow rumors ' +
+                        'to discover new opportunities.',
+                    'quest'
+                )
+            );
+        }
+
+        const historyCounts = [
+            ['Completed', journal.completed.length],
+            ['Failed', journal.failed.length],
+            ['Declined', journal.declined.length],
+            ['Abandoned', journal.abandoned.length],
+            ['Cancelled', journal.cancelled.length]
+        ];
+
+        const historyEntries = [
+            ...[...journal.completed].reverse().map(quest =>
+                `• [Done] ${quest.isMsq ? '[MSQ] ' : ''}${quest.title}`
+            ),
+            ...[...journal.failed].reverse().map(quest =>
+                `• [Failed] ${quest.isMsq ? '[MSQ] ' : ''}${quest.title}`
+            )
+        ];
+
+        const completedLines = historyEntries.length > 0
+            ? historyEntries.join('\n')
+            : 'No completed or failed quests yet.';
+
+        const { drawer: historyDrawer } = makeQuestDrawer(
+            `QUEST HISTORY · ${historyCounts.map(([l, c]) => `${l}: ${c}`).join(' · ')}`,
+            completedLines,
+            { isHistory: true, open: false }
+        );
+        host.appendChild(historyDrawer);
+    }
+    /*
+     * Queued movement is stored in memory and scoped to the current chat's
+     * metadata object. Sending the next roleplay reply consumes and clears it
+     * automatically without pasting tags into the chat transcript.
+     */
+    let aethermoorQueuedMove = null;
+
+    function parseQueuedMoveCommand(command, state) {
+        const instanceMatch = command.match(AETHERMOOR_INSTANCE_COMMAND);
+        if (instanceMatch) {
+            const instanceId = instanceMatch[1];
+            const action = instanceMatch[2].toLowerCase();
+            const roomId = instanceMatch[3] || null;
+            const instance = state?.instances?.[instanceId];
+            const siteLabel = instance?.label || instanceId;
+            const roomLabel = roomId
+                ? instance?.rooms?.[roomId]?.label || roomId
+                : null;
+
+            const label = action === 'enter'
+                ? `Enter ${siteLabel}`
+                : action === 'exit'
+                    ? `Leave ${siteLabel}`
+                    : `Move to ${roomLabel}`;
+
+            return {
+                kind: 'instance',
+                instanceId,
+                action,
+                roomId,
+                label
+            };
+        }
+
+        const moveMatch = command.match(AETHERMOOR_MOVE_COMMAND);
+        if (moveMatch) {
+            const destinationId = moveMatch[1];
+            const place = state?.places?.[destinationId];
+            const settlement = Object.values(
+                state?.world?.settlements || {}
+            ).find(entry => entry.locationId === destinationId);
+            const label = place?.label || settlement?.label || destinationId;
+
+            return {
+                kind: 'travel',
+                destinationId,
+                label: `Travel to ${label}`
+            };
+        }
+
+        const signMatch = command.match(AETHERMOOR_INVESTIGATE_SIGN_COMMAND);
+        if (signMatch) {
+            return {
+                kind: 'investigate_sign',
+                signId: signMatch[1],
+                label: 'Pause & Investigate sign'
+            };
+        }
+
+        if (AETHERMOOR_EXPLORE_COMMAND.test(command)) {
+            return {
+                kind: 'travel',
+                destinationId: null,
+                label: 'Explore the surrounding region'
+            };
+        }
+
+        return null;
+    }
+
+    let aethermoorQueuedInn = null;
+
+    function clearAethermoorQueuedMove() {
+        aethermoorQueuedMove = null;
+        updateAethermoorQueuedMoveBar();
+        if (
+            aethermoorPanelOpen &&
+            aethermoorActiveTab === 'instances' &&
+            aethermoorTabViews?.instances
+        ) {
+            void renderInstanceTab(aethermoorTabViews.instances);
+        }
+    }
+
+    function clearAethermoorQueuedInn() {
+        aethermoorQueuedInn = null;
+        updateAethermoorQueuedMoveBar();
+    }
+
+    function takeQueuedMove(metadata) {
+        if (aethermoorQueuedMove && aethermoorQueuedMove.metadata === metadata) {
+            const taken = aethermoorQueuedMove;
+            clearAethermoorQueuedMove();
+            return taken;
+        }
+        return null;
+    }
+
+    function takeQueuedInn(metadata) {
+        if (aethermoorQueuedInn && aethermoorQueuedInn.metadata === metadata) {
+            const taken = aethermoorQueuedInn;
+            clearAethermoorQueuedInn();
+            return taken;
+        }
+        return null;
+    }
+
+    function queueAethermoorInnOrder(choices, label) {
+        assert(
+            Array.isArray(choices) && choices.length > 0,
+            'Inn order is empty'
+        );
+
+        aethermoorQueuedInn = {
+            metadata: getContext().chatMetadata,
+            choices: clone(choices),
+            label
+        };
+
+        updateAethermoorQueuedMoveBar();
+        toastr.info(
+            `Queued: ${label}. Send your next message to apply.`,
+            'Aethermoor'
+        );
+    }
+
+    function updateAethermoorQueuedMoveBar() {
+        const bar = aethermoorPanelElement?.querySelector('.aethermoor-queued-move');
+        if (!bar) return;
+
+        const currentMetadata = getContext().chatMetadata;
+        const activeMove = aethermoorQueuedMove?.metadata === currentMetadata ? aethermoorQueuedMove : null;
+        const activeInn = aethermoorQueuedInn?.metadata === currentMetadata ? aethermoorQueuedInn : null;
+
+        if (!activeMove && !activeInn) {
+            bar.hidden = true;
+            bar.replaceChildren();
+            return;
+        }
+
+        const makeQueuedRow = (label, onClick) => el('div', {
+            style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }
+        },
+            el('span', { text: `Queued: ${label}` }),
+            el('button', { type: 'button', className: 'aethermoor-queued-move-cancel', text: 'Cancel', onClick })
+        );
+
+        const rows = [
+            activeInn && makeQueuedRow(activeInn.label, () => {
+                clearAethermoorQueuedInn();
+                toastr.info('Queued inn services cancelled.', 'Aethermoor');
+            }),
+            activeMove && makeQueuedRow(activeMove.label, () => {
+                clearAethermoorQueuedMove();
+                toastr.info('Queued movement cancelled.', 'Aethermoor');
+            })
+        ].filter(Boolean);
+
+        Object.assign(bar.style, { flexDirection: 'column', alignItems: 'stretch' });
+        bar.replaceChildren(...rows);
+        bar.hidden = false;
+    }
+
+    function copyAethermoorCommand(command) {
+        assert(
+            typeof command === 'string' && command.length > 0,
+            'Movement command is empty'
+        );
+
+        const metadata = getContext().chatMetadata;
+        const state = metadata?.[AETHERMOOR_METADATA_KEY]?.state || null;
+        const parsed = parseQueuedMoveCommand(command, state);
+
+        assert(parsed, 'Unsupported movement command');
+
+        aethermoorQueuedMove = {
+            metadata,
+            command,
+            label: parsed.label,
+            parsed
+        };
+
+        updateAethermoorQueuedMoveBar();
+        if (
+            aethermoorPanelOpen &&
+            aethermoorActiveTab === 'instances' &&
+            aethermoorTabViews?.instances
+        ) {
+            void renderInstanceTab(aethermoorTabViews.instances);
+        }
+        toastr.info(
+            `Queued: ${parsed.label}. Send your next message to move.`,
+            'Aethermoor'
+        );
+    }
+
+    function renderCrewKnowledge(state) {
+        const entries = Object.values(state.discoveries || {}).filter(
+            entry => entry && typeof entry.id === 'string' && typeof entry.summary === 'string'
+        );
+
+        const groups = {};
+        const section = el('details', { className: 'aethermoor-knowledge' },
+            el('summary', { className: 'aethermoor-ui-heading', text: `CREW KNOWLEDGE · ${entries.length}` }),
+            [['unverified', 'Unverified'], ['established', 'Established']].map(([key, label]) => {
+                const count = entries.filter(
+                    entry => (entry.certainty === 'engine_established' ? 'established' : 'unverified') === key
+                ).length;
+                const group = el('details', { className: 'aethermoor-knowledge-group' },
+                    el('summary', { text: `${label} · ${count}` }),
+                    count === 0 ? el('div', { className: 'aethermoor-ui-text', text: 'No records yet.' }) : null
+                );
+                groups[key] = group;
+                return group;
+            })
+        );
+
+        function locationLabel(locationId) {
+            if (!locationId) return 'Location not recorded';
+            const place = state.places?.[locationId];
+            if (place?.label) return place.label;
+            const settlement = Object.values(state.world?.settlements || {}).find(e => e.locationId === locationId);
+            return settlement?.label || locationId;
+        }
+
+        const rumorSummaries = {
+            travelogue_flub_benign_oddity: 'This rumor concluded as a mistaken claim or benign oddity.',
+            already_cleared_by_other_immortals: 'Others had already cleared the subject of this rumor.',
+            genuine_unclaimed_quest_or_dungeon_hook: 'Following this rumor revealed a genuine opportunity.'
+        };
+        const typeLabels = { testimony: 'Testimony', observation: 'Observation', confirmed_fact: 'Confirmed fact' };
+        const certaintyLabels = { unverified_claim: 'Unverified claim', engine_established: 'Established result' };
+
+        for (const entry of entries) {
+            const sourceId = entry.source?.id;
+            const sourceLead = state.leads?.[sourceId];
+            const sourceQuest = entry.source?.type === 'quest'
+                ? Object.values(state.quests || {}).flatMap(b => Array.isArray(b) ? b : []).find(q => q?.id === sourceId)
+                : null;
+            const testRecord = sourceLead?.testOnly === true ||
+                entry.source?.type === 'debug_rumor_fixture' ||
+                state.places?.[entry.learnedAtLocationId]?.testOnly === true;
+
+            const finding = sourceLead?.arrivalResolution?.finding || sourceLead?.finding;
+            const summary = entry.kind === 'rumor_resolution' && rumorSummaries[finding]
+                ? rumorSummaries[finding]
+                : entry.summary;
+            const sourceLabel = entry.source?.type === 'debug_rumor_fixture'
+                ? 'Debug rumor fixture'
+                : entry.source?.type === 'traveler'
+                    ? 'Traveler'
+                    : sourceQuest?.title || sourceLead?.label || sourceLead?.claim || sourceId || 'Source not recorded';
+
+            const lines = [
+                summary,
+                '',
+                certaintyLabels[entry.certainty] || 'Certainty not classified',
+                `Source: ${sourceLabel}`,
+                `Learned at: ${locationLabel(entry.learnedAtLocationId)}` +
+                    (Number.isInteger(entry.learnedAtZone)
+                        ? ` · ${zoneDisplayName(state, entry.learnedAtZone)} (z${entry.learnedAtZone})`
+                        : ''),
+                ...(entry.knowledgeType === 'testimony'
+                    ? ['This records what was said; the claim itself is not confirmed.']
+                    : [])
+            ];
+
+            const card = makeAethermoorSection(
+                `${testRecord ? 'TEST · ' : ''}${typeLabels[entry.knowledgeType] || 'Recorded knowledge'}`,
+                lines.join('\n'),
+                'world'
+            );
+            card.title = `Knowledge: ${entry.id}\nSource: ${sourceId || 'unknown'}`;
+            groups[entry.certainty === 'engine_established' ? 'established' : 'unverified'].appendChild(card);
+        }
+
+        return section;
+    }
+
+    async function readFreeSettlementState(shopLabel) {
+        addAethermoorPanelStyles();
+        const metadata = getContext().chatMetadata;
+        const snapshot = await readStoredCombatState();
+        assert(getContext().chatMetadata === metadata, `Chat changed before ${shopLabel} could open`);
+        const state = snapshot.state;
+        const settlement = Object.values(state.world?.settlements || {}).find(
+            entry => entry.locationId === state.currentLocationId && entry.zone === state.zone
+        );
+        assert(
+            settlement && !state.currentJourney && !state.activeInstanceId &&
+            !['active', 'spotted'].includes(state.encounter?.status),
+            `Reach a free settlement before opening ${shopLabel}`
+        );
+        return { state, settlement };
+    }
+
+    function createShopShell({ id, extraClass = '', ariaLabel, titleText, confirmText = 'Confirm', summaryText, onConfirm }) {
+        document.getElementById(id)?.remove();
+        const confirm = el('button', {
+            type: 'button',
+            className: 'aethermoor-panel-close aethermoor-shop-confirm',
+            text: confirmText,
+            onClick: () => onConfirm(confirm, panel)
+        });
+        const close = el('button', {
+            type: 'button',
+            className: 'aethermoor-panel-close',
+            text: 'Cancel',
+            onClick: () => panel.remove()
+        });
+        const header = el('div', { className: 'aethermoor-shop-header' },
+            el('b', { className: 'aethermoor-shop-title', text: titleText }),
+            el('div', { className: 'aethermoor-shop-header-actions' }, confirm, close)
+        );
+        const columns = el('div', { className: 'aethermoor-trade-columns' });
+        const ledger = el('div', { className: 'aethermoor-trade-ledger' });
+        const panel = el('section', {
+            id,
+            className: `aethermoor-shop${extraClass ? ` ${extraClass}` : ''}`,
+            attrs: { role: 'dialog', 'aria-label': ariaLabel }
+        }, header, el('div', { className: 'aethermoor-shop-summary', text: summaryText }), columns, ledger);
+        return { panel, header, close, columns, ledger };
+    }
+
+    async function openAethermoorShopWindow() {
+        const { state, settlement } = await readFreeSettlementState('the shop');
+        const stock = resolveVendorAction({ action: 'stock', zone: state.zone, state });
+        const selectedBuys = new Map();
+        const selectedSales = new Map();
+        const buyButtons = [];
+        const saleButtons = [];
+
+        const { panel, header, close, columns, ledger } = createShopShell({
+            id: 'aethermoor_shop_window',
+            ariaLabel: `Trade at ${settlement.label}`,
+            titleText: `System Log // Trade · ${settlement.label}`,
+            summaryText: `${zoneDisplayName(state, state.zone)} (z${state.zone}) · Purse: ${state.crew.purse}s\nSelect items to buy or sell, then click Confirm.`,
+            onConfirm: async (confirm, win) => {
+                if (!selectedBuys.size && !selectedSales.size) {
+                    toastr.warning('Select at least one item first.', 'Aethermoor');
+                    return;
+                }
+                confirm.disabled = true;
+                try {
+                    const committed = await runStoredMechanic({
+                        cases: [{
+                            name: 'commit_vendor_trade',
+                            kind: 'vendor',
+                            action: 'commit',
+                            basket: {
+                                buy: [...selectedBuys.values()].map(({ number, variant }) => ({ number, variant })),
+                                sell: [...selectedSales.values()].map(({ location, owner, slot, index }) => ({
+                                    location,
+                                    ...(location === 'worn' ? { owner, slot } : { index })
+                                }))
+                            }
+                        }]
+                    });
+                    assert(
+                        committed?.ok === true && committed.results?.[0]?.ok !== false,
+                        committed?.results?.[0]?.error || 'Could not complete trade'
+                    );
+                    toastr.success('Trade completed.', 'Aethermoor');
+                    win.remove();
+                    if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+                } catch (error) {
+                    confirm.disabled = false;
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                }
+            }
+        });
+
+        const merchant = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'MERCHANT OFFERS' }));
+        const crew = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'CREW OFFERS' }));
+        columns.append(merchant, crew);
+
+        function refresh() {
+            for (const { key, wornKey, skip } of buyButtons) {
+                if (skip && !selectedSales.has(wornKey) && selectedBuys.has(key)) selectedBuys.delete(key);
+            }
+            const cost = [...selectedBuys.values()].reduce(
+                (sum, c) => sum + stock.catalog.find(e => e.number === c.number).price, 0
+            );
+            const proceeds = [...selectedSales.values()].reduce((sum, c) => sum + c.proceeds, 0);
+            const remaining = state.crew.purse + proceeds - cost;
+
+            ledger.textContent = `Crew offers +${proceeds}s · Merchant offers −${cost}s\nProjected purse: ${remaining}s · Click Confirm to complete trade.`;
+            ledger.style.color = remaining < 0 ? '#f87171' : '#ffd166';
+
+            for (const { button, key, wornKey, skip, price, number, variant } of buyButtons) {
+                const selected = selectedBuys.get(key);
+                const isSelected = selected?.number === number && selected?.variant === variant;
+                const floorBlocked = skip && !selectedSales.has(wornKey);
+                button.setAttribute('aria-pressed', String(isSelected));
+                button.disabled = floorBlocked || (!selected && remaining < price);
+                button.title = floorBlocked
+                    ? 'Worn gear already meets this zone’s vendor floor (select the worn item to sell to replace it).'
+                    : '';
+            }
+            for (const { button, key } of saleButtons) {
+                button.setAttribute('aria-pressed', String(selectedSales.has(key)));
+            }
+        }
+
+        const comparisonKeys = {
+            crewAtk: ['atk', 'Crew ATK'],
+            tansyMaxHp: ['hp', 'Tansy MaxHP'],
+            qtikMaxHp: ['hp', 'Q’tik MaxHP'],
+            frontlineDef: ['def', 'Frontline DEF'],
+            crewLuk: ['luk', 'Crew LUK']
+        };
+
+        for (const entry of stock.catalog) {
+            const key = `${entry.owner}:${entry.slot}`;
+            const wornKey = `worn:${entry.owner}:${entry.slot}`;
+            const wornBonus = gearBonus(entry.owner, entry.slot, state.crew.gear?.[entry.owner]?.[entry.slot]);
+            const ownerLabel = entry.owner === 'qtik' ? "Q'tik" : 'Tansy';
+            const slotTag = entry.slot === 'weapon' ? 'Weapon' : entry.slotName;
+            const wornText = entry.equippedStat > 0 ? `Worn: Stat ${entry.equippedStat}` : 'Empty slot';
+
+            for (const option of entry.variants) {
+                const diffLines = Object.entries(comparisonKeys).map(([bonusKey, [wornStatKey, label]]) => {
+                    if (bonusKey === 'tansyMaxHp' && entry.owner !== 'tansy') return null;
+                    if (bonusKey === 'qtikMaxHp' && entry.owner !== 'qtik') return null;
+                    const proposed = Number(option.bonus[bonusKey] || 0);
+                    const current = Number(wornBonus[wornStatKey] || 0);
+                    if (proposed === 0 && current === 0) return null;
+                    const diff = proposed - current;
+                    return el('div', {
+                        className: diff > 0 ? 'aethermoor-trade-gain' : diff < 0 ? 'aethermoor-trade-loss' : 'aethermoor-trade-even',
+                        text: `${label}: ${diff > 0 ? '+' : ''}${diff} vs worn`
+                    });
+                });
+
+                const button = el('button', {
+                    type: 'button',
+                    className: 'aethermoor-trade-option',
+                    onClick: () => {
+                        const selected = selectedBuys.get(key);
+                        if (selected?.number === entry.number && selected?.variant === option.variant) {
+                            selectedBuys.delete(key);
+                        } else {
+                            selectedBuys.set(key, { number: entry.number, variant: option.variant });
+                        }
+                        refresh();
+                    }
+                },
+                    el('div', { className: 'aethermoor-vendor-name', text: `${option.displayName || entry.slotName} · ${entry.price}s` }),
+                    el('div', { className: 'aethermoor-vendor-detail', text: `${ownerLabel} · ${slotTag} · Stat ${entry.stat} · ${wornText}` }),
+                    diffLines
+                );
+
+                merchant.appendChild(button);
+                buyButtons.push({ button, key, wornKey, skip: entry.skip, price: entry.price, number: entry.number, variant: option.variant });
+            }
+        }
+
+        function addSale(item, choice, label) {
+            const rawStat = item.rawStat ?? item.stat;
+            if (!Number.isInteger(rawStat) || rawStat <= 0) return;
+            const key = choice.location === 'worn' ? `worn:${choice.owner}:${choice.slot}` : `bag:${choice.index}`;
+            const proceeds = rawStat * 2;
+            const rarity = String(item.rarity || 'common').toLowerCase();
+
+            const button = el('button', {
+                type: 'button',
+                className: 'aethermoor-trade-option',
+                onClick: () => {
+                    if (selectedSales.has(key)) selectedSales.delete(key);
+                    else selectedSales.set(key, { ...choice, proceeds });
+                    refresh();
+                }
+            },
+                el('div', { className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`, text: `${item.name || label} · +${proceeds}s` }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: [choice.location === 'worn' ? 'Worn' : 'Bag', gearSlotLabel(item, choice.slot), `Stat ${rawStat}`].filter(Boolean).join(' · ')
+                })
+            );
+
+            crew.appendChild(button);
+            saleButtons.push({ button, key });
+        }
+
+        (state.inventory.bagReserves || []).forEach((item, index) => addSale(item, { location: 'bag', index }, 'Bag Reserves'));
+        for (const owner of ['tansy', 'qtik']) {
+            for (const [slot, item] of Object.entries(state.crew.gear?.[owner] || {})) {
+                if (item && (item.stat ?? item.rawStat) > 0) {
+                    addSale(item, { location: 'worn', owner, slot }, `${owner === 'qtik' ? "Q'tik" : 'Tansy'} · worn ${slot}`);
+                }
+            }
+        }
+
+        refresh();
+        document.body.appendChild(panel);
+        attachAethermoorWindowGeometry(panel, header, AETHERMOOR_SHOP_GEOMETRY_KEY);
+        close.focus();
+    }
+
+    async function openAethermoorHerbalistWindow() {
+        const { state, settlement } = await readFreeSettlementState('the herbalist');
+        const stock = herbalistStock(state.zone).map(item => ({
+            ...item,
+            name: cosmeticStockName(state, potionCosmeticStockKey(item.id), item.name)
+        }));
+        const quantities = new Map();
+        const controls = [];
+
+        const { panel, header, close, columns, ledger } = createShopShell({
+            id: 'aethermoor_herbalist_window',
+            extraClass: 'aethermoor-herbalist-window',
+            ariaLabel: 'Herbalist trade',
+            titleText: `System Log // Herbalist · ${settlement.label}`,
+            summaryText: `Purse: ${state.crew.purse}s\nChoose quantities, then click Confirm.`,
+            onConfirm: async (confirm, win) => {
+                const choices = [...quantities].map(([key, quantity]) => {
+                    const [side, id] = key.split(':');
+                    return { side, id, quantity };
+                });
+                if (choices.length === 0) {
+                    toastr.warning('Select at least one potion first.', 'Aethermoor');
+                    return;
+                }
+                confirm.disabled = true;
+                try {
+                    const committed = await runStoredMechanic({
+                        cases: [{ name: 'commit_herbalist_trade', kind: 'herbalist', action: 'commit', basket: { choices } }]
+                    });
+                    assert(
+                        committed?.ok === true && committed.results?.[0]?.ok !== false,
+                        committed?.results?.[0]?.error || 'Could not complete exchange'
+                    );
+                    toastr.success('Herbalist trade completed.', 'Aethermoor');
+                    win.remove();
+                    if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+                } catch (error) {
+                    confirm.disabled = false;
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                }
+            }
+        });
+
+        const merchant = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'HERBALIST OFFERS' }));
+        const crew = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'CREW OFFERS' }));
+        columns.append(merchant, crew);
+
+        function refresh() {
+            let cost = 0, proceeds = 0;
+            for (const [key, qty] of quantities) {
+                const [side, id] = key.split(':');
+                const item = consumableDefinition(id);
+                if (side === 'buy') cost += item.buyPrice * qty;
+                else proceeds += item.sellPrice * qty;
+            }
+            const remaining = state.crew.purse + proceeds - cost;
+
+            ledger.textContent = `Sales +${proceeds}s · Purchases −${cost}s\nProjected purse: ${remaining}s · Click Confirm to complete trade.`;
+            ledger.style.color = remaining < 0 ? '#f87171' : '#ffd166';
+
+            for (const c of controls) {
+                const count = quantities.get(c.key) || 0;
+                c.count.textContent = ` ×${count}`;
+                c.minus.disabled = count === 0;
+                c.plus.disabled = c.max !== null ? count >= c.max : c.price > remaining;
+            }
+        }
+
+        function addRow(container, side, item, maximum = null) {
+            const key = `${side}:${item.id}`;
+            const minus = el('button', {
+                type: 'button',
+                text: '−',
+                onClick: () => {
+                    const next = (quantities.get(key) || 0) - 1;
+                    if (next) quantities.set(key, next);
+                    else quantities.delete(key);
+                    refresh();
+                }
+            });
+            const count = el('span');
+            const plus = el('button', {
+                type: 'button',
+                text: '+',
+                onClick: () => {
+                    quantities.set(key, (quantities.get(key) || 0) + 1);
+                    refresh();
+                }
+            });
+
+            container.appendChild(el('div', { className: 'aethermoor-vendor-row' },
+                el('div', { className: 'aethermoor-vendor-name', text: item.name }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: `${item.type === 'potion' ? `Restores ${item.heal} HP` : 'Clears eligible debuff stacks'} · ` +
+                        `${side === 'buy' ? item.buyPrice : item.sellPrice}s each${maximum === null ? '' : ` · Owned: ${maximum}`}`
+                }),
+                minus, count, plus
+            ));
+            controls.push({ key, minus, plus, count, max: maximum, price: item.buyPrice });
+        }
+
+        for (const item of stock) addRow(merchant, 'buy', item);
+        for (const owned of state.inventory.consumables || []) {
+            if (owned.quantity > 0) {
+                const def = consumableDefinition(owned.id);
+                addRow(crew, 'sell', {
+                    id: owned.id,
+                    ...def,
+                    name: owned.name || cosmeticStockName(state, potionCosmeticStockKey(owned.id), def.name)
+                }, owned.quantity);
+            }
+        }
+
+        refresh();
+        document.body.appendChild(panel);
+        attachAethermoorWindowGeometry(panel, header, AETHERMOOR_HERBALIST_GEOMETRY_KEY);
+        close.focus();
+    }
+
+    async function openAethermoorInnWindow() {
+        const { state, settlement } = await readFreeSettlementState('inn services');
+        const displayServices = INN_SERVICES.map(s => ({
+            ...s,
+            displayName: cosmeticStockName(state, `inn:${s.id}`, s.label)
+        }));
+        const quantities = new Map();
+        const serviceById = id => displayServices.find(s => s.id === id);
+        const roomIds = ['common_room', 'private_room', 'luxurious_room'];
+        const controls = [];
+
+        const { panel, header, close, columns, ledger } = createShopShell({
+            id: 'aethermoor_inn_window',
+            extraClass: 'aethermoor-inn-window',
+            ariaLabel: 'Inn services',
+            titleText: `System Log // Inn Services · ${settlement.label}`,
+            confirmText: 'Queue',
+            summaryText: `Purse: ${state.crew.purse}s\nMeals are expenses only. Renting a room restores full HP after at least a 2-hour nap or overnight rest.\nChoose services, then click Queue to apply on your next message.`,
+            onConfirm: (_confirm, win) => {
+                const choices = [...quantities].map(([id, quantity]) => ({ id, quantity }));
+                if (choices.length === 0) {
+                    toastr.warning('Select at least one service first.', 'Aethermoor');
+                    return;
+                }
+                const cost = choices.reduce((sum, c) => sum + (serviceById(c.id)?.price || 0) * c.quantity, 0);
+                const hasRoom = choices.some(c => roomIds.includes(c.id));
+                queueAethermoorInnOrder(choices, `Inn Services (−${cost}s${hasRoom ? ' · Full HP rest)' : ')'}`);
+                win.remove();
+            }
+        });
+
+        function refresh() {
+            const cost = INN_SERVICES.reduce((sum, s) => sum + s.price * (quantities.get(s.id) || 0), 0);
+            const remaining = state.crew.purse - cost;
+            ledger.textContent = `Services −${cost}s · Projected purse: ${remaining}s\nClick Queue to apply on your next roleplay message.`;
+            ledger.style.color = remaining < 0 ? '#f87171' : '#ffd166';
+
+            const selectedRoom = roomIds.find(id => (quantities.get(id) || 0) > 0);
+            for (const c of controls) {
+                const { service } = c;
+                const count = quantities.get(service.id) || 0;
+                const isRoom = roomIds.includes(service.id);
+                const max = isRoom || service.id === 'hot_water' ? 1 : 20;
+                c.count.textContent = ` ×${count} `;
+                c.minus.disabled = count === 0;
+                c.plus.disabled = count >= max || (isRoom && selectedRoom !== undefined && selectedRoom !== service.id) || remaining < service.price;
+            }
+        }
+
+        for (const [heading, ids] of [
+            ['MEALS', ['standard_meal', 'better_meal', 'special_meal']],
+            ['ROOMS & COMFORTS', ['common_room', 'private_room', 'luxurious_room', 'hot_water']]
+        ]) {
+            const column = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: heading }));
+            for (const id of ids) {
+                const service = serviceById(id);
+                const minus = el('button', {
+                    type: 'button',
+                    text: '−',
+                    onClick: () => {
+                        const next = (quantities.get(id) || 0) - 1;
+                        if (next > 0) quantities.set(id, next);
+                        else quantities.delete(id);
+                        refresh();
+                    }
+                });
+                const count = el('span');
+                const plus = el('button', {
+                    type: 'button',
+                    text: '+',
+                    onClick: () => {
+                        quantities.set(id, (quantities.get(id) || 0) + 1);
+                        refresh();
+                    }
+                });
+
+                column.appendChild(el('div', { className: 'aethermoor-vendor-row' },
+                    el('div', { className: 'aethermoor-vendor-name' },
+                        `${service.displayName} · `,
+                        el('span', { className: 'aethermoor-inn-price', text: `${service.price}s` })
+                    ),
+                    minus, count, plus
+                ));
+                controls.push({ service, minus, count, plus });
+            }
+            columns.appendChild(column);
+        }
+
+        refresh();
+        document.body.appendChild(panel);
+        attachAethermoorWindowGeometry(panel, header, AETHERMOOR_INN_GEOMETRY_KEY);
+        close.focus();
+    }
+
+    async function renderInventoryTab(host) {
+        const snapshot = await loadTabSnapshot(host, 'INVENTORY', 'world');
+        if (!snapshot) return;
+        const state = snapshot.state;
+        const inventory = state.inventory || {};
+        const gear = state.crew?.gear || {};
+        const rarityClass = item => `aethermoor-rarity-${String(item?.rarity || 'common').toLowerCase()}`;
+
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        const purseAmount = el('input', {
+            type: 'number',
+            min: '1',
+            placeholder: 'Silver amount',
+            className: 'text_pole'
+        });
+
+        async function adjustPurse(action, button) {
+            const amount = Number(purseAmount.value);
+            if (!Number.isInteger(amount) || amount < 1) {
+                toastr.warning('Enter a whole silver amount of at least 1.', 'Aethermoor');
+                return;
+            }
+            button.disabled = true;
+            try {
+                await runAethermoorPanelCase(
+                    host,
+                    'inventory',
+                    { name: `manual_purse_${action}`, kind: 'currency', action, amount },
+                    action === 'spend' ? `Deducted ${amount}s.` : `Added ${amount}s.`
+                );
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        const spendButton = makeAethermoorAction('− Spend', 'world', () => adjustPurse('spend', spendButton));
+        spendButton.style.textAlign = 'center';
+        const earnButton = makeAethermoorAction('+ Earn', 'world', () => adjustPurse('earn', earnButton));
+        earnButton.style.textAlign = 'center';
+
+        const purseSection = makeAethermoorSection(
+            'PURSE',
+            'Add or deduct silver from fictional sales, meals, tips, or sundries.',
+            'world'
+        );
+        purseSection.append(
+            purseAmount,
+            el('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' } }, spendButton, earnButton)
+        );
+        host.appendChild(purseSection);
+
+        const suppliesInput = el('textarea', {
+            rows: 2,
+            className: 'text_pole',
+            value: typeof inventory.supplies === 'string' ? inventory.supplies : '',
+            placeholder: 'e.g. 2 bedrolls, 50ft rope, 2 canteens, 9 lbs cured meat'
+        });
+        const saveSuppliesButton = makeAethermoorAction('Save Supplies', 'world', async () => {
+            saveSuppliesButton.disabled = true;
+            try {
+                await runAethermoorPanelCase(
+                    host,
+                    'inventory',
+                    { name: 'manual_supplies_update', kind: 'supplies', supplies: suppliesInput.value },
+                    'Supplies saved.'
+                );
+            } finally {
+                saveSuppliesButton.disabled = false;
+            }
+        });
+        const suppliesSection = makeAethermoorSection(
+            'CAMPING GEAR & SUPPLIES',
+            'Diegetic supplies shared with the GM in every handoff.',
+            'world'
+        );
+        suppliesSection.append(suppliesInput, saveSuppliesButton);
+        host.appendChild(suppliesSection);
+
+        const potionSection = makeAethermoorSection(
+            'POTIONS & TONICS',
+            'Saved consumables available outside combat.',
+            'world'
+        );
+        const consumableEntries = (inventory.consumables || []).filter(item => item?.quantity > 0);
+
+        if (consumableEntries.length === 0) {
+            potionSection.appendChild(el('div', { className: 'aethermoor-ui-text', text: 'None in shared stock.' }));
+        }
+
+        const inActiveCombat = state.encounter?.status === 'active';
+        const crewStats = consumableEntries.length > 0 ? derived(state.crew) : null;
+
+        for (const item of consumableEntries) {
+            const definition = consumableDefinition(item.id);
+            const actionNodes = definition?.type === 'potion'
+                ? [['qtik', "Use on Q'tik"], ['tansy', 'Use on Tansy']].map(([recipient, label]) => {
+                    const currentHp = state.crew?.[recipient]?.hp ?? 0;
+                    const maxHp = recipient === 'qtik' ? crewStats.qtikMaxHp : crewStats.tansyMaxHp;
+                    const fullHp = currentHp >= maxHp;
+                    const use = el('button', {
+                        type: 'button',
+                        text: label,
+                        disabled: inActiveCombat || fullHp,
+                        title: inActiveCombat
+                            ? 'Use potions from the Combat tab during an active fight.'
+                            : fullHp
+                                ? `${recipient === 'qtik' ? "Q'tik" : 'Tansy'} is already at full HP.`
+                                : null,
+                        onClick: async () => {
+                            use.disabled = true;
+                            try {
+                                await runAethermoorPanelCase(
+                                    host,
+                                    'inventory',
+                                    { name: `use_${item.id}_${recipient}`, kind: 'consumable', action: 'use', item: item.id, quantity: 1, recipient },
+                                    `${consumableDisplayName(item)} used on ${recipient === 'qtik' ? "Q'tik" : 'Tansy'}.`
+                                );
+                            } finally {
+                                use.disabled = false;
+                            }
+                        }
+                    });
+                    return use;
+                })
+                : [el('div', { className: 'aethermoor-inventory-neutral', text: 'No outside-combat use yet.' })];
+
+            potionSection.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+                el('div', { className: 'aethermoor-inventory-item-main' },
+                    el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: `${consumableDisplayName(item)} ×${item.quantity}` }),
+                    definition?.type === 'tonic'
+                        ? el('div', { className: 'aethermoor-vendor-detail', text: 'Cleansing tonic · combat use' })
+                        : null
+                ),
+                el('div', { className: 'aethermoor-inventory-item-actions' }, actionNodes)
+            ));
+        }
+        host.appendChild(potionSection);
+
+        const curios = inventory.curios || [];
+        if (curios.length > 0) {
+            const curioSection = makeAethermoorSection(
+                `VALUABLES & CURIOS · ${curios.length}`,
+                'Sell for locked value or remove after gifting/custom trades.',
+                'world'
+            );
+
+            for (const curio of curios) {
+                const sell = el('button', {
+                    type: 'button',
+                    text: `Sell (+${curio.value}s)`,
+                    onClick: async () => {
+                        sell.disabled = true;
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'inventory',
+                                { name: `sell_curio_${curio.id}`, kind: 'curio', action: 'sell', curioId: curio.id },
+                                `Sold ${curio.name} for +${curio.value}s.`
+                            );
+                        } finally {
+                            sell.disabled = false;
+                        }
+                    }
+                });
+                const remove = el('button', {
+                    type: 'button',
+                    text: 'Remove',
+                    onClick: async () => {
+                        remove.disabled = true;
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'inventory',
+                                { name: `remove_curio_${curio.id}`, kind: 'curio', action: 'remove', curioId: curio.id },
+                                `Removed ${curio.name}.`
+                            );
+                        } finally {
+                            remove.disabled = false;
+                        }
+                    }
+                });
+
+                curioSection.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', { className: `aethermoor-vendor-name ${rarityClass(curio)}`, text: curio.name || 'Unnamed curio' }),
+                        el('div', { className: 'aethermoor-vendor-detail', text: `${zoneDisplayName(state, curio.zone)} (z${curio.zone}) · Value ${curio.value}s` })
+                    ),
+                    el('div', { className: 'aethermoor-inventory-item-actions' }, sell, remove)
+                ));
+            }
+            host.appendChild(curioSection);
+        }
+
+        const bag = inventory.bagReserves || [];
+        const bagSection = makeAethermoorSection(
+            `BAG RESERVES · ${bag.length}`,
+            bag.length ? 'Unbound gear available to equip or trade.' : 'No gear in Bag Reserves.',
+            'world'
+        );
+
+        function itemComparison(item) {
+            if (!item.owner || !item.slot || !['tansy', 'qtik'].includes(item.owner)) return null;
+            const candidateBonus = gearBonus(item.owner, item.slot, { stat: item.rawStat, variant: item.variant });
+            const wornBonus = gearBonus(item.owner, item.slot, gear[item.owner]?.[item.slot] || null);
+            const diffs = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['luk', 'LUK']]
+                .map(([key, label]) => ({ diff: Number(candidateBonus[key] || 0) - Number(wornBonus[key] || 0), label }))
+                .filter(entry => entry.diff !== 0);
+
+            if (diffs.length === 0) return { text: 'Equal to worn gear', className: 'aethermoor-inventory-neutral' };
+            return {
+                text: diffs.map(e => `${e.diff > 0 ? '+' : ''}${e.diff} ${e.label}`).join(' · '),
+                className: diffs.every(e => e.diff >= 0)
+                    ? 'aethermoor-inventory-gain'
+                    : diffs.every(e => e.diff <= 0)
+                        ? 'aethermoor-inventory-loss'
+                        : 'aethermoor-inventory-neutral'
+            };
+        }
+
+        for (const [index, item] of bag.entries()) {
+            const comparison = itemComparison(item);
+            let equipBtn = null;
+            if (item.owner && item.slot && item.classRestricted !== true) {
+                equipBtn = el('button', {
+                    type: 'button',
+                    text: 'Equip',
+                    onClick: async () => {
+                        equipBtn.disabled = true;
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'inventory',
+                                { name: `equip_inventory_item_${index}`, kind: 'gear', action: 'equip', itemIndex: index },
+                                'Gear equipped.'
+                            );
+                        } finally {
+                            equipBtn.disabled = false;
+                        }
+                    }
+                });
+            }
+
+            bagSection.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+                el('div', { className: 'aethermoor-inventory-item-main' },
+                    el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
+                    el('div', { className: 'aethermoor-vendor-detail', text: [gearSlotLabel(item), item.bound ? 'Bound' : 'Unbound'].filter(Boolean).join(' · ') }),
+                    item.trinket?.name ? el('div', { style: { color: '#ffd166', fontSize: '11px' }, text: `★ ${item.trinket.name} — ${item.trinket.summary}` }) : null,
+                    comparison ? el('div', { className: comparison.className, text: comparison.text }) : null
+                ),
+                el('div', { className: 'aethermoor-inventory-item-actions' }, equipBtn)
+            ));
+        }
+        host.appendChild(bagSection);
+
+        const tansyFilled = TANSY_SLOTS.filter(s => Number(gear.tansy?.[s]?.stat ?? gear.tansy?.[s]?.rawStat) > 0).length;
+        const qtikFilled = QTIK_SLOTS.filter(s => Number(gear.qtik?.[s]?.stat ?? gear.qtik?.[s]?.rawStat) > 0).length;
+
+        const sheetSection = makeAethermoorSection(
+            'CHARACTER SHEET & PAPER DOLL',
+            `Tansy: ${tansyFilled}/${TANSY_SLOTS.length} slots equipped · ` +
+                `Q'tik: ${qtikFilled}/${QTIK_SLOTS.length} slots equipped\n` +
+                'Inspect worn gear slots, empty slots, and full stat breakdowns.',
+            'world'
+        );
+        sheetSection.appendChild(makeAethermoorAction('Open Character Sheet & Paper Doll', 'world', async () => {
+            try {
+                await openAethermoorCharacterSheetWindow();
+            } catch (error) {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            }
+        }));
+        host.appendChild(sheetSection);
+    }
+
+    async function openAethermoorCharacterSheetWindow() {
+        addAethermoorPanelStyles();
+        const metadata = getContext().chatMetadata;
+        const snapshot = await readStoredCombatState();
+        assert(getContext().chatMetadata === metadata, 'Chat changed before the character sheet could open');
+
+        const state = snapshot.state;
+        const crew = state.crew;
+        const stats = derived(crew);
+        const shadows = shadowMechanics(crew);
+        const ach = achievementBonuses(crew);
+        const gear = crew.gear || {};
+        const level = crew.level;
+        const maxSlots = 3 + Math.floor(level / 2);
+
+        let gearAtk = 0, gearLuk = 0, gearTansyHp = 0, gearDef = 0, gearQtikHp = 0;
+        for (const slot of TANSY_SLOTS) {
+            const b = gearBonus('tansy', slot, gear.tansy?.[slot]);
+            gearAtk += b.atk; gearLuk += b.luk; gearTansyHp += b.hp;
+        }
+        for (const slot of QTIK_SLOTS) {
+            const b = gearBonus('qtik', slot, gear.qtik?.[slot]);
+            gearDef += b.def; gearQtikHp += b.hp;
+        }
+
+        const baseAtk = 2 * level;
+        const weaselAtk = 2 * crew.weasels.active;
+        const fireBonus = Math.max(3, Math.floor(stats.atk / 5));
+        const bodyguardDef = Math.max(2, Math.floor(stats.def / 3));
+        const fleeBonus = Math.min(3, Math.floor(stats.luk / 5));
+        const vitalsPierce = Math.floor((crew.weasels.active + shadows.slots) / 2);
+        const momentumQuota = 1 + Math.floor(Math.max(0, maxSlots - shadows.slots) / 4);
+
+        document.getElementById('aethermoor_charsheet_window')?.remove();
+
+        const statCards = [
+            {
+                label: 'Crew ATK', value: String(stats.atk), sub: `Fire Melee: +${fireBonus}/exch`, accent: '#ef4444',
+                tooltip: `CREW ATTACK (${stats.atk})\n• Base (2 × Lv ${level}): +${baseAtk}\n• Active Weasels (${crew.weasels.active} × 2): +${weaselAtk}\n• Active Shadows: +${shadows.attack}\n• Tansy Gear: +${gearAtk}\n• Achievements: +${ach.atk}\n\nEFFECTS:\n• Physical Hit: (Effective ATK − Target DEF + 1d6)\n• Fire Melee Bonus: +${fireBonus} Fire dmg/exch (max(3, floor(ATK / 5)), ignores ATK debuffs)\n• Boss Gear Check: Must exceed Boss DEF to deal damage.`
+            },
+            {
+                label: 'Frontline DEF', value: String(stats.def), sub: `Bodyguard: +${bodyguardDef} DEF`, accent: '#38bdf8',
+                tooltip: `FRONTLINE DEFENSE (${stats.def})\n• Base (Lv ${level}): +${level}\n• Q'tik Bulwark Gear: +${gearDef}\n• Achievements: +${ach.def}\n\nEFFECTS:\n• Reduces enemy frontline Base Bleed: max(1, round((Lead Enemy ATK − Effective DEF) / 10))\n• Bodyguard Stance: Adds +${bodyguardDef} DEF (max(2, floor(DEF / 3))) and reduces Base Bleed by 1.`
+            },
+            {
+                label: 'Crew LUK', value: String(stats.luk), sub: `Trinket: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} · Flee: +${fleeBonus}`, accent: '#ffd166',
+                tooltip: `CREW LUCK (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + LUK / (LUK + 10 + 2 × Lv ${level})).\n• Visor Exposed: When an enemy rolls 1 while Tansy uses Visor, the next hit deals +${stats.luk} bonus damage.\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(LUK / 5), max +3; need 6+ to flee).`
+            },
+            {
+                label: "Q'tik Vitality", value: `${crew.qtik.hp} / ${stats.qtikMaxHp}`, sub: `Regen: +${stats.regen} HP/exch`, accent: '#38bdf8',
+                tooltip: `Q'TIK VITALITY (${crew.qtik.hp}/${stats.qtikMaxHp} HP)\n• Base (125 + 25 × Lv ${level}): ${125 + 25 * level} HP\n• Q'tik Vitality Gear: +${gearQtikHp} HP\n• Achievements: +${ach.qtikHp} HP\n\nEFFECTS:\n• Combat Regeneration: Restores +${stats.regen} HP at the end of every exchange (round(MaxHP / 100)).\n• Out-of-Combat Recovery: Automatically restores Q'tik to full HP on your next travel or room move.`
+            },
+            {
+                label: 'Tansy Vitality', value: `${crew.tansy.hp} / ${stats.tansyMaxHp}`, sub: 'Backline Commander', accent: '#f9a8d4',
+                tooltip: `TANSY VITALITY (${crew.tansy.hp}/${stats.tansyMaxHp} HP)\n• Base (35 + 15 × Lv ${level}): ${35 + 15 * level} HP\n• Tansy Vitality Gear: +${gearTansyHp} HP\n• Achievements: +${ach.tansyHp} HP\n\nEFFECTS:\n• Backline HP pool against enemy Archers and Sweeping Cleave splash (10% of MaxHP = ${Math.ceil(stats.tansyMaxHp * 0.1)} dmg).`
+            },
+            {
+                label: 'Summon Pack', value: `${crew.weasels.active + shadows.slots} / ${maxSlots} Slots`, sub: `Weasels: ${crew.weasels.active} · Pierce: ${vitalsPierce}`, accent: '#c084fc',
+                tooltip: `SHADOW SUMMONS (${crew.weasels.active + shadows.slots}/${maxSlots} Slots)\n• Max Slots (3 + floor(Lv ${level} / 2)): ${maxSlots}\n• Loose Shadow-Weasels: ${crew.weasels.active} (+${weaselAtk} ATK; doubled to +${weaselAtk * 2} with Vitals)\n• Active Fused Shadows: ${shadows.slots} slots used\n\nEFFECTS:\n• Vitals Armor Pierce: Pierces up to ${vitalsPierce} enemy DEF on rolls 2–6 (floor(active slots / 2)).\n• Swarm Momentum: Reforms up to ${momentumQuota} missing loose weasel(s) after every full 3-exchange turn.`
+            }
+        ];
+
+        function makeSilhouetteCell(accentColor) {
+            const cell = el('div', { className: 'aethermoor-doll-spacer' });
+            cell.innerHTML = `<svg viewBox="0 0 40 50" width="34" height="42" fill="none" stroke="${accentColor}" stroke-width="1.5"><circle cx="20" cy="11" r="6"/><path d="M9 44 C9 27 31 27 31 44"/></svg>`;
+            return cell;
+        }
+
+        function makeSlotBox(owner, slot) {
+            const raw = gear[owner]?.[slot];
+            const stat = Number(raw?.stat ?? raw?.rawStat ?? 0);
+            const filled = Boolean(raw && stat > 0);
+            const slotLabel = GEAR_SLOT_LABELS[slot] || slot;
+
+            if (!filled) {
+                const slotHint = owner === 'tansy'
+                    ? (slot === 'weapon' ? 'Grants +2 ATK per Stat'
+                        : slot === 'gloves' ? 'Grants +1 ATK per Stat'
+                        : slot === 'chest' || slot === 'trousers' ? 'Grants +5 Tansy MaxHP per Stat and +1 LUK'
+                        : 'Modular: Vitality (+5 HP/Stat) or Luck (+1 LUK/Stat)')
+                    : 'Modular: Vitality (+15 HP/Stat) or Bulwark (+2 DEF/Stat)';
+
+                return el('div', {
+                    className: 'aethermoor-doll-slot',
+                    dataset: { empty: 'true' },
+                    title: `Empty ${slotLabel} Slot\n${slotHint}`
+                },
+                    el('div', { className: 'aethermoor-doll-slot-header' }, el('span', { text: slotLabel })),
+                    el('div', { className: 'aethermoor-doll-slot-name', style: { color: '#6e7f91' }, text: 'Empty' }),
+                    el('div', { className: 'aethermoor-doll-slot-bonus', style: { color: '#6e7f91' }, text: '—' })
+                );
+            }
+
+            const rarityKey = String(raw.rarity || 'common').toLowerCase();
+            const rarityColor = raw.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#ffffff';
+            const bonus = gearBonus(owner, slot, { ...raw, stat });
+            const parts = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'MaxHP'], ['luk', 'LUK']]
+                .filter(([k]) => Number(bonus[k]) > 0)
+                .map(([k, lbl]) => `+${bonus[k]} ${lbl}`);
+
+            const trinketTip = raw.trinket?.name ? `\nKeystone: ★ ${raw.trinket.name} — ${raw.trinket.summary}` : '';
+            return el('div', {
+                className: 'aethermoor-doll-slot',
+                dataset: { empty: 'false' },
+                style: { borderLeft: `3px solid ${rarityColor}` },
+                title: `${formatGearLabel({ ...raw, stat })}\nSlot: ${slotLabel} (${raw.rarity || 'Common'})\nBonus: ${parts.join(', ') || 'None'}${trinketTip}\nPawn Value: ${raw.sellValue ?? stat * 2}s`
+            },
+                el('div', { className: 'aethermoor-doll-slot-header' },
+                    el('span', { text: slotLabel }),
+                    el('span', { style: { color: '#9caab8' }, text: `S${stat}` })
+                ),
+                el('div', { className: 'aethermoor-doll-slot-name', style: { color: rarityColor }, text: raw.name || slotLabel }),
+                el('div', { className: 'aethermoor-doll-slot-bonus', text: parts.join(' · ') || `Stat ${stat}` }),
+                raw.trinket?.name ? el('div', { style: { color: '#ffd166', fontSize: '10px', marginTop: '2px' }, text: `★ ${raw.trinket.name}` }) : null
+            );
+        }
+
+        const titanCore = el('div', {
+            className: 'aethermoor-doll-slot',
+            dataset: { passive: 'true' },
+            title: "ELEMENTAL TITAN PHYSIOLOGY\nQ'tik's symbiote-bonded frame cannot wear standard human armor, weapons, or boots.\nShe equips 4 high-scaling accessory slots (Amulet, Wrist Cuffs, Ring 1, Ring 2) tuned for Bulwark (+2 DEF/Stat) or Vitality (+15 HP/Stat)."
+        },
+            el('div', { className: 'aethermoor-doll-slot-header', text: 'Titan Core' }),
+            el('div', { className: 'aethermoor-doll-slot-name', style: { color: '#38bdf8' }, text: 'Symbiote Frame' }),
+            el('div', { className: 'aethermoor-doll-slot-bonus', text: '+25 HP & +1 DEF / Lv' })
+        );
+
+        const tansyLayout = [
+            ['neck', 'headgear', null],
+            ['weapon', 'chest', 'gloves'],
+            ['ring1', 'trousers', 'ring2'],
+            [null, 'boots', null]
+        ];
+        const qtikLayout = [
+            [null, 'amulet', null],
+            ['wristCuffs', 'CORE', null],
+            ['ring1', null, 'ring2']
+        ];
+
+        const close = el('button', {
+            type: 'button',
+            className: 'aethermoor-panel-close',
+            text: 'Close',
+            onClick: () => panel.remove()
+        });
+        const header = el('div', { className: 'aethermoor-shop-header' },
+            el('b', {
+                className: 'aethermoor-shop-title',
+                text: `System Log // Character Sheet · Level ${level} (${crew.xp}/${nextXp(level)} XP)`
+            }),
+            close
+        );
+
+        const panel = el('section', {
+            id: 'aethermoor_charsheet_window',
+            className: 'aethermoor-shop',
+            attrs: { role: 'dialog', 'aria-label': 'Character Sheet and Paper Doll' }
+        },
+            header,
+            el('div', {
+                className: 'aethermoor-shop-summary',
+                text: 'Hover over any stat or equipment slot to inspect its exact formula and active bonuses.'
+            }),
+            el('div', { className: 'aethermoor-charsheet-stats' },
+                statCards.map(c => el('div', {
+                    className: 'aethermoor-charsheet-stat',
+                    style: { borderLeftColor: c.accent },
+                    title: c.tooltip
+                },
+                    el('div', { className: 'aethermoor-charsheet-stat-label', text: c.label }),
+                    el('div', { className: 'aethermoor-charsheet-stat-value', text: c.value }),
+                    el('div', { className: 'aethermoor-charsheet-stat-sub', text: c.sub })
+                ))
+            ),
+            el('div', { className: 'aethermoor-trade-columns' },
+                el('section', { className: 'aethermoor-trade-column' },
+                    el('h3', { text: 'TANSY · PAPER DOLL (9 SLOTS)' }),
+                    el('div', { className: 'aethermoor-doll-grid' },
+                        tansyLayout.flat().map(cell =>
+                            cell === null ? makeSilhouetteCell('#f9a8d4') : makeSlotBox('tansy', cell)
+                        )
+                    )
+                ),
+                el('section', { className: 'aethermoor-trade-column' },
+                    el('h3', { text: "Q'TIK · PAPER DOLL (4 SLOTS)" }),
+                    el('div', { className: 'aethermoor-doll-grid' },
+                        qtikLayout.flat().map(cell =>
+                            cell === null ? makeSilhouetteCell('#38bdf8')
+                            : cell === 'CORE' ? titanCore
+                            : makeSlotBox('qtik', cell)
+                        )
+                    )
+                )
+            )
+        );
+
+        document.body.appendChild(panel);
+        attachAethermoorWindowGeometry(panel, header, AETHERMOOR_CHARSHEET_GEOMETRY_KEY);
+        close.focus();
+    }
+
+  async function renderAetherNetTab(host) {
+        const snapshot = await loadTabSnapshot(host, 'AETHER-NET', 'world');
+        if (!snapshot) return;
+        const state = snapshot.state;
+        const inventory = state.inventory || {};
+        const listings = inventory.activeTradeListings || [];
+        const bag = inventory.bagReserves || [];
+        const history = inventory.tradeHistory || [];
+
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        const rarityClass = item => `aethermoor-rarity-${String(item?.rarity || 'common').toLowerCase()}`;
+        const itemMetaText = item => [
+            gearSlotLabel(item),
+            `Pawn ${item.sellValue ?? ((item.rawStat || 0) * 2)}s`,
+            item.slot === 'skill_tome' ? 'Skill Tome (S=10)' : null
+        ].filter(Boolean).join(' · ');
+
+        const activeSection = makeAethermoorSection(
+            `ACTIVE LISTINGS · ${listings.length}/3`,
+            listings.length
+                ? 'Market rolls lock when posted. Settle when checking the board, or Withdraw back to Bag Reserves.'
+                : 'No active listings. Post unbound gear from Bag Reserves below.',
+            'world'
+        );
+
+        if (listings.length > 1) {
+            const settleAll = makeAethermoorAction(`Settle All (${listings.length})`, 'world', async () => {
+                settleAll.disabled = true;
+                try {
+                    const out = await runAethermoorPanelCase(host, 'aethernet', {
+                        name: 'aethernet_settle_all', kind: 'trade', action: 'settle_all'
+                    }, null);
+                    const res = out?.results?.[0]?.result;
+                    if (res) {
+                        toastr.success(
+                            res.silverGained > 0
+                                ? `Settled ${res.soldCount} sale(s) for +${res.silverGained}s` +
+                                    (res.unsoldCount ? ` (${res.unsoldCount} returned).` : '.')
+                                : `${res.unsoldCount} listing(s) went unsold and returned to Bag Reserves.`,
+                            'Aether-Net'
+                        );
+                    }
+                } finally {
+                    settleAll.disabled = false;
+                }
+            });
+            activeSection.appendChild(settleAll);
+        }
+
+        listings.forEach((item, index) => {
+            const settle = el('button', {
+                type: 'button',
+                text: 'Settle',
+                onClick: async () => {
+                    settle.disabled = true;
+                    try {
+                        const out = await runAethermoorPanelCase(host, 'aethernet', {
+                            name: `aethernet_settle_${index}`, kind: 'trade', action: 'settle', listingIndex: index
+                        }, null);
+                        const res = out?.results?.[0]?.result;
+                        if (res) {
+                            toastr.info(
+                                res.status === 'sold'
+                                    ? `Sold for +${res.silverGained}s (${TRADE_MARKET_LABELS[res.marketResult] || 'Sold'}).`
+                                    : 'Unsold — returned to Bag Reserves.',
+                                'Aether-Net'
+                            );
+                        }
+                    } finally {
+                        settle.disabled = false;
+                    }
+                }
+            });
+
+            const withdraw = el('button', {
+                type: 'button',
+                text: 'Withdraw',
+                onClick: async () => {
+                    withdraw.disabled = true;
+                    try {
+                        await runAethermoorPanelCase(host, 'aethernet', {
+                            name: `aethernet_withdraw_${index}`, kind: 'trade', action: 'withdraw', listingIndex: index
+                        }, 'Listing withdrawn to Bag Reserves.');
+                    } finally {
+                        withdraw.disabled = false;
+                    }
+                }
+            });
+
+            activeSection.appendChild(
+                el('div', { className: 'aethermoor-inventory-item' },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
+                        el('div', { className: 'aethermoor-vendor-detail', text: itemMetaText(item) })
+                    ),
+                    el('div', { className: 'aethermoor-inventory-item-actions' }, settle, withdraw)
+                )
+            );
+        });
+        host.appendChild(activeSection);
+
+        const eligible = bag
+            .map((item, index) => ({ item, index }))
+            .filter(({ item }) =>
+                item && item.bound !== true && item.tradeStreamEligible !== false &&
+                Number.isInteger(Number(item.tradeStat || item.rawStat)) &&
+                Number(item.tradeStat || item.rawStat) > 0
+            );
+
+        const readySection = makeAethermoorSection(
+            `READY TO LIST · ${eligible.length}`,
+            eligible.length ? 'Unbound gear from Bag Reserves eligible for Aether-Net.' : 'No unbound gear ready to list.',
+            'world'
+        );
+        const atCap = listings.length >= 3;
+
+        for (const { item, index } of eligible) {
+            const listBtn = el('button', {
+                type: 'button',
+                text: 'List',
+                disabled: atCap,
+                title: atCap ? 'Aether-Net cap reached (3/3 active listings).' : null,
+                onClick: async () => {
+                    listBtn.disabled = true;
+                    try {
+                        await runAethermoorPanelCase(host, 'aethernet', {
+                            name: `aethernet_list_${index}`, kind: 'trade', action: 'list', itemIndex: index
+                        }, 'Item listed on Aether-Net.');
+                    } finally {
+                        listBtn.disabled = false;
+                    }
+                }
+            });
+
+            readySection.appendChild(
+                el('div', { className: 'aethermoor-inventory-item' },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
+                        el('div', { className: 'aethermoor-vendor-detail', text: itemMetaText(item) })
+                    ),
+                    el('div', { className: 'aethermoor-inventory-item-actions' }, listBtn)
+                )
+            );
+        }
+        host.appendChild(readySection);
+
+        const ledgerSection = makeAethermoorSection(
+            'SALES LEDGER',
+            `Lifetime Aether-Net Silver: ${Number(state.stats?.tradeSilver || 0)}s · Recorded Sales: ${history.length}`,
+            'world'
+        );
+
+        if (history.length > 0) {
+            ledgerSection.appendChild(
+                el('details', { className: 'aethermoor-knowledge', style: { borderLeftColor: '#38bdf8' } },
+                    el('summary', { className: 'aethermoor-ui-heading', text: `RECENT SALES · ${history.length}` }),
+                    [...history].reverse().map(entry =>
+                        el('div', { className: 'aethermoor-inventory-item' },
+                            el('div', { className: 'aethermoor-inventory-item-main' },
+                                el('div', {
+                                    className: 'aethermoor-vendor-name',
+                                    style: { color: entry.rarityColor || '#ffffff' },
+                                    text: `${entry.name} · +${entry.proceeds}s`
+                                }),
+                                el('div', {
+                                    className: 'aethermoor-vendor-detail',
+                                    text: `${TRADE_MARKET_LABELS[entry.marketResult] || entry.marketResult}${entry.zone ? ` · z${entry.zone}` : ''}`
+                                })
+                            )
+                        )
+                    )
+                )
+            );
+        }
+        host.appendChild(ledgerSection);
+    }
+
+    async function renderShopsTab(host) {
+        const snapshot = await loadTabSnapshot(host, 'SHOPS', 'world');
+        if (!snapshot) return;
+
+        const state = snapshot.state;
+        const settlement = freeZoneSettlement(state);
+
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        if (!settlement) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'SHOPS UNAVAILABLE',
+                    'Reach a saved settlement and resolve travel or the nearby encounter before opening shops.',
+                    'world'
+                )
+            );
+            return;
+        }
+
+        host.appendChild(
+            makeAethermoorSection(
+                `SHOPS · ${settlement.label}`,
+                `Purse: ${state.crew.purse}s\nOpening a shop is read-only. Clicking Confirm completes the exchange immediately.`,
+                'world'
+            )
+        );
+
+        for (const [label, open] of [
+            ['Blacksmith & Gear', openAethermoorShopWindow],
+            ['Herbalist', openAethermoorHerbalistWindow],
+            ['Inn Services', openAethermoorInnWindow]
+        ]) {
+            host.appendChild(
+                makeAethermoorAction(`Open ${label}`, 'world', async () => {
+                    try {
+                        await open();
+                    } catch (error) {
+                        toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                    }
+                })
+            );
+        }
+    }
+
+    function nextChaseableAchievements(unlockedSet) {
+        const seenChains = new Set();
+        const list = [];
+        for (const ach of AETHERMOOR_ACHIEVEMENTS) {
+            if (unlockedSet.has(ach.id)) continue;
+            if (ach.chain) {
+                if (seenChains.has(ach.chain)) continue;
+                seenChains.add(ach.chain);
+            }
+            list.push(ach);
+        }
+        return list;
+    }
+
+    function achievementProgressText(state, ach) {
+        const stats = state.stats || {};
+        const completedQuests = ensureQuestJournal(state).completed?.length || 0;
+        const investigatedRumors = Object.values(state.leads || {}).filter(
+            lead => lead?.kind === 'rumor' && lead.status === 'investigated' && lead.testOnly !== true
+        ).length;
+
+        const tansyWorn = TANSY_SLOTS
+            .map(slot => state.crew?.gear?.tansy?.[slot])
+            .filter(item => item && Number(item.stat ?? item.rawStat) > 0);
+        const qtikWorn = QTIK_SLOTS
+            .map(slot => state.crew?.gear?.qtik?.[slot])
+            .filter(item => item && Number(item.stat ?? item.rawStat) > 0);
+        const allWorn = [...tansyWorn, ...qtikWorn];
+
+        const pairs = {
+            kills_10: [stats.kills || 0, 10],
+            kills_50: [stats.kills || 0, 50],
+            kills_100: [stats.kills || 0, 100],
+            elite_5: [stats.elites || 0, 5],
+            zone_2: [stats.maxZoneReached || state.zone || 1, 2],
+            zone_5: [stats.maxZoneReached || state.zone || 1, 5],
+            zone_10: [stats.maxZoneReached || state.zone || 1, 10],
+            cache_10: [stats.caches || 0, 10],
+            cache_50: [stats.caches || 0, 50],
+            cache_100: [stats.caches || 0, 100],
+            chest_10: [stats.chests || 0, 10],
+            chest_50: [stats.chests || 0, 50],
+            chest_100: [stats.chests || 0, 100],
+            instance_10: [(stats.enteredInstanceIds || []).length, 10],
+            instance_50: [(stats.enteredInstanceIds || []).length, 50],
+            instance_100: [(stats.enteredInstanceIds || []).length, 100],
+            rumor_10: [investigatedRumors, 10],
+            rumor_50: [investigatedRumors, 50],
+            rumor_100: [investigatedRumors, 100],
+            quest_5: [completedQuests, 5],
+            quest_20: [completedQuests, 20],
+            full_kit_tansy: [tansyWorn.length, TANSY_SLOTS.length],
+            full_kit_qtik: [qtikWorn.length, QTIK_SLOTS.length],
+            full_kit_crew: [allWorn.length, TANSY_SLOTS.length + QTIK_SLOTS.length],
+            all_common_gear: [
+                allWorn.filter(i => String(i.rarity || 'Common').toLowerCase() === 'common').length,
+                TANSY_SLOTS.length + QTIK_SLOTS.length
+            ],
+            all_uncommon_gear: [
+                allWorn.filter(i => String(i.rarity || '').toLowerCase() === 'uncommon').length,
+                TANSY_SLOTS.length + QTIK_SLOTS.length
+            ],
+            curio_broker: [stats.curiosSold || 0, 5],
+            mob_silver_100: [stats.mobSilver || 0, 100],
+            mob_silver_500: [stats.mobSilver || 0, 500],
+            mob_silver_1000: [stats.mobSilver || 0, 1000],
+            shop_silver_100: [stats.shopSilver || 0, 100],
+            shop_silver_500: [stats.shopSilver || 0, 500],
+            shop_silver_1000: [stats.shopSilver || 0, 1000],
+            trade_silver_100: [stats.tradeSilver || 0, 100],
+            trade_silver_500: [stats.tradeSilver || 0, 500],
+            trade_silver_1000: [stats.tradeSilver || 0, 1000],
+            trinket_collector: [(stats.equippedTrinketIds || []).length, 4],
+            trinket_reliquary: [(stats.equippedTrinketIds || []).length, 7]
+        };
+
+        const levelMatch = /^level_(\d+)$/.exec(ach.id);
+        const pair = levelMatch
+            ? [state.crew?.level || 1, Number(levelMatch[1])]
+            : pairs[ach.id];
+
+        if (!pair) return null;
+        const [current, target] = pair;
+        return `${Math.min(Number(current) || 0, target)}/${target}`;
+    }
+
+    function achievementsChatTableHtml(state) {
+        const unlockedSet = new Set(Array.isArray(state.crew?.achievements) ? state.crew.achievements : []);
+        const chaseable = nextChaseableAchievements(unlockedSet);
+        const totals = achievementBonuses(state.crew);
+
+        const rows = chaseable.map(ach => {
+            const progress = achievementProgressText(state, ach);
+            const reqText = progress ? `${ach.requirement} (${progress})` : ach.requirement;
+            return `<tr>` +
+                `<td style="padding:4px 6px; border-top:1px solid #1f2730; color:#ffffff; font-weight:700; white-space:nowrap;">${escapeSystemLogHtml(ach.title)}</td>` +
+                `<td style="padding:4px 6px; border-top:1px solid #1f2730; color:#9caab8;">${escapeSystemLogHtml(reqText)}</td>` +
+                `<td style="padding:4px 6px; border-top:1px solid #1f2730; color:#4ade80; white-space:nowrap;">${escapeSystemLogHtml(formatAchievementBonus(ach.bonus))}</td>` +
+            `</tr>`;
+        }).join('');
+
+        const tableHtml = chaseable.length > 0
+            ? `<table style="width:100%; border-collapse:collapse; margin-top:6px; font-size:11px;">` +
+                `<thead><tr>` +
+                    `<th style="text-align:left; padding:3px 6px; color:#ffd166; border-bottom:1px solid #2b3542;">Achievement</th>` +
+                    `<th style="text-align:left; padding:3px 6px; color:#ffd166; border-bottom:1px solid #2b3542;">Requirement</th>` +
+                    `<th style="text-align:left; padding:3px 6px; color:#ffd166; border-bottom:1px solid #2b3542;">Bonus</th>` +
+                `</tr></thead><tbody>${rows}</tbody></table>`
+            : `<div style="margin-top:6px; color:#4ade80;">All milestones unlocked!</div>`;
+
+        return `<div style="background:#12161c; border:1px solid #2b3542; border-left:3px solid #ffd166; border-radius:2px; padding:8px 10px; font-family:'Segoe UI', Tahoma, sans-serif; font-size:11px; color:#d0d7de; line-height:1.4; max-width:560px;">` +
+            `<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; border-bottom:1px solid #1f2730; padding-bottom:4px; margin-bottom:4px;">` +
+                `<b style="color:#ffd166; text-transform:uppercase; letter-spacing:0.6px;">System Log // Unearned Achievements</b>` +
+                `<span style="color:#9caab8; white-space:nowrap;">Unlocked: <b style="color:#ffffff;">${unlockedSet.size}/${AETHERMOOR_ACHIEVEMENTS.length}</b></span>` +
+            `</div>` +
+            `<div style="color:#9caab8;"><b>Active Bonuses:</b> <span style="color:#4ade80;">${escapeSystemLogHtml(formatAchievementBonus(totals))}</span></div>` +
+            tableHtml +
+        `</div>`;
+    }
+
+    async function copyAethermoorAchievementsTable(state) {
+        await copyTextToClipboard(achievementsChatTableHtml(state), 'Could not copy achievements table');
+        toastr.info('Unearned achievements HTML table copied for chat.', 'Aethermoor');
+    }
+
+    async function renderAchievementsTab(host) {
+        const snapshot = await loadTabSnapshot(host, 'ACHIEVEMENTS', 'quest');
+        if (!snapshot) return;
+        const state = snapshot.state;
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        const unlockedSet = new Set(Array.isArray(state.crew?.achievements) ? state.crew.achievements : []);
+        const earned = AETHERMOOR_ACHIEVEMENTS.filter(ach => unlockedSet.has(ach.id));
+        const unearned = nextChaseableAchievements(unlockedSet);
+        const totals = achievementBonuses(state.crew);
+
+        const copyBtn = makeAethermoorAction('Copy Table for Chat', 'quest', () => {
+            void copyAethermoorAchievementsTable(state).catch(error => {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            });
+        });
+        copyBtn.style.marginTop = '8px';
+        copyBtn.title = 'Copies a styled HTML table of chaseable unearned achievements to paste into your reply when Tansy checks the tab.';
+
+        const unearnedDrawer = el('details', {
+            className: 'aethermoor-knowledge',
+            style: { borderLeftColor: '#9caab8' },
+            open: true
+        },
+            el('summary', { className: 'aethermoor-ui-heading', text: `UNEARNED (NEXT TIER) · ${unearned.length}` }),
+            copyBtn,
+            unearned.length === 0
+                ? el('div', { className: 'aethermoor-ui-text', style: { marginTop: '6px' }, text: 'Every milestone has been unlocked!' })
+                : unearned.map(ach => {
+                    const progress = achievementProgressText(state, ach);
+                    return el('div', { className: 'aethermoor-inventory-item' },
+                        el('div', { className: 'aethermoor-inventory-item-main' },
+                            el('div', { className: 'aethermoor-vendor-name', text: progress ? `${ach.title} · ${progress}` : ach.title }),
+                            el('div', { className: 'aethermoor-vendor-detail', text: ach.requirement }),
+                            el('div', { className: 'aethermoor-inventory-gain', text: formatAchievementBonus(ach.bonus) })
+                        )
+                    );
+                })
+        );
+
+        const earnedDrawer = el('details', {
+            className: 'aethermoor-knowledge',
+            style: { borderLeftColor: '#ffd166' },
+            open: false
+        },
+            el('summary', { className: 'aethermoor-ui-heading', text: `EARNED · ${earned.length}` }),
+            earned.length === 0
+                ? el('div', { className: 'aethermoor-ui-text', style: { marginTop: '6px' }, text: 'No achievements unlocked yet.' })
+                : earned.map(ach =>
+                    el('div', { className: 'aethermoor-inventory-item' },
+                        el('div', { className: 'aethermoor-inventory-item-main' },
+                            el('div', { className: 'aethermoor-vendor-name', style: { color: '#ffd166' }, text: ach.title }),
+                            el('div', { className: 'aethermoor-vendor-detail', style: { fontStyle: 'italic' }, text: ach.blurb }),
+                            el('div', { className: 'aethermoor-inventory-gain', text: formatAchievementBonus(ach.bonus) })
+                        )
+                    )
+                )
+        );
+
+        host.append(
+            makeAethermoorSection(
+                `ACHIEVEMENTS · ${earned.length}/${AETHERMOOR_ACHIEVEMENTS.length}`,
+                `Active Bonuses: ${formatAchievementBonus(totals)}`,
+                'quest'
+            ),
+            unearnedDrawer,
+            earnedDrawer
+        );
+    }
+
+    function appendVictoryReceipt(host, receipt) {
+        const lines = [
+            `+${receipt.xp} XP · +${receipt.silver}s`,
+            ...(receipt.loot || []).map(item =>
+                `Loot: ${item.name || 'Unnamed item'}`
+            ),
+            ...(receipt.packDrop?.result ===
+                'diegetic_quest_breadcrumb'
+                ? ['A quest breadcrumb was found.']
+                : []),
+            ...(receipt.levelUps || []).map(change =>
+                `Reached level ${change.level}.`
+            ),
+            ...(receipt.death
+                ? [
+                    `${receipt.death.fallen.join(' and ')} fell; ` +
+                        `${receipt.death.xpLost} XP death penalty applied. ` +
+                        'The fallen protagonist respawned after victory.'
+                ]
+                : [])
+        ];
+
+        if (
+            !receipt.loot?.length &&
+            receipt.packDrop?.result !==
+                'diegetic_quest_breadcrumb'
+        ) {
+            lines.push('No additional item dropped.');
+        }
+
+        lines.push('', 'Fight recap is queued for your next GM reply.');
+
+        host.appendChild(
+            makeAethermoorSection(
+                'VICTORY · REWARDS RECEIVED',
+                lines.join('\n'),
+                'combat'
+            )
+        );
+    }
+
+    function appendEncounterCard(host, state, originTab) {
+        const encounter = state.encounter;
+
+        if (encounter?.status === 'spotted') {
+            const section = makeAethermoorSection(
+                'ENCOUNTER SPOTTED',
+                encounter.foes
+                    .filter(foe => foe.hp > 0)
+                    .map((foe, index) =>
+                        `${combatFoeLabel(foe, index)} · ` +
+                        `${foe.hp}/${foe.maxHp} HP`
+                    )
+                    .join('\n') +
+                    '\nCombat has not begun.',
+                'combat'
+            );
+
+            for (const [label, kind] of [
+                ['Engage', 'engage'],
+                ['Avoid', 'avoid']
+            ]) {
+                const button = makeAethermoorAction(
+                    label,
+                    'combat',
+                    async () => {
+                        button.disabled = true;
+
+                        try {
+                            const output = await runStoredMechanic({
+                                cases: [{
+                                    name: `${kind}_spotted_encounter`,
+                                    kind
+                                }]
+                            });
+
+                            assert(
+                                output?.ok === true &&
+                                output.results?.[0]?.ok !== false,
+                                output?.results?.[0]?.error ||
+                                    `Could not ${kind} encounter`
+                            );
+
+                            if (kind === 'engage') {
+                                openAethermoorTab('combat');
+                            } else {
+                                renderAethermoorTab(originTab);
+                            }
+                        } catch (error) {
+                            button.disabled = false;
+                            toastr.error(
+                                error instanceof Error
+                                    ? error.message
+                                    : String(error),
+                                'Aethermoor'
+                            );
+                        }
+                    }
+                );
+
+                section.appendChild(button);
+            }
+
+            host.appendChild(section);
+        } else if (encounter?.status === 'active') {
+            const section = makeAethermoorSection(
+                'ENCOUNTER ACTIVE',
+                encounter.foes
+                    .filter(foe => foe.hp > 0)
+                    .map((foe, index) =>
+                        `${combatFoeLabel(foe, index)} · ` +
+                        `${foe.hp}/${foe.maxHp} HP`
+                    )
+                    .join('\n') +
+                    '\nCombat is in progress.',
+                'combat'
+            );
+
+            section.appendChild(
+                makeAethermoorAction(
+                    'Fight!',
+                    'combat',
+                    () => openAethermoorTab('combat')
+                )
+            );
+
+            host.appendChild(section);
+        }
+    }
+
+    async function renderInstanceTab(host) {
+        const snapshot = await loadTabSnapshot(host, 'INSTANCE', 'world');
+        if (!snapshot) return;
+        const state = snapshot.state;
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        const blocked = ['active', 'spotted']
+            .includes(state.encounter?.status);
+
+        if (state.activeInstanceId) {
+            const instance = state.instances?.[state.activeInstanceId];
+
+            if (!instance) {
+                host.appendChild(
+                    makeAethermoorSection(
+                        'INSTANCE',
+                        'Saved active instance is unavailable.',
+                        'world'
+                    )
+                );
+                return;
+            }
+
+            if (state.encounter?.instanceId === instance.id) {
+                appendEncounterCard(host, state, 'instances');
+            }
+
+            const room = instance.rooms?.[instance.currentRoomId];
+
+            if (!room) {
+                host.appendChild(
+                    makeAethermoorSection(
+                        'INSTANCE',
+                        'Saved instance room is unavailable.',
+                        'world'
+                    )
+                );
+                return;
+            }
+
+            const known = new Set();
+
+            for (const visited of Object.values(instance.rooms)) {
+                if (!visited.visited) continue;
+                known.add(visited.id);
+                for (const exitId of visited.exits) known.add(exitId);
+            }
+
+            const allRooms = Object.values(instance.rooms);
+            const pos = {};
+            allRooms.forEach((entry, index) => {
+                pos[entry.id] = {
+                    x: Number.isFinite(entry.x) ? entry.x : 0,
+                    y: Number.isFinite(entry.y) ? entry.y : index
+                };
+            });
+
+            const knownRooms = allRooms.filter(entry => known.has(entry.id));
+            const xs = knownRooms.map(entry => pos[entry.id].x);
+            const ys = knownRooms.map(entry => pos[entry.id].y);
+            const minX = Math.min(...xs);
+            const maxX = Math.max(...xs);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+
+            const step = 42;
+            const pad = 24;
+            const svgWidth = Math.max(120, (maxX - minX) * step + pad * 2);
+            const svgHeight = Math.max(72, (maxY - minY) * step + pad * 2);
+            const svgEl = (tag, attrs = {}, text = null) => {
+                const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+                for (const [k, v] of Object.entries(attrs)) {
+                    if (v !== undefined && v !== null && v !== false) node.setAttribute(k, String(v));
+                }
+                if (text !== null) node.textContent = text;
+                return node;
+            };
+
+            const svg = svgEl('svg', { viewBox: `0 0 ${svgWidth} ${svgHeight}`, width: svgWidth, height: svgHeight });
+            Object.assign(svg.style, { display: 'block', maxWidth: '100%', height: 'auto', margin: '4px auto 2px' });
+
+            const toPx = id => ({
+                cx: pad + (pos[id].x - minX) * step + (svgWidth - ((maxX - minX) * step + pad * 2)) / 2,
+                cy: pad + (pos[id].y - minY) * step + (svgHeight - ((maxY - minY) * step + pad * 2)) / 2
+            });
+
+            const drawnEdges = new Set();
+            for (const entry of knownRooms) {
+                for (const exitId of entry.exits || []) {
+                    if (!known.has(exitId)) continue;
+                    const edgeKey = [entry.id, exitId].sort().join('--');
+                    if (drawnEdges.has(edgeKey)) continue;
+                    drawnEdges.add(edgeKey);
+
+                    const p1 = toPx(entry.id);
+                    const p2 = toPx(exitId);
+                    const isBlocked = (instance.rooms[exitId]?.requiresCleared || []).some(
+                        reqId => instance.rooms[reqId]?.threatStatus !== 'cleared'
+                    );
+
+                    svg.appendChild(svgEl('line', {
+                        x1: p1.cx, y1: p1.cy, x2: p2.cx, y2: p2.cy,
+                        stroke: isBlocked ? '#6e7f91' : '#3b4a5e',
+                        'stroke-width': 2,
+                        'stroke-dasharray': isBlocked ? '3 3' : null
+                    }));
+                }
+            }
+
+            const activeQueuedRoomId =
+                aethermoorQueuedMove?.metadata === getContext().chatMetadata &&
+                aethermoorQueuedMove.parsed?.kind === 'instance' &&
+                aethermoorQueuedMove.parsed.instanceId === instance.id &&
+                aethermoorQueuedMove.parsed.action === 'move'
+                    ? aethermoorQueuedMove.parsed.roomId
+                    : null;
+
+            for (const entry of knownRooms) {
+                const { cx, cy } = toPx(entry.id);
+                const isCurrent = entry.id === room.id;
+                const isQueued = entry.id === activeQueuedRoomId;
+                const unvisited = !entry.visited;
+                const hasThreat = entry.threatStatus === 'unresolved';
+                const hasChest = Boolean(entry.chest && !entry.chest.opened);
+                const isSide = Boolean(entry.feature);
+                const cleared = entry.threatStatus === 'cleared';
+                const unmet = (entry.requiresCleared || []).filter(
+                    requiredId => instance.rooms[requiredId]?.threatStatus !== 'cleared'
+                );
+                const path = !isCurrent && !blocked ? findInstancePath(instance, room.id, entry.id) : null;
+                const canMoveHere = Boolean(path);
+                const fill = isCurrent ? '#2d1b4e' : isQueued ? '#2a2312' : unvisited ? '#12161c'
+                    : hasThreat ? '#2b181c' : hasChest ? '#2a2312' : isSide ? '#132433' : '#181d23';
+                const stroke = isCurrent ? '#c084fc' : isQueued ? '#ffd166' : unvisited ? '#6e7f91'
+                    : hasThreat ? '#ef4444' : hasChest ? '#ffd166' : isSide ? '#38bdf8' : cleared ? '#4ade80' : '#4da6ff';
+                const glyph = unvisited ? '?' : hasThreat ? '⚔' : hasChest ? '✦'
+                    : isSide ? '✧' : isCurrent ? '●' : cleared ? '✓' : '·';
+
+                const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
+                if (canMoveHere) {
+                    group.append(
+                        svgEl('circle', { cx, cy, r: 16, fill: 'transparent' }),
+                        svgEl('circle', {
+                            cx, cy, r: isQueued ? 14.5 : 13.5, fill: 'none',
+                            stroke: isQueued ? '#ffd166' : '#4da6ff',
+                            'stroke-opacity': isQueued ? 0.95 : 0.45,
+                            'stroke-width': isQueued ? 2 : 1
+                        })
+                    );
+                    group.addEventListener('click', () => copyAethermoorCommand(instanceCommand(instance.id, 'move', entry.id)));
+                }
+
+                const labelEl = svgEl('text', {
+                    x: cx, y: cy + 3.5, 'text-anchor': 'middle', fill: stroke,
+                    'font-size': 10, 'font-family': 'Consolas, monospace'
+                }, glyph);
+                labelEl.style.pointerEvents = 'none';
+
+                const tactic = entry.threat?.tactic && entry.threat.tactic !== 'none'
+                    ? ` · ${packTacticDefinition(entry.threat.tactic).label}`
+                    : '';
+                const statusText = unvisited ? 'Unvisited exit'
+                    : hasThreat ? `Threat unresolved${tactic}`
+                    : hasChest ? 'Unopened chest'
+                    : isSide ? `${entry.feature === 'lore' ? 'Lore' : 'Scenic'} alcove`
+                    : cleared ? 'Cleared' : 'Visited';
+                const moveHint = canMoveHere
+                    ? (path.length > 2 ? '\nClick to retrace steps and move here' : '\nClick to move here')
+                    : !isCurrent && unmet.length > 0
+                        ? `\nBlocked — clear ${unmet.map(id => instance.rooms[id]?.label || id).join(', ')} first`
+                        : !isCurrent && blocked ? '\nResolve or avoid the encounter first' : '';
+
+                group.append(
+                    svgEl('circle', {
+                        class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 12 : 10, fill, stroke,
+                        'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
+                        'stroke-dasharray': unvisited && !isQueued ? '3 2' : null
+                    }),
+                    labelEl,
+                    svgEl('title', {}, `${entry.label}${isCurrent ? ' (Here)' : ''}\n${statusText}${moveHint}`)
+                );
+                svg.appendChild(group);
+            }
+
+            const mapWrap = el('div', {
+                style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
+            },
+                svg,
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
+                    text: '● You · ⚔ Threat · ✦ Chest · ✧ Lore/Scenic · ✓ Cleared · ? Unvisited · Click any reachable room to move'
+                })
+            );
+
+            const section = makeAethermoorSection(
+                `INSTANCE · ${instance.label}`,
+                `Current room: ${room.label}\n` +
+                    `Status: ${instance.status}` +
+                    (blocked
+                        ? '\n\nResolve or avoid the encounter before moving.'
+                        : ''),
+                'world'
+            );
+            section.appendChild(mapWrap);
+
+            if (room.chest && !room.chest.opened) {
+                const openChest = makeAethermoorAction(
+                    'Open Chest',
+                    'quest',
+                    async () => {
+                        openChest.disabled = true;
+
+                        try {
+                            const output = await runStoredMechanic({
+                                cases: [{
+                                    name: 'open_instance_chest',
+                                    kind: 'instance',
+                                    action: 'open_chest',
+                                    instanceId: instance.id
+                                }]
+                            });
+
+                            assert(
+                                output?.ok === true &&
+                                output.results?.[0]?.ok !== false,
+                                output?.results?.[0]?.error ||
+                                    'Could not open chest'
+                            );
+
+                            toastr.success(
+                                'Chest opened! Contents saved and queued for the GM.',
+                                'Aethermoor'
+                            );
+                            await renderInstanceTab(host);
+                        } catch (error) {
+                            openChest.disabled = false;
+                            toastr.error(
+                                error instanceof Error
+                                    ? error.message
+                                    : String(error),
+                                'Aethermoor'
+                            );
+                        }
+                    }
+                );
+
+                openChest.disabled =
+                    blocked || room.threatStatus === 'unresolved';
+                section.appendChild(openChest);
+            }
+
+            if (room.id === 'entrance' || instance.status === 'exhausted') {
+                const leave = makeAethermoorAction(
+                    room.id === 'entrance'
+                        ? 'Leave instance'
+                        : 'Leave instance (cleared)',
+                    'world',
+                    () => copyAethermoorCommand(
+                        instanceCommand(instance.id, 'exit')
+                    )
+                );
+                leave.disabled = blocked;
+                section.appendChild(leave);
+            }
+
+            host.appendChild(section);
+            return;
+        }
+
+        const zoneInstances = Object.values(state.instances || {})
+            .filter(site => site && site.zone === state.zone)
+            .sort((a, b) => {
+                const aKnown = a.id === `instance-z${state.zone}-known` ? 0 : 1;
+                const bKnown = b.id === `instance-z${state.zone}-known` ? 0 : 1;
+                return aKnown - bKnown;
+            });
+
+        const openInstances = zoneInstances.filter(
+            site => site.status !== 'exhausted'
+        );
+        const clearedInstances = zoneInstances.filter(
+            site => site.status === 'exhausted'
+        );
+
+        if (openInstances.length === 0) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'INSTANCE',
+                    clearedInstances.length > 0
+                        ? 'All discovered instances in this zone are cleared.'
+                        : 'No known instance in the current zone.',
+                    'world'
+                )
+            );
+        }
+
+        for (const instance of openInstances) {
+            const atEntrance =
+                state.currentLocationId === instance.entranceId &&
+                !state.currentJourney;
+
+            const journey =
+                state.currentJourney?.destinationId === instance.entranceId
+                    ? state.currentJourney
+                    : null;
+
+            const heading = instance.kind === 'hidden'
+                ? 'HIDDEN INSTANCE (ONE-TIME)'
+                : 'REGIONAL INSTANCE';
+
+            const statusDetail = atEntrance
+                ? '\nThe crew is at its entrance.'
+                : journey
+                    ? `\nJourney: ${journey.completedSegments}/` +
+                        `${journey.totalSegments} segments` +
+                        (journey.status === 'paused'
+                            ? ' · interrupted'
+                            : '')
+                    : '';
+
+            const section = makeAethermoorSection(
+                heading,
+                `${instance.label}\nStatus: ${instance.status}${statusDetail}`,
+                'world'
+            );
+
+            const command = atEntrance
+                ? instanceCommand(instance.id, 'enter')
+                : destinationCommand(instance.entranceId);
+
+            const pausedByFight =
+                journey?.status === 'paused' && blocked;
+
+            const button = pausedByFight
+                ? makeAethermoorAction(
+                    'Fight!',
+                    'combat',
+                    () => openAethermoorTab('combat')
+                )
+                : makeAethermoorAction(
+                    atEntrance
+                        ? 'Enter instance'
+                        : journey?.completedSegments === journey?.totalSegments
+                            ? 'Journey to instance'
+                            : journey
+                                ? 'Continue to instance'
+                                : 'Journey to instance',
+                    'world',
+                    () => copyAethermoorCommand(command)
+                );
+
+            button.disabled = pausedByFight ? false : blocked;
+            section.appendChild(button);
+            host.appendChild(section);
+        }
+
+        if (clearedInstances.length > 0) {
+            host.appendChild(el('details', { className: 'aethermoor-knowledge' },
+                el('summary', { className: 'aethermoor-ui-heading', text: `CLEARED SITES · ${clearedInstances.length}` }),
+                clearedInstances.map(instance => el('div', {
+                    className: 'aethermoor-ui-text',
+                    style: { marginTop: '6px' },
+                    text: `${instance.label} · ${instance.kind === 'hidden' ? 'Hidden site' : 'Known site'} · Cleared`
+                }))
+            ));
+        }
+    }
+
+    async function renderWorldTab(host) {
+        let snapshot;
+
+        try {
+            snapshot = await readStoredCombatState();
+        } catch (error) {
+            host.replaceChildren();
+
+            if (!getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]) {
+                const start = makeAethermoorSection(
+                    'START CAMPAIGN',
+                    'Create the level-1 crew in Thornhaven. This does not ' +
+                        'generate a quest, encounter, or opening scene.',
+                    'world'
+                );
+
+                const button = makeAethermoorAction(
+                    'Start Campaign',
+                    'world',
+                    async () => {
+                        button.disabled = true;
+
+                        try {
+                            const result = await runStoredMechanic({
+                                cases: [{
+                                    name: 'initialize_campaign',
+                                    kind: 'state',
+                                    action: 'initialize'
+                                }]
+                            });
+
+                            assert(
+                                result?.ok === true &&
+                                result.initialized === true,
+                                result?.error ||
+                                    'Could not initialize campaign'
+                            );
+
+                            await renderWorldTab(host);
+                        } catch (startError) {
+                            button.disabled = false;
+                            toastr.error(
+                                startError instanceof Error
+                                    ? startError.message
+                                    : String(startError),
+                                'Aethermoor'
+                            );
+                        }
+                    }
+                );
+
+                start.appendChild(button);
+                host.appendChild(start);
+                return;
+            }
+
+            host.appendChild(
+                makeAethermoorSection(
+                    'WORLD',
+                    error instanceof Error ? error.message : String(error),
+                    'world'
+                )
+            );
+            return;
+        }
+
+        host.replaceChildren();
+
+        const state = snapshot.state;
+        markCampaignViewRendered(snapshot);
+
+        const world = state.world || {};
+        const currentLocationId =
+            state.currentLocationId ||
+            routeNodeId(state.zone, 'outpost');
+
+        const movementBlocked =
+            Boolean(state.activeInstanceId) ||
+            ['active', 'spotted'].includes(state.encounter?.status);
+
+        function distanceLabel(destinationId) {
+            const route = shortestRoute(state, destinationId);
+
+            if (!route || route.totalSegments <= 0) {
+                return null;
+            }
+
+            if (route.totalSegments <= 1) return 'Nearby';
+            if (route.totalSegments <= 2) return 'Near';
+            if (route.totalSegments <= 4) return 'Moderate';
+            if (route.totalSegments <= 6) return 'Far';
+
+            return 'Distant';
+        }
+
+        function addTravelAction(container, label, destinationId) {
+            if (destinationId === currentLocationId) return;
+
+            const distance = distanceLabel(destinationId);
+
+            if (!distance) return;
+
+            const button = makeAethermoorAction(
+                `${label} · ${distance}`,
+                'world',
+                () => copyAethermoorCommand(
+                    destinationCommand(destinationId)
+                )
+            );
+
+            button.disabled = movementBlocked;
+            if (state.activeInstanceId) {
+                button.title = 'Leave the instance before overland travel.';
+            }
+
+            container.appendChild(button);
+        }
+
+        if (state.activeInstanceId) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'INSIDE AN INSTANCE',
+                    'Open the Instance tab for the room map and exits. ' +
+                        'World destinations remain visible, but overland ' +
+                        'travel is unavailable until you leave.',
+                    'world'
+                )
+            );
+        } else if (movementBlocked) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'TRAVEL PAUSED',
+                    'Resolve or avoid the encounter before starting or ' +
+                        'changing a journey.',
+                    'world'
+                )
+            );
+        }
+        if (!state.encounter?.instanceId) {
+            appendEncounterCard(host, state, 'world');
+        }
+
+        const nearbySettlement = Object.values(
+            world.settlements || {}
+        ).find(settlement =>
+            currentLocationId === `outskirts-${settlement.id}`
+        );
+
+        if (nearbySettlement) {
+            const returnSection = makeAethermoorSection(
+                'RETURN TO SETTLEMENT',
+                `The crew is outside ${nearbySettlement.label}. ` +
+                    'Returning uses the saved nearby route.',
+                'world'
+            );
+
+            const returnButton = makeAethermoorAction(
+                `Return to ${nearbySettlement.label}`,
+                'world',
+                () => copyAethermoorCommand(
+                    destinationCommand(nearbySettlement.locationId)
+                )
+            );
+
+            returnButton.disabled = movementBlocked;
+            returnSection.appendChild(returnButton);
+            host.appendChild(returnSection);
+        }
+
+        const journey = state.currentJourney;
+        if (journey) {
+            const arrivalPending =
+                journey.completedSegments === journey.totalSegments;
+
+            const section = makeAethermoorSection(
+                'CURRENT JOURNEY',
+                `Destination: ${journey.destinationLabel}\n` +
+                    (
+                        arrivalPending
+                            ? 'Route completed; arrival awaiting confirmation.'
+                            : 'Journey underway.'
+                    ) +
+                    (
+                        movementBlocked
+                            ? '\nResolve or avoid the encounter before continuing.'
+                            : '\nChoose this destination to continue, or another destination to change direction.'
+                    ),
+                'world'
+            );
+
+            const journeyRow = el('div', { className: 'aethermoor-action-row' });
+            const continueButton = makeAethermoorAction(
+                arrivalPending
+                    ? `Finish journey to ${journey.destinationLabel}`
+                    : `Continue to ${journey.destinationLabel}`,
+                'world',
+                () => copyAethermoorCommand(
+                    destinationCommand(journey.destinationId)
+                )
+            );
+
+            continueButton.disabled = movementBlocked;
+            journeyRow.appendChild(continueButton);
+
+            if (state.trailSign && !movementBlocked) {
+                const investigateButton = makeAethermoorAction(
+                    'Pause & Investigate',
+                    'quest',
+                    () => copyAethermoorCommand(
+                        investigateSignCommand(state.trailSign.id)
+                    )
+                );
+                investigateButton.title = `Investigate: ${state.trailSign.sign}`;
+                journeyRow.appendChild(investigateButton);
+            }
+
+            section.appendChild(journeyRow);
+            host.appendChild(section);
+        }
+
+        const journal = ensureQuestJournal(state);
+        const acceptedCount = journal.accepted.filter(
+            quest => quest?.status === 'in_progress'
+        ).length;
+
+        if (acceptedCount > 0) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'QUEST DESTINATIONS',
+                    `${acceptedCount} quest(s) in progress. ` +
+                        'Open Quests for their objectives and travel commands.',
+                    'quest'
+                )
+            );
+        }
+
+        const leads = Object.values(state.leads || {})
+            .filter(lead =>
+                lead &&
+                lead.status === 'known' &&
+                lead.targetType === 'place' &&
+                (!lead.testOnly || lead.arrivalTest === true) &&
+                !lead.id?.startsWith('debug-destination-') &&
+                state.places?.[lead.targetId]
+            );
+
+        const rumors = leads.filter(lead =>
+            lead.kind === 'rumor' &&
+            lead.testOnly !== true &&
+            Number(state.places[lead.targetId]?.zone) === state.zone
+        );
+
+        if (rumors.length > 0) {
+            const rumorSection = makeAethermoorSection(
+                `RUMORS · CURRENT ZONE (${rumors.length})`,
+                'Known rumors and their destinations in this zone.',
+                'world'
+            );
+
+            for (const lead of rumors) {
+                const place = state.places[lead.targetId];
+                rumorSection.appendChild(el('div', {
+                    className: 'aethermoor-ui-text',
+                    text: `${place.label}\n${lead.claim || lead.label || lead.id}`
+                }));
+
+                if (lead.targetId === currentLocationId) {
+                    rumorSection.appendChild(el('div', {
+                        className: 'aethermoor-ui-text',
+                        text: 'The crew is here. A confirmed arrival resolves this rumor; check its saved result or any resulting quest offer.'
+                    }));
+                } else {
+                    addTravelAction(rumorSection, `Travel to ${place.label}`, lead.targetId);
+                }
+            }
+
+            host.appendChild(rumorSection);
+        } else {
+            host.appendChild(el('details', { className: 'aethermoor-knowledge' },
+                el('summary', { className: 'aethermoor-ui-heading', text: 'RUMORS · CURRENT ZONE · 0' }),
+                el('div', { className: 'aethermoor-ui-text', style: { marginTop: '6px' }, text: 'No open rumors in this zone.' })
+            ));
+        }
+
+        const olderRumors = Object.values(state.leads || {}).filter(lead => {
+            const place = state.places?.[lead?.targetId];
+            return lead?.kind === 'rumor' && lead.testOnly !== true && place &&
+                Number.isInteger(Number(place.zone)) && Number(place.zone) < state.zone;
+        });
+
+        if (olderRumors.length > 0) {
+            host.appendChild(el('details', { className: 'aethermoor-knowledge' },
+                el('summary', { className: 'aethermoor-ui-heading', text: `EARLIER-ZONE RUMORS · ${olderRumors.length}` }),
+                olderRumors.map(lead => {
+                    const place = state.places[lead.targetId];
+                    return el('div', {
+                        className: 'aethermoor-ui-text',
+                        style: { marginTop: '8px' },
+                        text: `${zoneDisplayName(state, place.zone)} (z${place.zone}) · ${place.label} · ` +
+                            `${lead.status === 'known' ? 'Unresolved' : 'Investigated'}\n${lead.claim || lead.label || lead.id}`
+                    });
+                })
+            ));
+        }
+
+        const nextZone = world.zones?.[state.zone + 1];
+        const nextSettlement = nextZone
+            ? world.settlements?.[nextZone.primarySettlementId]
+            : null;
+
+        const settlements = Object.values(world.settlements || {})
+            .filter(settlement => {
+                if (!settlement?.locationId) return false;
+                if (settlement.locationId === currentLocationId) return false;
+                if (settlement.locationId === journey?.destinationId) return false;
+                if (settlement.locationId === nearbySettlement?.locationId) return false;
+                if (settlement.locationId === nextSettlement?.locationId) return false;
+                if (Number(settlement.zone) < state.zone) return false;
+
+                const hasKnownPlace = Boolean(state.places?.[settlement.locationId]);
+                const hasKnownLead = leads.some(lead => lead.targetId === settlement.locationId);
+                return hasKnownPlace || hasKnownLead;
+            });
+
+        const settlementSection = makeAethermoorSection(
+            'KNOWN SETTLEMENTS',
+            settlements.length
+                ? 'Settlements the crew knows about.'
+                : 'No other known settlements.',
+            'world'
+        );
+
+        for (const settlement of settlements) {
+            const place = state.places?.[settlement.locationId];
+            const label = place?.label || settlement.label;
+
+            addTravelAction(
+                settlementSection,
+                `Travel to ${label}`,
+                settlement.locationId
+            );
+        }
+
+        host.appendChild(settlementSection);
+        host.appendChild(renderCrewKnowledge(state));
+
+        if (!journey) {
+            const exploreSection = makeAethermoorSection(
+                'EXPLORE',
+                state.trailSign
+                    ? `Roadside sign nearby: ${state.trailSign.sign}.`
+                    : 'Travel without choosing a destination.',
+                'world'
+            );
+
+            const exploreRow = el('div', { className: 'aethermoor-action-row' });
+            const exploreButton = makeAethermoorAction(
+                'Explore the surrounding region',
+                'world',
+                () => copyAethermoorCommand(
+                    exploreRegionCommand()
+                )
+            );
+
+            exploreButton.disabled = movementBlocked;
+            exploreRow.appendChild(exploreButton);
+
+            if (state.trailSign && !movementBlocked) {
+                const investigateButton = makeAethermoorAction(
+                    'Pause & Investigate',
+                    'quest',
+                    () => copyAethermoorCommand(
+                        investigateSignCommand(state.trailSign.id)
+                    )
+                );
+                investigateButton.title = `Investigate: ${state.trailSign.sign}`;
+                exploreRow.appendChild(investigateButton);
+            }
+
+            exploreSection.appendChild(exploreRow);
+            host.appendChild(exploreSection);
+        }
+
+        if (nextSettlement?.locationId && nextZone) {
+            const currentZone = world.zones?.[state.zone];
+            const onwardOptions = Array.isArray(currentZone?.onwardOptions) ? currentZone.onwardOptions : [];
+            const canChangeRoads = nextZone.visited !== true && !movementBlocked && !journey;
+
+            const onward = el('div', { style: { display: 'grid', gap: '7px', marginTop: '8px' } },
+                el('div', {
+                    className: 'aethermoor-ui-text',
+                    text: nextZone.visited === true
+                        ? `Visited region: ${nextZone.name} (${nextZone.geography?.description || 'unknown'}).`
+                        : 'Choose one of the 3 onward roads before departing. Unchosen flavors return to the deck.'
+                })
+            );
+
+            if (nextZone.visited !== true && onwardOptions.length > 0) {
+                const activeId = currentZone.chosenOnwardId || onwardOptions[0].id;
+                const history = world.flavorHistory || {};
+
+                for (const option of onwardOptions) {
+                    const isSelected = option.id === activeId;
+                    const namedPlace = option.regionName && option.settlementName
+                        ? `${option.regionName} / ${option.settlementName}`
+                        : option.regionName || option.settlementName || null;
+                    onward.appendChild(el('button', {
+                        type: 'button',
+                        className: 'aethermoor-trade-option',
+                        attrs: { 'aria-pressed': String(isSelected) },
+                        disabled: !canChangeRoads,
+                        onClick: async e => {
+                            if (isSelected) return;
+                            e.currentTarget.disabled = true;
+                            await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                { name: 'select_onward_road', kind: 'world', action: 'select_onward', optionId: option.id },
+                                `Selected ${option.direction} Road (${namedPlace || option.flavorLabel}).`
+                            );
+                        }
+                    },
+                        el('div', {
+                            className: 'aethermoor-vendor-name',
+                            text: `${option.direction} Road${namedPlace ? ` · ${namedPlace}` : ''} · ${option.flavorLabel}${isSelected ? ' [SELECTED]' : ''}${option.swerved ? ' · SWERVED' : ''}`
+                        }),
+                        el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: `Terrain: ${option.geographyLabel}${option.transitBridge ? ` · Via ${option.transitBridge}` : ''}`
+                        }),
+                        el('div', {
+                            className: 'aethermoor-ui-text',
+                            style: { marginTop: '3px' },
+                            text: option.rumor || option.flavorHook || ''
+                        })
+                    ));
+                }
+
+                const activeOption = onwardOptions.find(entry => entry.id === activeId) || onwardOptions[0];
+                const activeTargetLabel =
+                    activeOption.settlementName ||
+                    activeOption.regionName ||
+                    activeOption.flavorLabel;
+                addTravelAction(
+                    onward,
+                    `Travel ${activeOption.direction} · ${activeTargetLabel} (z${nextZone.number})`,
+                    nextSettlement.locationId
+                );
+
+                const slotSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
+                    onwardOptions.map(o => el('option', {
+                        value: o.id,
+                        text: `${o.direction} Road (${o.flavorLabel})`,
+                        selected: o.id === activeId
+                    }))
+                );
+                const flavorSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
+                    Object.values(WORLD_FLAVORS).map(card => el('option', {
+                        value: card.id,
+                        text: `${card.label}${history[card.id]?.usedCount > 0 ? ' (visited · splinter)' : ''}`
+                    }))
+                );
+                const terrainSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
+                    el('option', { value: '', text: 'Terrain: Auto (match flavor)' }),
+                    Object.entries(WORLD_GEOGRAPHY).map(([key, geo]) => el('option', {
+                        value: key,
+                        text: `Terrain: ${geo.label}`
+                    }))
+                );
+                const pitchInput = el('input', {
+                    type: 'text',
+                    className: 'text_pole',
+                    style: { marginTop: '6px' },
+                    placeholder: 'Optional 1-line custom pitch (overrides default hook)'
+                });
+                const applySwerve = makeAethermoorAction('Apply Swerve', 'quest', async () => {
+                    applySwerve.disabled = true;
+                    try {
+                        await runAethermoorPanelCase(
+                            host,
+                            'world',
+                            {
+                                name: 'swerve_onward_road',
+                                kind: 'world',
+                                action: 'swerve_onward',
+                                optionId: slotSelect.value,
+                                flavorId: flavorSelect.value,
+                                ...(terrainSelect.value ? { profile: terrainSelect.value } : {}),
+                                ...(pitchInput.value.trim() ? { customPitch: pitchInput.value.trim() } : {})
+                            },
+                            'Onward road swerved.'
+                        );
+                    } finally {
+                        applySwerve.disabled = false;
+                    }
+                });
+                applySwerve.disabled = !canChangeRoads;
+                applySwerve.style.marginTop = '6px';
+
+                onward.appendChild(el('details', { className: 'aethermoor-knowledge', style: { marginTop: '6px' } },
+                    el('summary', { className: 'aethermoor-ui-heading', text: 'SWERVE ROAD (OVERRIDE DICE)' }),
+                    slotSelect, flavorSelect, terrainSelect, pitchInput, applySwerve
+                ));
+            } else {
+                addTravelAction(onward, `Travel onward to ${nextZone.name} (z${nextZone.number})`, nextSettlement.locationId);
+            }
+
+            host.appendChild(el('details', {
+                className: 'aethermoor-knowledge',
+                open: Boolean(renderWorldTab.onwardOpen),
+                onToggle: e => { renderWorldTab.onwardOpen = e.currentTarget.open; }
+            },
+                el('summary', { className: 'aethermoor-ui-heading', text: `ONWARD CROSSROADS (z${nextZone.number})` }),
+                onward
+            ));
+        }
+    }
+
+    function renderAethermoorTab(tab) {
+        const views = ensureAethermoorTabViews();
+        const state = getContext().chatMetadata?.[
+            AETHERMOOR_METADATA_KEY
+        ]?.state;
+
+        const shopsAvailable = Boolean(freeZoneSettlement(state));
+
+        if (tab === 'shops' && !shopsAvailable) {
+            tab = 'world';
+            aethermoorActiveTab = 'world';
+        }
+
+        for (const [name, view] of Object.entries(views)) {
+            view.hidden = name !== tab;
+        }
+
+        for (const button of aethermoorPanelElement
+            .querySelectorAll('.aethermoor-tab')) {
+            button.classList.toggle(
+                'active',
+                button.dataset.tab === tab
+            );
+
+            if (button.dataset.tab === 'shops') {
+                button.disabled = !shopsAvailable;
+                button.title = shopsAvailable
+                    ? 'Open settlement shops'
+                    : 'Shops are available at a free settlement';
+            }
+        }
+
+        if (tab === 'combat') {
+            openCombatPanel(views.combat);
+        } else if (tab === 'quests') {
+            renderQuestTab(views.quests);
+        } else if (tab === 'world') {
+            renderWorldTab(views.world);
+        } else if (tab === 'instances') {
+            renderInstanceTab(views.instances);
+        } else if (tab === 'inventory') {
+            renderInventoryTab(views.inventory);
+        } else if (tab === 'shops') {
+            renderShopsTab(views.shops);
+        } else if (tab === 'achievements') {
+            renderAchievementsTab(views.achievements);
+        } else if (tab === 'aethernet') {
+            renderAetherNetTab(views.aethernet);
+        }
+    }
+
+    const AETHERMOOR_PANEL_GEOMETRY_KEY = 'aethermoorMainPanelGeometry';
+    const AETHERMOOR_SHOP_GEOMETRY_KEY = 'aethermoorShopWindowGeometry';
+    const AETHERMOOR_HERBALIST_GEOMETRY_KEY = 'aethermoorHerbalistWindowGeometry';
+    const AETHERMOOR_INN_GEOMETRY_KEY = 'aethermoorInnWindowGeometry';
+    const AETHERMOOR_CHARSHEET_GEOMETRY_KEY = 'aethermoorCharSheetWindowGeometry';
+
+    function restoreAethermoorPanelGeometry(panel, storageKey = AETHERMOOR_PANEL_GEOMETRY_KEY) {
+        try {
+            const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+            if (
+                !saved ||
+                !Number.isFinite(saved.left) ||
+                !Number.isFinite(saved.top) ||
+                !Number.isFinite(saved.width) ||
+                !Number.isFinite(saved.height)
+            ) {
+                return;
+            }
+
+            const width = Math.max(320, Math.min(saved.width, window.innerWidth - 24));
+            const height = Math.max(240, Math.min(saved.height, window.innerHeight - 24));
+
+            panel.style.left = `${Math.max(0, Math.min(saved.left, window.innerWidth - width))}px`;
+            panel.style.top = `${Math.max(0, Math.min(saved.top, window.innerHeight - height))}px`;
+            panel.style.right = 'auto';
+            panel.style.bottom = 'auto';
+            panel.style.transform = 'none';
+            panel.style.width = `${width}px`;
+            panel.style.height = `${height}px`;
+        } catch (error) {
+            console.warn('Aethermoor: Could not restore main panel geometry', error);
+        }
+    }
+
+    function saveAethermoorPanelGeometry(panel, storageKey = AETHERMOOR_PANEL_GEOMETRY_KEY) {
+        const rect = panel.getBoundingClientRect();
+        try {
+            localStorage.setItem(
+                storageKey,
+                JSON.stringify({ left: rect.left, top: rect.top, width: rect.width, height: rect.height })
+            );
+        } catch (error) {
+            console.warn('Aethermoor: Could not save main panel geometry', error);
+        }
+    }
+
+    function enableAethermoorPanelDragging(header, panel, storageKey = AETHERMOOR_PANEL_GEOMETRY_KEY) {
+        header.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || event.target.closest('button')) return;
+            event.preventDefault();
+
+            const rect = panel.getBoundingClientRect();
+            const offsetX = event.clientX - rect.left;
+            const offsetY = event.clientY - rect.top;
+            const pointerId = event.pointerId;
+
+            panel.style.left = `${rect.left}px`;
+            panel.style.top = `${rect.top}px`;
+            panel.style.right = 'auto';
+            panel.style.bottom = 'auto';
+            panel.style.transform = 'none';
+            header.setPointerCapture(pointerId);
+
+            function movePanel(moveEvent) {
+                if (moveEvent.pointerId !== pointerId) return;
+                const maxLeft = Math.max(0, window.innerWidth - panel.offsetWidth);
+                const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
+                panel.style.left = `${Math.max(0, Math.min(maxLeft, moveEvent.clientX - offsetX))}px`;
+                panel.style.top = `${Math.max(0, Math.min(maxTop, moveEvent.clientY - offsetY))}px`;
+            }
+
+            function stopMoving(stopEvent) {
+                if (stopEvent.pointerId !== pointerId) return;
+                header.removeEventListener('pointermove', movePanel);
+                header.removeEventListener('pointerup', stopMoving);
+                header.removeEventListener('pointercancel', stopMoving);
+                header.removeEventListener('lostpointercapture', stopMoving);
+                if (header.hasPointerCapture(pointerId)) header.releasePointerCapture(pointerId);
+                saveAethermoorPanelGeometry(panel, storageKey);
+            }
+
+            header.addEventListener('pointermove', movePanel);
+            header.addEventListener('pointerup', stopMoving);
+            header.addEventListener('pointercancel', stopMoving);
+            header.addEventListener('lostpointercapture', stopMoving);
+        });
+    }
+
+    function attachAethermoorWindowGeometry(panel, header, storageKey = AETHERMOOR_PANEL_GEOMETRY_KEY) {
+        restoreAethermoorPanelGeometry(panel, storageKey);
+        enableAethermoorPanelDragging(header, panel, storageKey);
+        panel.addEventListener('pointerup', () => {
+            setTimeout(() => {
+                if (panel.isConnected) saveAethermoorPanelGeometry(panel, storageKey);
+            }, 0);
+        });
+    }
+
+    function updateAethermoorPauseButton() {
+        const button = document.getElementById('aethermoor_pause_button');
+        if (!button) return;
+
+        const paused = isHandoffsPaused();
+        button.setAttribute('aria-pressed', String(paused));
+        button.style.color = paused ? '#ffd166' : '';
+        button.style.borderColor = paused ? '#ffd166' : '';
+        button.title = paused
+            ? 'Roleplay handoffs are paused — click to resume.'
+            : 'Pause roleplay handoffs for debugging (queued results are kept).';
+    }
+
+    function openAethermoorPanel() {
+        addAethermoorPanelStyles();
+        if (aethermoorPanelElement && aethermoorPanelOpen) {
+            aethermoorPanelElement.hidden = true;
+            aethermoorPanelOpen = false;
+            return;
+        }
+
+        if (!aethermoorPanelElement) {
+            const header = el('header', { className: 'aethermoor-panel-header' },
+                el('div', { className: 'aethermoor-panel-title', text: 'AETHERMOOR' }),
+                el('div', { className: 'aethermoor-shop-header-actions' },
+                    el('button', {
+                        id: 'aethermoor_pause_button',
+                        type: 'button',
+                        className: 'aethermoor-panel-close',
+                        text: 'Pause',
+                        onClick: () => setHandoffsPaused(!isHandoffsPaused())
+                    }),
+                    el('button', {
+                        id: 'aethermoor_debug_button',
+                        type: 'button',
+                        className: 'aethermoor-panel-close',
+                        text: 'Debug',
+                        title: 'Open Aethermoor diagnostics and campaign reset',
+                        onClick: openNarrationDebug
+                    }),
+                    el('button', {
+                        type: 'button',
+                        className: 'aethermoor-panel-close',
+                        text: 'Close',
+                        onClick: () => {
+                            aethermoorPanelElement.hidden = true;
+                            aethermoorPanelOpen = false;
+                        }
+                    })
+                )
+            );
+
+            const panel = el('section', {
+                className: 'aethermoor-panel',
+                attrs: { role: 'dialog', 'aria-label': 'Aethermoor' }
+            },
+                header,
+                el('div', { className: 'aethermoor-status-strip', attrs: { 'aria-label': 'Crew status' }, hidden: true }),
+                el('div', { className: 'aethermoor-queued-move', attrs: { 'aria-label': 'Queued movement' }, hidden: true }),
+                el('nav', { className: 'aethermoor-tabs' },
+                    [
+                        ['combat', 'Combat'], ['quests', 'Quests'], ['world', 'World'], ['instances', 'Instance'],
+                        ['inventory', 'Inventory'], ['shops', 'Shops'], ['achievements', 'Achievements'], ['aethernet', 'Aether-Net']
+                    ].map(([tab, label]) => el('button', {
+                        type: 'button',
+                        className: 'aethermoor-tab',
+                        dataset: { tab },
+                        text: label,
+                        onClick: () => {
+                            aethermoorActiveTab = tab;
+                            renderAethermoorTab(tab);
+                        }
+                    }))
+                ),
+                el('main', { className: 'aethermoor-panel-content' })
+            );
+
+            document.body.appendChild(panel);
+            attachAethermoorWindowGeometry(panel, header);
+            aethermoorPanelElement = panel;
+        }
+
+        updateAethermoorPauseButton();
+        updateAethermoorQueuedMoveBar();
+        aethermoorPanelElement.hidden = false;
+        aethermoorPanelOpen = true;
+        renderAethermoorTab(aethermoorActiveTab);
+    }
+
+    function createAethermoorController() {
+        if (document.getElementById('aethermoor_main_button')) return;
+        const composer = document.querySelector('#send_form');
+        if (!composer) {
+            console.warn('Aethermoor: chat composer not found; main button not added');
+            return;
+        }
+
+        composer.insertBefore(el('button', {
+            id: 'aethermoor_main_button',
+            type: 'button',
+            className: 'menu_button',
+            text: 'Aethermoor',
+            title: 'Open Aethermoor controls',
+            onClick: openAethermoorPanel
+        }), composer.firstChild);
+    }
+    async function readStoredCombatState() {
+        const result = await runStoredMechanic({
+            cases: [{
+                kind: 'state',
+                action: 'export',
+                name: 'combat_ui_state'
+            }]
+        });
+
+        assert(
+            result?.ok === true && result.state,
+            'Could not read saved Aethermoor state'
+        );
+
+        return result;
+    }
+
+    function combatStatusText(state) {
+        const encounter = state.encounter;
+
+        if (!encounter) return 'No encounter.';
+
+        const activeShadows = state.crew.shadows?.active || [];
+        const shadowText = activeShadows.length > 0
+            ? `Shadows: ${activeShadows.map(s =>
+                `${SHADOW_TYPE_LABELS[s.type] || s.type}${s.count > 1 ? ` ×${s.count}` : ''}`
+            ).join(', ')}`
+            : null;
+
+        const lines = [
+            `Turn ${encounter.turn} · ${encounter.status}`,
+            `Weasels: ${state.crew.weasels.active}/${state.crew.weasels.max}`,
+            ...(shadowText ? [shadowText] : [])
+        ];
+
+        const journey = state.currentJourney;
+
+        if (journey) {
+            lines.push(
+                `Journey paused toward ${journey.destinationLabel}: ` +
+                `${journey.completedSegments}/${journey.totalSegments} segments.`
+            );
+        }
+
+        return lines.join('   •   ');
+    }
+
+    const combatSelections = {
+        qtik: 'fire_melee',
+        tansy: 'visor',
+        target: null,
+        raiseShadowId: null,
+        unfuseShadowId: null
+    };
+
+    let aethermoorCombatBusy = false;
+    let aethermoorCombatRefreshTimer = null;
+    let aethermoorCampaignRefreshTimer = null;
+    let aethermoorCampaignRefreshBusy = false;
+    let aethermoorCampaignViewKey = null;
+    let aethermoorCombatViewKey = null;
+    let aethermoorLastCombatLog = '';
+    let aethermoorLastCombatLogKey = null;
+
+    function combatLogKey(state) {
+        return `${state.encounter?.id || 'none'}:${state.encounter?.turn || 0}`;
+    }
+
+    function aethermoorStatusReadouts(state) {
+        const crew = state.crew;
+        const stats = derived(crew);
+
+        return [
+            { key: 'level', text: `Level: ${crew.level}` },
+            { key: 'xp', text: `XP: ${crew.xp}/${nextXp(crew.level)}` },
+            { key: 'qtik', text: `Q'tik HP: ${crew.qtik.hp}/${stats.qtikMaxHp}` },
+            { key: 'tansy', text: `Tansy HP: ${crew.tansy.hp}/${stats.tansyMaxHp}` },
+            { key: 'silver', text: `Silver: ${crew.purse}s` }
+        ];
+    }
+
+    async function copyAethermoorStatus() {
+        const state = getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
+        assert(state?.crew, 'No saved crew status to copy');
+        const text = aethermoorStatusReadouts(state).map(r => r.text).join(' | ');
+        await copyTextToClipboard(text, 'Could not copy crew status');
+        toastr.info('Crew status copied.', 'Aethermoor');
+    }
+
+    function updateAethermoorStatusStrip(state) {
+        updateAethermoorQueuedMoveBar();
+
+        const strip = aethermoorPanelElement?.querySelector('.aethermoor-status-strip');
+        if (!strip) return;
+
+        if (!state?.crew) {
+            strip.hidden = true;
+            strip.replaceChildren();
+            return;
+        }
+
+        const items = aethermoorStatusReadouts(state).map(r =>
+            el('span', { dataset: { stat: r.key }, text: r.text })
+        );
+        const copy = el('button', {
+            type: 'button',
+            className: 'aethermoor-status-copy',
+            text: 'Copy',
+            title: 'Copy level, XP, HP, and silver',
+            onClick: () => {
+                void copyAethermoorStatus().catch(error => {
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                });
+            }
+        });
+
+        strip.replaceChildren(...items, copy);
+        strip.hidden = false;
+        const shopsTab = aethermoorPanelElement?.querySelector('.aethermoor-tab[data-tab="shops"]');
+        if (shopsTab) {
+            const shopsAvailable = Boolean(freeZoneSettlement(state));
+            shopsTab.disabled = !shopsAvailable;
+            shopsTab.title = shopsAvailable ? 'Open settlement shops' : 'Shops are available at a free settlement';
+        }
+    }
+
+    function markCombatViewRendered(snapshot) {
+        aethermoorCombatViewKey = {
+            metadata: getContext().chatMetadata,
+            revision: snapshot.revision
+        };
+        updateAethermoorStatusStrip(snapshot.state);
+    }
+
+    function markCampaignViewRendered(snapshot) {
+        aethermoorCampaignViewKey = {
+            metadata: getContext().chatMetadata,
+            revision: snapshot.revision
+        };
+        updateAethermoorStatusStrip(snapshot.state);
+    }
+
+    function potionOptionsFor(state) {
+        return (state.inventory?.consumables || [])
+            .filter(entry =>
+                entry &&
+                entry.quantity > 0 &&
+                consumableDefinition(entry.id)
+            )
+            .map(entry => ({
+                value: entry.id,
+                label: consumableDisplayName(entry),
+                detail: `${entry.quantity} in stock`
+            }));
+    }
+
+    function ensurePotionSelection(owner, state) {
+        const key = owner === 'qtik' ? 'qtikItem' : 'tansyItem';
+        const options = potionOptionsFor(state);
+
+        if (!options.some(option => option.value === combatSelections[key])) {
+            combatSelections[key] = options[0]?.value || null;
+        }
+
+        return options;
+    }
+
+    function shadowUiUnlocked(state) {
+        return (
+            (state?.crew?.level || 1) >= SHADOW_UNLOCK_LEVEL ||
+            (state?.crew?.shadows?.deck?.length || 0) > 0 ||
+            (state?.crew?.shadows?.active?.length || 0) > 0 ||
+            (state?.pendingShadowImprints?.imprints?.length || 0) > 0
+        );
+    }
+
+    function tansyCombatOptionsFor(state) {
+        if (shadowUiUnlocked(state)) return TANSY_COMBAT_OPTIONS;
+        return TANSY_COMBAT_OPTIONS.filter(
+            option => option.value !== 'raise_shadow' && option.value !== 'unfuse_shadow'
+        );
+    }
+
+    function raiseShadowOptionsFor(state) {
+        const crew = state?.crew;
+        if (!crew) return [];
+        const deck = crew.shadows?.deck || [];
+        const active = crew.shadows?.active || [];
+        const totalSlots = 3 + Math.floor((crew.level || 1) / 2);
+        const usedShadowSlots = active.reduce((sum, s) => sum + 3 * s.count, 0);
+        const looseCapacity = totalSlots - usedShadowSlots;
+
+        if (looseCapacity < 3) return [];
+
+        const options = [];
+        for (const entry of deck) {
+            const activeEntry = active.find(s => s.id === entry.id);
+            if (entry.type !== 'archer' && activeEntry) continue;
+            const currentCount = activeEntry ? activeEntry.count : 0;
+            const nextCount = currentCount + 1;
+            const tier = shadowTierFromLevel(entry.sourceMobLevel);
+
+            options.push({
+                value: entry.id,
+                shadowId: entry.id,
+                type: entry.type,
+                nextCount,
+                label: entry.type === 'archer' && currentCount > 0
+                    ? `+1 ${SHADOW_TYPE_LABELS.archer}`
+                    : (SHADOW_TYPE_LABELS[entry.type] || entry.type),
+                detail: entry.type === 'archer'
+                    ? `${currentCount} → ${nextCount} · 3 slots`
+                    : `T${tier} · 3 slots`,
+                summary: shadowSummaryText(entry.type, tier)
+            });
+        }
+        return options;
+    }
+
+    function unfuseShadowOptionsFor(state) {
+        const active = state?.crew?.shadows?.active || [];
+        return active.map(entry => {
+            const tier = shadowTierFromLevel(entry.sourceMobLevel);
+            return {
+                value: entry.id,
+                shadowId: entry.id,
+                type: entry.type,
+                label: entry.type === 'archer' && entry.count > 1
+                    ? `−1 ${SHADOW_TYPE_LABELS.archer}`
+                    : (SHADOW_TYPE_LABELS[entry.type] || entry.type),
+                detail: entry.type === 'archer'
+                    ? `${entry.count} → ${entry.count - 1} · +3 weasels`
+                    : 'Unfuse · +3 weasels',
+                summary: shadowSummaryText(entry.type, tier)
+            };
+        });
+    }
+
+    function makeShadowActionChoiceGroup(mode, state, onChange) {
+        const isRaise = mode === 'raise';
+        const key = isRaise ? 'raiseShadowId' : 'unfuseShadowId';
+        const options = isRaise ? raiseShadowOptionsFor(state) : unfuseShadowOptionsFor(state);
+
+        if (!options.some(option => option.value === combatSelections[key])) {
+            combatSelections[key] = options[0]?.value || null;
+        }
+
+        const group = makeChoiceGroup(
+            isRaise ? 'Fuse shadow (3 slots · uses Tansy’s turn)' : 'Unfuse shadow (+3 loose weasels · uses Tansy’s turn)',
+            key,
+            options,
+            combatSelections[key],
+            value => {
+                combatSelections[key] = value;
+                if (typeof onChange === 'function') onChange();
+            }
+        );
+
+        for (const button of group.querySelectorAll('.aethermoor-combat-choice')) {
+            const opt = options.find(entry => entry.value === button.dataset.value);
+            if (opt?.summary) button.title = opt.summary;
+        }
+
+        if (options.length === 0) {
+            group.appendChild(el('div', {
+                className: 'aethermoor-combat-choice-detail',
+                text: isRaise ? 'No eligible shadows or slots available.' : 'No active shadows to unfuse.'
+            }));
+        }
+        return group;
+    }
+
+    function makePotionChoiceGroup(owner, state) {
+        const isQtik = owner === 'qtik';
+        const key = isQtik ? 'qtikItem' : 'tansyItem';
+        const uses = normalizeEncounterPotionUses(state.encounter);
+        const options = ensurePotionSelection(owner, state);
+
+        const group = makeChoiceGroup(
+            `${isQtik ? "Q'tik" : 'Tansy'} potion (${4 - uses[owner]} uses left)`,
+            key,
+            options,
+            combatSelections[key],
+            value => { combatSelections[key] = value; }
+        );
+
+        if (options.length === 0) {
+            group.appendChild(el('div', { className: 'aethermoor-combat-choice-detail', text: 'No potions available.' }));
+        }
+        return group;
+    }
+
+    function updateCombatAbilityButtons(panel, state) {
+        const used = state.encounter?.used || {};
+        const potionUses = normalizeEncounterPotionUses(state.encounter);
+        const hasPotions = potionOptionsFor(state).length > 0;
+        const canRaiseShadow = raiseShadowOptionsFor(state).length > 0;
+        const canUnfuseShadow = unfuseShadowOptionsFor(state).length > 0;
+
+        if (used.stun && combatSelections.qtik === 'stun') combatSelections.qtik = 'fire_melee';
+        if (used.icePatch && combatSelections.qtik === 'ice_patch') combatSelections.qtik = 'fire_melee';
+        if (used.surge && combatSelections.tansy === 'surge') combatSelections.tansy = 'visor';
+        if ((!hasPotions || potionUses.qtik >= 4) && combatSelections.qtik === 'drink') combatSelections.qtik = 'fire_melee';
+        if ((!hasPotions || potionUses.tansy >= 4) && combatSelections.tansy === 'drink') combatSelections.tansy = 'visor';
+        if (!canRaiseShadow && combatSelections.tansy === 'raise_shadow') combatSelections.tansy = 'visor';
+        if (!canUnfuseShadow && combatSelections.tansy === 'unfuse_shadow') combatSelections.tansy = 'visor';
+
+        for (const button of panel.querySelectorAll(
+            '.aethermoor-combat-choice[data-group="qtik"], ' +
+            '.aethermoor-combat-choice[data-group="tansy"]'
+        )) {
+            const group = button.dataset.group;
+            const value = button.dataset.value;
+
+            const exhausted =
+                (group === 'qtik' && value === 'stun' && used.stun) ||
+                (group === 'qtik' && value === 'ice_patch' && used.icePatch) ||
+                (group === 'tansy' && value === 'surge' && used.surge) ||
+                (group === 'qtik' && value === 'drink' && (!hasPotions || potionUses.qtik >= 4)) ||
+                (group === 'tansy' && value === 'drink' && (!hasPotions || potionUses.tansy >= 4)) ||
+                (group === 'tansy' && value === 'raise_shadow' && !canRaiseShadow) ||
+                (group === 'tansy' && value === 'unfuse_shadow' && !canUnfuseShadow);
+
+            const exhaustedReason = exhausted
+                ? value === 'drink'
+                    ? (!hasPotions
+                        ? 'No potions in stock'
+                        : 'This character has used four potions this encounter')
+                    : value === 'raise_shadow'
+                        ? 'No bound shadow can be fused right now (need an unbound role or 3 free/weasel slots)'
+                        : value === 'unfuse_shadow'
+                            ? 'No active shadows to unfuse'
+                            : 'Already used in this encounter'
+                : '';
+
+            button.disabled = false;
+            button.setAttribute('aria-disabled', String(Boolean(exhausted)));
+            button.dataset.exhausted = exhausted ? 'true' : 'false';
+            button.dataset.exhaustedReason = exhaustedReason;
+            button.title = exhaustedReason;
+            button.setAttribute('aria-pressed', String(!exhausted && combatSelections[group] === value));
+        }
+    }
+
+    function registerAethermoorCombatAutoRefresh() {
+        if (aethermoorCombatRefreshTimer !== null) return;
+
+        aethermoorCombatRefreshTimer = setInterval(() => {
+            if (
+                !aethermoorPanelOpen ||
+                aethermoorPanelElement?.hidden ||
+                aethermoorActiveTab !== 'combat' ||
+                aethermoorCombatBusy ||
+                !aethermoorTabViews?.combat
+            ) {
+                return;
+            }
+
+            const metadata = getContext().chatMetadata;
+            const stored = metadata?.[AETHERMOOR_METADATA_KEY];
+
+            if (!stored?.state) return;
+
+            if (
+                aethermoorCombatViewKey?.metadata === metadata &&
+                aethermoorCombatViewKey?.revision === stored.revision
+            ) {
+                return;
+            }
+
+            aethermoorCombatBusy = true;
+
+            Promise.resolve(openCombatPanel(aethermoorTabViews.combat))
+                .catch(error => {
+                    reportAethermoorError(error, 'Combat tab refresh failed');
+                })
+                .finally(() => {
+                    aethermoorCombatBusy = false;
+                });
+        }, 500);
+    }
+
+    function registerAethermoorCampaignAutoRefresh() {
+        if (aethermoorCampaignRefreshTimer !== null) return;
+
+        aethermoorCampaignRefreshTimer = setInterval(() => {
+            if (
+                !aethermoorPanelOpen ||
+                aethermoorPanelElement?.hidden ||
+                !['quests', 'world', 'instances', 'inventory', 'shops', 'achievements', 'aethernet']
+                    .includes(aethermoorActiveTab) ||
+                aethermoorCampaignRefreshBusy ||
+                !aethermoorTabViews
+            ) {
+                return;
+            }
+
+            const metadata = getContext().chatMetadata;
+            const stored = metadata?.[AETHERMOOR_METADATA_KEY];
+
+            if (!stored?.state) return;
+
+            if (
+                aethermoorCampaignViewKey?.metadata === metadata &&
+                aethermoorCampaignViewKey?.revision === stored.revision
+            ) {
+                return;
+            }
+
+            aethermoorCampaignRefreshBusy = true;
+
+            const host = aethermoorTabViews[aethermoorActiveTab];
+
+            const refresh =
+                aethermoorActiveTab === 'quests'
+                    ? renderQuestTab(host)
+                    : aethermoorActiveTab === 'instances'
+                        ? renderInstanceTab(host)
+                        : aethermoorActiveTab === 'inventory'
+                            ? renderInventoryTab(host)
+                            : aethermoorActiveTab === 'shops'
+                                ? renderShopsTab(host)
+                                : aethermoorActiveTab === 'achievements'
+                                    ? renderAchievementsTab(host)
+                                    : aethermoorActiveTab === 'aethernet'
+                                        ? renderAetherNetTab(host)
+                                        : renderWorldTab(host);
+
+            Promise.resolve(refresh)
+                .catch(error => {
+                    reportAethermoorError(error, 'Campaign tab refresh failed');
+                })
+                .finally(() => {
+                    aethermoorCampaignRefreshBusy = false;
+                });
+        }, 500);
+    }
+
+    function makeChoiceGroup(label, groupName, options, selectedValue, onSelect) {
+        const choices = el('div', { className: 'aethermoor-combat-choices' });
+
+        for (const option of options) {
+            const button = el('button', {
+                type: 'button',
+                className: 'aethermoor-combat-choice',
+                dataset: { group: groupName, value: option.value },
+                attrs: { 'aria-pressed': String(option.value === selectedValue) },
+                onClick: () => {
+                    if (button.getAttribute('aria-disabled') === 'true') return;
+                    onSelect(option.value);
+                    for (const sibling of choices.querySelectorAll('button')) {
+                        sibling.setAttribute('aria-pressed', String(sibling === button));
+                    }
+                }
+            },
+                el('span', { className: 'aethermoor-combat-choice-title', text: option.label }),
+                option.detail && el('span', { className: 'aethermoor-combat-choice-detail', text: option.detail }),
+                option.telegraph && el('span', { className: 'aethermoor-combat-choice-telegraph', text: `[${option.telegraph}]` })
+            );
+            choices.appendChild(button);
+        }
+
+        return el('fieldset', { className: 'aethermoor-combat-choice-group' },
+            el('legend', { text: label }),
+            choices
+        );
+    }
+
+    function combatActionLabel(group, value) {
+        const list = group === 'qtik' ? QTIK_COMBAT_OPTIONS : TANSY_COMBAT_OPTIONS;
+        return list.find(option => option.value === value)?.label || value;
+    }
+
+    function formatCombatComboPreview(state, qtikAction, tansyAction, targetId) {
+        let crew = state.crew;
+        if (tansyAction === 'raise_shadow' && combatSelections.raiseShadowId) {
+            const opt = raiseShadowOptionsFor(state).find(
+                entry => entry.value === combatSelections.raiseShadowId
+            );
+            if (opt) {
+                try {
+                    crew = resolveShadowDeckAction({
+                        action: 'activate',
+                        shadowId: opt.shadowId,
+                        count: opt.nextCount,
+                        state: { crew: clone(state.crew) }
+                    }).state.crew;
+                } catch (_error) {
+                    crew = state.crew;
+                }
+            }
+        } else if (tansyAction === 'unfuse_shadow' && combatSelections.unfuseShadowId) {
+            try {
+                crew = resolveShadowDeckAction({
+                    action: 'deactivate',
+                    shadowId: combatSelections.unfuseShadowId,
+                    count: 1,
+                    state: { crew: clone(state.crew) }
+                }).state.crew;
+            } catch (_error) {
+                crew = state.crew;
+            }
+        }
+
+        const encounter = state.encounter?.status === 'active'
+            ? state.encounter
+            : null;
+        const stats = derived(crew);
+        const shadows = shadowMechanics(crew);
+        const activeWeasels = tansyAction === 'surge'
+            ? Math.max(0, 3 + Math.floor(crew.level / 2) - shadows.slots)
+            : crew.weasels.active;
+
+        const qtikDown = crew.qtik.hp === 0;
+        const tansyDown = crew.tansy.hp === 0;
+        const baseAndGearAttack = stats.atk - 2 * crew.weasels.active - shadows.attack;
+        const summonMult = tansyAction === 'vitals' ? 2 : 1;
+        const looseWeaselAtk = tansyAction === 'recall' ? 0 : 2 * activeWeasels * summonMult;
+        const activeShadowAtk = tansyAction === 'recall'
+            ? shadows.archerAttack
+            : (shadows.attack - shadows.archerAttack) + shadows.archerAttack * summonMult;
+        const qtikBasePenalty = (qtikAction === 'bodyguard' || qtikDown) ? 2 * crew.level : 0;
+
+        const unpenalizedAtk = tansyDown
+            ? (qtikAction === 'bodyguard' ? 0 : 2 * crew.level + achievementBonuses(crew).atk)
+            : Math.max(
+                0,
+                (tansyAction === 'recall'
+                    ? baseAndGearAttack + activeShadowAtk
+                    : baseAndGearAttack + looseWeaselAtk + activeShadowAtk) -
+                    qtikBasePenalty
+            );
+
+        const livingFoes = (encounter?.foes || []).filter(foe => foe.hp > 0);
+        const target = livingFoes.find(foe => foe.id === targetId) || livingFoes[0] || null;
+        const targetIndex = target ? encounter.foes.indexOf(target) : -1;
+        const targetLabel = target ? combatFoeLabel(target, targetIndex) : null;
+
+        const hexPenalty = encounter
+            ? Object.entries(encounter.hexStacks || {}).reduce(
+                (total, [id, stacks]) => {
+                    const hexer = livingFoes.find(foe => foe.id === id && foe.role === 'hexer');
+                    return total + (hexer ? 2 * enemyTier(hexer.level) * Number(stacks) : 0);
+                },
+                0
+            )
+            : 0;
+        const passivePenalty = encounter ? passiveAttackPenalty(encounter) : 0;
+        const effectiveAtk = Math.max(0, unpenalizedAtk - hexPenalty - passivePenalty);
+
+        const buffer = encounter?.bufferId
+            ? livingFoes.find(foe => foe.id === encounter.bufferId && foe.role === 'buffer')
+            : null;
+        const bufferBonus = buffer ? 3 * enemyTier(buffer.level) : 0;
+
+        const tansyTrinket = tansyDown ? null : equippedTrinket(crew, 'tansy');
+        const trinketId = tansyTrinket?.trinket?.id || null;
+        const trinketPower = tansyTrinket
+            ? trinketBudget(tansyTrinket, stats.luk, crew.level, tansyAction === 'vitals')
+            : 0;
+        const sunderShred = trinketId === 'sundering_charm'
+            ? Math.max(2, Math.round(trinketPower * 0.3))
+            : 0;
+
+        let targetDef = 0;
+        if (target) {
+            const telegraphBonus = Number(telegraphEffects(target)?.defenseBonus || 0);
+            const stunReduction = qtikAction === 'stun' ? 4 * enemyTier(target.level) : 0;
+            const fireShred = qtikAction === 'fire_melee' ? Math.max(2, 2 * enemyTier(target.level)) : 0;
+            targetDef = Math.max(
+                0,
+                target.def + bufferBonus + telegraphBonus -
+                stunReduction - fireShred - sunderShred - shadows.hexStrip
+            );
+        }
+
+        const fireDmg = qtikAction === 'fire_melee'
+            ? Math.max(3, Math.floor((tansyDown ? unpenalizedAtk : stats.atk) / 5))
+            : 0;
+        const vitalsBonus = tansyAction === 'vitals'
+            ? Math.min(targetDef, Math.floor((activeWeasels + shadows.slots) / 2))
+            : 0;
+        const exposed = Number(encounter?.exposed || 0);
+        const menderTurnDrain = shadows.menderDrain > 0 ? shadows.menderDrain * 3 : 0;
+        const exposedNote =
+            (menderTurnDrain > 0 ? ` · Mender +${menderTurnDrain} drain/heal` : '') +
+            (exposed > 0 ? ` · +${exposed} Exposed` : '');
+
+        let trinketTurnBonus = 0;
+        let trinketNote = '';
+        if (trinketId === 'keen_edge') {
+            trinketTurnBonus = trinketPower;
+            trinketNote = ` · Fang +${trinketPower}`;
+        } else if (trinketId === 'ember_burst') {
+            const burst = Math.max(1, Math.round(trinketPower * 0.55));
+            trinketTurnBonus = burst;
+            trinketNote = ` · Ember +${burst} AoE`;
+        } else if (trinketId === 'siphon_fang') {
+            const drain = Math.max(1, Math.round(trinketPower * 0.5));
+            const heal = Math.max(1, Math.round(trinketPower * 0.25));
+            trinketTurnBonus = drain;
+            trinketNote = ` · Siphon +${drain} (+${heal} HP)`;
+        } else if (trinketId === 'sundering_charm') {
+            const chip = Math.max(1, Math.round(trinketPower * 0.35));
+            trinketTurnBonus = chip;
+            trinketNote = ` · Sunder +${chip} (−${sunderShred} DEF)`;
+        }
+
+        const qLabel = qtikDown ? "Q'tik Down" : combatActionLabel('qtik', qtikAction);
+        const tLabel = tansyDown ? 'Tansy Down' : combatActionLabel('tansy', tansyAction);
+        const isAoE = qtikAction === 'frost_stomp' || tansyAction === 'overrun';
+
+        if (isAoE) {
+            const aoeFactor =
+                qtikAction === 'frost_stomp' && tansyAction === 'overrun'
+                    ? 0.75
+                    : tansyAction === 'overrun'
+                        ? 0.6
+                        : 0.5;
+            const baseAoE = Math.max(0, Math.floor((effectiveAtk - targetDef) * aoeFactor));
+            const bruteCoverPreview =
+                qtikAction !== 'ice_patch' &&
+                livingFoes.some(foe => foe.role === 'brute') &&
+                livingFoes.some(foe => foe.role !== 'brute');
+            const targetCovered = bruteCoverPreview && target && target.role !== 'brute';
+            const primaryBonus = fireDmg + vitalsBonus;
+            const rawMinEx = baseAoE + 2 + primaryBonus;
+            const rawMaxEx = baseAoE + 6 + primaryBonus;
+            const minEx = Math.max(1, targetCovered ? Math.floor(rawMinEx * 0.5) : rawMinEx);
+            const maxEx = Math.max(1, targetCovered ? Math.floor(rawMaxEx * 0.5) : rawMaxEx);
+            const turnMin = minEx * 3 + exposed + trinketTurnBonus;
+            const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
+            const foeScope =
+                (livingFoes.length > 1 ? ` · AoE hits all ${livingFoes.length} foes` : '') +
+                (bruteCoverPreview ? ' · Brute Cover (−50% backline)' : '');
+
+            return `Combo (${qLabel} + ${tLabel} vs ${targetLabel || 'target'}): ` +
+                `~${turnMin}–${turnMax} turn (~${minEx}–${maxEx}/exch ×3${foeScope}${trinketNote}${exposedNote})`;
+        }
+
+        const minEx = Math.max(1, effectiveAtk - targetDef + 2 + vitalsBonus) + fireDmg;
+        const maxEx = Math.max(1, effectiveAtk - targetDef + 6 + vitalsBonus) + fireDmg;
+        const turnMin = minEx * 3 + exposed + trinketTurnBonus;
+        const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
+
+        return `Combo (${qLabel} + ${tLabel} vs ${targetLabel || 'target'}): ` +
+            `~${turnMin}–${turnMax} turn (~${minEx}–${maxEx}/exch ×3${trinketNote}${exposedNote})`;
+    }
+
+    function updateCombatTooltips(host, state) {
+        const crew = state.crew;
+        const stats = derived(crew);
+        const shadows = shadowMechanics(crew);
+        const summons = crew.weasels.active + shadows.slots;
+        const fire = Math.max(3, Math.floor(stats.atk / 5));
+        const vitalsPierce = Math.floor(summons / 2);
+
+        const descriptions = {
+            qtik: {
+                fire_melee:
+                    `Adds ${fire} Fire damage per exchange ` +
+                    '(max(3, floor(derived ATK / 5)), unaffected by ATK debuffs) ' +
+                    'and shreds target DEF by max(2, 2 × Target Tier) for the turn. ' +
+                    'Carapace can reflect Q’tik’s personal damage.',
+                bodyguard:
+                    `Hunkers down to protect Tansy: redirects 50% of all Archer damage ` +
+                    `onto Q’tik, completely blocks Sweeping Cleave splash to Tansy, ` +
+                    `adds +${Math.max(2, Math.floor(stats.def / 3))} frontline DEF, ` +
+                    'and reduces Base Bleed by 1 (min 1). Forfeits Q’tik’s personal attack ' +
+                    'this turn (and takes no Carapace reflection).',
+                stun:
+                    'Once per encounter. The stunned foe loses its first ' +
+                    'exchange response and has DEF reduced by 4 × its Tier ' +
+                    'for the turn. Cancels its current Elite/Boss telegraph. ' +
+                    'A guarding Brute may intercept.',
+                ice_patch:
+                    'Once per encounter. Freezes the floor: enemies miss on ' +
+                    'rolls 1–3 for all three exchanges and Brute Guard (including ' +
+                    'backline AoE Cover) is stripped for the turn.',
+                frost_stomp:
+                    'Hits all living enemies each exchange (50% of ATK − DEF + roll; ' +
+                    '75% when paired with Overrun; halved on backline foes while an ' +
+                    'unstunned Brute lives). Excess damage spills forward and ' +
+                    'interrupts ordinary specialists in Exchange 1.',
+                drink:
+                    'Choose a stocked potion below. Four potions per ' +
+                    'character per encounter, including cleansing tonics. ' +
+                    'Healing/cleansing occurs before exchanges. Ordinary ' +
+                    'attack rolls continue, but Fire/Bodyguard bonuses do not.'
+            },
+            tansy: {
+                visor:
+                    'Bypasses Brute Guard. Guaranteed to disrupt the selected ' +
+                    'specialist action or Elite/Boss passive stack on its first ' +
+                    'un-interrupted response of the turn, and disrupts on enemy ' +
+                    'rolls 2–4 on remaining exchanges. Does not cancel telegraphs. ' +
+                    `Enemy roll 1 grants Exposed (+${stats.luk} damage).`,
+                vitals:
+                    'Doubles loose-weasel and Shadow-Archer attack contributions. ' +
+                    'Boosts Tansy’s equipped Keystone Trinket by 1.5×. On rolls 2–6, ' +
+                    `pierces up to ${vitalsPierce} target DEF based on current summons.`,
+                overrun:
+                    'AoE weasel swarm. Hits all living foes each exchange (60% of ' +
+                    'ATK − DEF + roll; 75% when paired with Frost Stomp; halved on ' +
+                    'backline foes while an unstunned Brute lives unless Ice Patch ' +
+                    'is active). Excess damage spills forward.',
+                recall:
+                    'Removes loose-weasel attack participation and protects ' +
+                    'loose weasels from Carapace/Cleave destruction (does NOT ' +
+                    'block Sweeping Cleave splash to Tansy; use Bodyguard for that). ' +
+                    'Shadow-Archer attack remains; Q’tik can still take Carapace reflection.',
+                surge:
+                    'Once per encounter. Immediately refills all available ' +
+                    'loose-weasel slots before exchanges, preserving Shadows. ' +
+                    `Separately, Swarm Momentum restores up to ${
+                        1 + Math.floor(
+                            (3 + Math.floor(crew.level / 2) - shadows.slots) / 4
+                        )
+                    } missing loose weasels after each full three-exchange ` +
+                    'turn while both protagonists and a foe survive.',
+                drink:
+                    'Choose a stocked potion below. Four potions per ' +
+                    'character per encounter, including cleansing tonics. ' +
+                    'Uses this command instead of Visor/Vitals/Overrun.',
+                raise_shadow:
+                    'Fuses 3 summon slots (consuming loose weasels if needed) to ' +
+                    'summon a bound Shadow from your deck before this turn’s exchanges. ' +
+                    'Shadow-Ranged can stack; Mender, Hexer, and Warder are 1 active each.',
+                unfuse_shadow:
+                    'Unfuses an active Shadow (1 copy at a time for Shadow-Ranged) ' +
+                    'before this turn’s exchanges, immediately restoring 3 loose ' +
+                    'Shadow-Weasels for maximum swarm damage.'
+            }
+        };
+
+        for (const button of host.querySelectorAll(
+            '.aethermoor-combat-choice[data-group="qtik"], ' +
+            '.aethermoor-combat-choice[data-group="tansy"]'
+        )) {
+            const group = button.dataset.group;
+            const value = button.dataset.value;
+            const description = descriptions[group]?.[value];
+            if (!description) continue;
+
+            const prefix =
+                button.dataset.exhausted === 'true'
+                    ? `Unavailable: ${button.dataset.exhaustedReason || 'already used to its limit'}.\n\n`
+                    : '';
+
+            button.title = `${prefix}${description}`;
+        }
+
+        for (const button of host.querySelectorAll(
+            '.aethermoor-combat-choice[data-group="qtikItem"], ' +
+            '.aethermoor-combat-choice[data-group="tansyItem"]'
+        )) {
+            const item = consumableDefinition(button.dataset.value);
+            if (!item) continue;
+
+            button.title = item.heal
+                ? `Restores up to ${item.heal} HP, capped at maximum HP.`
+                : 'Clears all Crew Hex and Elite/Boss passive stacks. ' +
+                  'Prevents new stacks throughout this turn’s three exchanges. ' +
+                  'Does not prevent attacks or telegraph effects. ' +
+                  'Counts against the drinker’s four-potion allowance. ' +
+                  'One tonic protects both protagonists; two cannot stack. ' +
+                  'Can be used preventively even with no current stacks.';
+        }
+    }
+
+    function decorateAethermoorCombatControls(host, state) {
+        updateCombatTooltips(host, state, { previewOnly: false });
+
+        const encounter = state.encounter;
+        if (encounter?.status !== 'active') return;
+
+        const effects = [
+            {
+                key: 'armor_sunder',
+                label: 'Armor Sunder',
+                describe: (stacks, tier) =>
+                    `−${2 * tier * stacks} frontline DEF (−${2 * tier} per stack).`
+            },
+            {
+                key: 'grave_chill',
+                label: 'Grave Chill',
+                describe: (stacks, tier) =>
+                    `−${2 * tier * stacks} regeneration per exchange ` +
+                    `(−${2 * tier} per stack). Negative regeneration deals internal damage.`
+            },
+            {
+                key: 'withering_lethargy',
+                label: 'Withering Lethargy',
+                describe: (stacks, tier) =>
+                    `−${2 * tier * stacks} Crew ATK (−${2 * tier} per stack). ` +
+                    'Effective attack is clamped to zero. Fire bonus is unaffected.'
+            },
+            {
+                key: 'serrated_bleed',
+                label: 'Serrated Bleed',
+                describe: (stacks, tier) =>
+                    `+${tier * stacks} damage on successful frontline responses ` +
+                    `(+${tier} per stack).`
+            }
+        ];
+
+        const status = el('div', { className: 'aethermoor-ui-text', text: 'Active debuffs — Q’tik / Crew: ' });
+        let found = false;
+
+        function appendCounter(label, stacks, description) {
+            if (found) status.append(' · ');
+            status.appendChild(el('span', {
+                text: `${label} ×${stacks}`,
+                style: { color: '#ffd166' },
+                title: description +
+                    '\nApplied on eligible successful enemy responses: ' +
+                    'normally 1 stack, 2 on enemy roll 6, plus any Wind-Up bonus. ' +
+                    'Source-linked effects cease when their source dies.'
+            }));
+            found = true;
+        }
+
+        for (const foe of encounter.foes.filter(foe => foe.hp > 0)) {
+            const definition = effects.find(effect => effect.key === foe.passive);
+            const stacks = Number(foe.passiveStacks || 0);
+
+            if (definition && stacks > 0) {
+                appendCounter(definition.label, stacks, definition.describe(stacks, enemyTier(foe.level)));
+            }
+
+            const hexStacks = Number(encounter.hexStacks?.[foe.id] || 0);
+
+            if (foe.role === 'hexer' && hexStacks > 0) {
+                const penalty = 2 * enemyTier(foe.level) * hexStacks;
+                appendCounter('Hex', hexStacks, `−${penalty} Crew ATK and frontline DEF from this Hexer.`);
+            }
+        }
+
+        if (!found) status.append('None.');
+
+        const qtikGroup = host.querySelector('[data-group="qtik"]')?.closest('fieldset');
+        if (qtikGroup) qtikGroup.insertAdjacentElement('afterend', status);
+    }
+
+    const QTIK_COMBAT_OPTIONS = [
+        { value: 'fire_melee', label: 'Fire Melee' },
+        { value: 'bodyguard', label: 'Bodyguard' },
+        { value: 'stun', label: 'Stun' },
+        { value: 'ice_patch', label: 'Ice Patch' },
+        { value: 'frost_stomp', label: 'Frost Stomp' },
+        { value: 'drink', label: 'Drink Potion' }
+    ];
+
+    const TANSY_COMBAT_OPTIONS = [
+        { value: 'visor', label: 'Visor' },
+        { value: 'vitals', label: 'Vitals' },
+        { value: 'overrun', label: 'Overrun' },
+        { value: 'recall', label: 'Recall' },
+        { value: 'surge', label: 'Surge' },
+        { value: 'drink', label: 'Drink Potion' },
+        { value: 'raise_shadow', label: 'Raise Shadow' },
+        { value: 'unfuse_shadow', label: 'Unfuse Shadow' }
+    ];
+
+    function appendOutOfCombatShadowFormation(inlineHost, state) {
+        if (!shadowUiUnlocked(state)) return;
+
+        const crew = state.crew;
+        const deck = crew.shadows?.deck || [];
+        const active = crew.shadows?.active || [];
+        const totalSlots = 3 + Math.floor((crew.level || 1) / 2);
+        const usedShadowSlots = active.reduce((sum, s) => sum + 3 * s.count, 0);
+        const looseCapacity = Math.max(0, totalSlots - usedShadowSlots);
+        const pendingCount = state.pendingShadowImprints?.imprints?.length || 0;
+
+        const section = makeAethermoorSection(
+            `SHADOW FORMATION · ${usedShadowSlots}/${totalSlots} SLOTS`,
+            `Loose Shadow-Weasels: ${crew.weasels.active}/${looseCapacity} · ` +
+                `Free / Fusable Slots: ${looseCapacity}\n` +
+                'Fuse or unfuse Shadows freely outside active combat.',
+            'shadow'
+        );
+
+        if (pendingCount > 0) {
+            const openPending = makeAethermoorAction(
+                `Bind Pending Shadow Imprints (${pendingCount})`,
+                'quest',
+                () => {
+                    const existing = document.getElementById('aethermoor_shadow_imprint_popup');
+                    if (existing) {
+                        existing.querySelector('button[data-primary="true"]')?.focus();
+                        return;
+                    }
+                    void showAethermoorShadowImprintPopup(
+                        getContext().chatMetadata,
+                        aethermoorContractNotificationEpoch,
+                        false
+                    );
+                }
+            );
+
+            openPending.style.borderColor = '#7c3aed';
+            openPending.style.color = '#e9d5ff';
+            section.appendChild(openPending);
+        }
+
+        if (deck.length === 0) {
+            section.appendChild(el('div', {
+                className: 'aethermoor-ui-text',
+                text: 'No shadow imprints bound yet. Defeat Ranged, Mender, Hexer, or Brute foes to bind imprints.'
+            }));
+            inlineHost.appendChild(section);
+            return;
+        }
+
+        const runFormationAction = async (button, caseData, successText) => {
+            button.disabled = true;
+            try {
+                const output = await runStoredMechanic({ cases: [caseData] });
+                assert(
+                    output?.ok === true && output.results?.[0]?.ok !== false,
+                    output?.results?.[0]?.error || 'Shadow formation update failed'
+                );
+                toastr.info(successText, 'Aethermoor');
+                await openCombatPanel(inlineHost);
+            } catch (error) {
+                button.disabled = false;
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            }
+        };
+
+        for (const entry of deck) {
+            const activeEntry = active.find(s => s.id === entry.id);
+            const activeCount = activeEntry ? activeEntry.count : 0;
+            const tier = shadowTierFromLevel(entry.sourceMobLevel);
+            const name = SHADOW_TYPE_LABELS[entry.type] || entry.type;
+            const meta = entry.type === 'archer'
+                ? `Lv ${entry.sourceMobLevel}`
+                : `Lv ${entry.sourceMobLevel} · Tier ${tier}`;
+            const statusBadge = activeCount > 1
+                ? `Active ×${activeCount}`
+                : activeCount === 1
+                    ? 'Active'
+                    : 'Inactive';
+
+            const actionButtons = [];
+            if (entry.type === 'archer') {
+                const addBtn = el('button', {
+                    type: 'button',
+                    text: '+1 Fuse',
+                    disabled: looseCapacity < 3,
+                    title: looseCapacity < 3 ? 'Need 3 free/weasel slots to fuse another copy.' : 'Fuse 1 more Shadow-Ranged (3 slots)',
+                    onClick: () => runFormationAction(
+                        addBtn,
+                        {
+                            name: `ooc_fuse_${entry.id}`,
+                            kind: 'shadows',
+                            action: 'activate',
+                            shadowId: entry.id,
+                            count: activeCount + 1
+                        },
+                        `Fused ${name} (×${activeCount + 1}).`
+                    )
+                });
+                const remBtn = el('button', {
+                    type: 'button',
+                    text: '−1 Unfuse',
+                    disabled: activeCount <= 0,
+                    onClick: () => runFormationAction(
+                        remBtn,
+                        {
+                            name: `ooc_unfuse_${entry.id}`,
+                            kind: 'shadows',
+                            action: 'deactivate',
+                            shadowId: entry.id,
+                            count: 1
+                        },
+                        `Unfused 1 ${name} (+3 loose weasels).`
+                    )
+                });
+                actionButtons.push(addBtn, remBtn);
+            } else if (activeCount > 0) {
+                const unfuseBtn = el('button', {
+                    type: 'button',
+                    text: 'Unfuse',
+                    onClick: () => runFormationAction(
+                        unfuseBtn,
+                        {
+                            name: `ooc_unfuse_${entry.id}`,
+                            kind: 'shadows',
+                            action: 'deactivate',
+                            shadowId: entry.id,
+                            count: 1
+                        },
+                        `Unfused ${name} (+3 loose weasels).`
+                    )
+                });
+                actionButtons.push(unfuseBtn);
+            } else {
+                const fuseBtn = el('button', {
+                    type: 'button',
+                    text: 'Fuse',
+                    disabled: looseCapacity < 3,
+                    title: looseCapacity < 3 ? 'Need 3 free/weasel slots to fuse.' : `Fuse ${name} (3 slots)`,
+                    onClick: () => runFormationAction(
+                        fuseBtn,
+                        {
+                            name: `ooc_fuse_${entry.id}`,
+                            kind: 'shadows',
+                            action: 'activate',
+                            shadowId: entry.id,
+                            count: 1
+                        },
+                        `Fused ${name}.`
+                    )
+                });
+                actionButtons.push(fuseBtn);
+            }
+
+            section.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+                el('div', { className: 'aethermoor-inventory-item-main' },
+                    el('div', {
+                        className: 'aethermoor-vendor-name',
+                        style: { color: activeCount > 0 ? '#e9d5ff' : '#d0d7de' },
+                        text: `${name} · ${meta} · ${statusBadge}`
+                    }),
+                    el('div', {
+                        className: 'aethermoor-vendor-detail',
+                        text: shadowSummaryText(entry.type, tier)
+                    })
+                ),
+                el('div', { className: 'aethermoor-inventory-item-actions' }, actionButtons)
+            ));
+        }
+
+        inlineHost.appendChild(section);
+    }
+
+    function appendCombatCommandPreview(inlineHost, state) {
+        const currentStats = derived(state.crew);
+        const controls = el('div', { className: 'aethermoor-combat-controls' },
+            el('div', { className: 'aethermoor-ui-text', text: 'Commands locked outside active combat — hover for ability details.' }),
+            makeChoiceGroup(`Q'tik (${state.crew.qtik.hp}/${currentStats.qtikMaxHp} HP)`, 'qtik', QTIK_COMBAT_OPTIONS, null, () => {}),
+            makeChoiceGroup(`Tansy (${state.crew.tansy.hp}/${currentStats.tansyMaxHp} HP)`, 'tansy', tansyCombatOptionsFor(state), null, () => {})
+        );
+
+        for (const button of controls.querySelectorAll('.aethermoor-combat-choice')) {
+            button.setAttribute('aria-disabled', 'true');
+            button.setAttribute('aria-pressed', 'false');
+        }
+        inlineHost.appendChild(controls);
+
+        try {
+            updateCombatTooltips(controls, state, { previewOnly: true });
+        } catch (error) {
+            console.warn('[Aethermoor] Combat preview tooltips failed', error);
+        }
+    }
+
+    async function openCombatPanel(inlineHost) {
+        addAethermoorPanelStyles();
+        assert(inlineHost instanceof HTMLElement, 'Combat must render inside the Aethermoor Combat tab');
+        const snapshot = await loadTabSnapshot(inlineHost, 'COMBAT', 'combat');
+        if (!snapshot) return;
+        const state = snapshot.state;
+        const encounter = state.encounter;
+
+        markCombatViewRendered(snapshot);
+        inlineHost.replaceChildren();
+
+        const attemptFlee = async button => {
+            if (aethermoorCombatBusy) return;
+            aethermoorCombatBusy = true;
+            button.disabled = true;
+            try {
+                const result = await runStoredMechanic({ actions: { flee: true } });
+                assert(result?.ok === true, result?.error || 'Flee failed to resolve');
+                if (result.flee?.success || result.death?.totalDefeat) {
+                    openAethermoorTab(state.activeInstanceId && !result.death?.totalDefeat ? 'instances' : 'world');
+                } else {
+                    await openCombatPanel(inlineHost);
+                }
+            } catch (error) {
+                button.disabled = false;
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            } finally {
+                aethermoorCombatBusy = false;
+            }
+        };
+
+        if (encounter?.status === 'spotted') {
+            const foes = encounter.foes.map((foe, index) => ({ foe, index })).filter(({ foe }) => foe.hp > 0);
+            const roster = foes.length
+                ? foes.map(({ foe, index }) => `${combatFoeLabel(foe, index)} (${foe.hp}/${foe.maxHp} HP)`).join('\n')
+                : 'No living foes recorded.';
+            const journey = state.currentJourney;
+            const journeyText = journey
+                ? `\n\nJourney paused toward ${journey.destinationLabel}: ${journey.completedSegments}/${journey.totalSegments} segments. ` +
+                  'Resolve or avoid this encounter before attempting another move.'
+                : '';
+
+            const section = makeAethermoorSection(
+                'ENCOUNTER SPOTTED',
+                `${encounter.id}\n${roster}\n\nThe enemies have been spotted. Combat has not begun.${journeyText}`,
+                'combat'
+            );
+
+            const actions = el('div', { className: 'aethermoor-ui-actions' });
+            const decide = async disposition => {
+                const buttons = actions.querySelectorAll('button');
+                buttons.forEach(b => { b.disabled = true; });
+                try {
+                    const output = await runStoredMechanic({ cases: [{ name: `${disposition}_spotted_encounter`, kind: disposition }] });
+                    assert(
+                        output?.ok === true && output.results?.[0]?.ok !== false,
+                        output?.results?.[0]?.error || `Could not ${disposition} encounter`
+                    );
+                    await renderAethermoorTab('combat');
+                } catch (error) {
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                    buttons.forEach(b => { b.disabled = false; });
+                }
+            };
+
+            actions.append(
+                makeAethermoorAction('Engage', 'combat', () => decide('engage')),
+                makeAethermoorAction('Avoid', 'world', () => decide('avoid'))
+            );
+            section.appendChild(actions);
+            inlineHost.appendChild(section);
+            appendOutOfCombatShadowFormation(inlineHost, state);
+            appendCombatCommandPreview(inlineHost, state);
+            return;
+        }
+
+        const qtikDown = state.crew.qtik.hp <= 0;
+        const tansyDown = state.crew.tansy.hp <= 0;
+
+        if (!encounter || encounter.status !== 'active' || (qtikDown && tansyDown)) {
+            const message =
+                qtikDown && tansyDown
+                    ? 'Both crew members have fallen. Resolve death or respawn before continuing.'
+                    : encounter?.status === 'cleared'
+                        ? 'This encounter is cleared.'
+                        : encounter?.status === 'spotted'
+                            ? 'Encounter spotted. Engage or avoid it first.'
+                            : 'There is no active encounter.';
+
+            inlineHost.appendChild(makeAethermoorSection('COMBAT', `${combatStatusText(state)}\n\n${message}`, 'combat'));
+
+            const receipt = encounter?.status === 'cleared' ? encounter.victoryReceipt : null;
+            if (receipt && receipt.encounterId === encounter.id) appendVictoryReceipt(inlineHost, receipt);
+
+            if (aethermoorLastCombatLog && aethermoorLastCombatLogKey === combatLogKey(state)) {
+                inlineHost.appendChild(makeAethermoorSection('FINAL TURN LOG', aethermoorLastCombatLog, 'combat'));
+            }
+            appendOutOfCombatShadowFormation(inlineHost, state);
+            appendCombatCommandPreview(inlineHost, state);
+            return;
+        }
+
+        const currentStats = derived(state.crew);
+        const comboForecast = el('div', { className: 'aethermoor-combat-forecast' });
+        const refreshComboForecast = () => {
+            comboForecast.textContent = formatCombatComboPreview(
+                state,
+                qtikDown ? null : combatSelections.qtik,
+                tansyDown ? null : combatSelections.tansy,
+                combatSelections.target
+            );
+        };
+
+        const qtikPotions = makePotionChoiceGroup('qtik', state);
+        const tansyPotions = makePotionChoiceGroup('tansy', state);
+        const tansyRaiseShadows = makeShadowActionChoiceGroup('raise', state, refreshComboForecast);
+        const tansyUnfuseShadows = makeShadowActionChoiceGroup('unfuse', state, refreshComboForecast);
+        const showSelectedSubGroups = () => {
+            qtikPotions.hidden = combatSelections.qtik !== 'drink';
+            tansyPotions.hidden = combatSelections.tansy !== 'drink';
+            tansyRaiseShadows.hidden = combatSelections.tansy !== 'raise_shadow';
+            tansyUnfuseShadows.hidden = combatSelections.tansy !== 'unfuse_shadow';
+        };
+
+        const qtikGroup = makeChoiceGroup(
+            `Q'tik (${state.crew.qtik.hp}/${currentStats.qtikMaxHp} HP)`,
+            'qtik',
+            QTIK_COMBAT_OPTIONS,
+            combatSelections.qtik,
+            value => { combatSelections.qtik = value; showSelectedSubGroups(); refreshComboForecast(); }
+        );
+        const tansyGroup = makeChoiceGroup(
+            `Tansy (${state.crew.tansy.hp}/${currentStats.tansyMaxHp} HP)`,
+            'tansy',
+            tansyCombatOptionsFor(state),
+            combatSelections.tansy,
+            value => { combatSelections.tansy = value; showSelectedSubGroups(); refreshComboForecast(); }
+        );
+
+        if (!encounter.foes.some(foe => foe.id === combatSelections.target && foe.hp > 0)) {
+            combatSelections.target = encounter.foes.find(foe => foe.hp > 0)?.id || null;
+        }
+
+        const targetGroup = makeChoiceGroup(
+            'Target',
+            'target',
+            encounter.foes
+                .map((foe, index) => ({ foe, index }))
+                .filter(({ foe }) => foe.hp > 0)
+                .map(({ foe, index }) => ({
+                    value: foe.id,
+                    label: combatFoeLabel(foe, index),
+                    detail: `(${foe.hp}/${foe.maxHp} HP)`,
+                    telegraph: foe.nextTelegraph ? telegraphLabel(foe.nextTelegraph) : null
+                })),
+            combatSelections.target,
+            value => { combatSelections.target = value; refreshComboForecast(); }
+        );
+
+        const hasSavedLog = Boolean(aethermoorLastCombatLog && aethermoorLastCombatLogKey === combatLogKey(state));
+        const resultBox = el('pre', {
+            className: 'aethermoor-combat-result',
+            text: hasSavedLog ? aethermoorLastCombatLog : '',
+            hidden: !hasSavedLog
+        });
+
+        const resolveButton = makeAethermoorAction('Resolve Turn', 'combat', async () => {
+            if (aethermoorCombatBusy) return;
+            aethermoorCombatBusy = true;
+            resolveButton.disabled = true;
+            resolveButton.textContent = 'Resolving...';
+            resultBox.hidden = false;
+            resultBox.textContent = 'Resolving combat turn...';
+
+            try {
+                let shadowArgs = {};
+                if (!tansyDown && combatSelections.tansy === 'raise_shadow') {
+                    const selectedRaise = raiseShadowOptionsFor(state).find(
+                        entry => entry.value === combatSelections.raiseShadowId
+                    );
+                    assert(selectedRaise, 'Select a shadow to raise');
+                    shadowArgs = { shadowId: selectedRaise.shadowId, count: selectedRaise.nextCount };
+                } else if (!tansyDown && combatSelections.tansy === 'unfuse_shadow') {
+                    assert(combatSelections.unfuseShadowId, 'Select an active shadow to unfuse');
+                    shadowArgs = { shadowId: combatSelections.unfuseShadowId, count: 1 };
+                }
+
+                const actionsInput = {
+                    ...(qtikDown ? {} : { qtik: combatSelections.qtik }),
+                    ...(tansyDown ? {} : { tansy: combatSelections.tansy }),
+                    target: combatSelections.target,
+                    ...(!qtikDown && combatSelections.qtik === 'drink' ? { qtikItem: combatSelections.qtikItem } : {}),
+                    ...(!tansyDown && combatSelections.tansy === 'drink' ? { tansyItem: combatSelections.tansyItem } : {}),
+                    ...(tansyDown ? {} : shadowArgs)
+                };
+
+                const result = await runStoredMechanic({ actions: actionsInput });
+                assert(result?.ok === true, result?.error || 'Combat turn failed');
+
+                const resultFoes = result.summary?.encounter?.foes || [];
+                const foeLabel = id => {
+                    const index = resultFoes.findIndex(foe => foe.id === id);
+                    return index >= 0 ? combatFoeLabel(resultFoes[index], index) : id;
+                };
+                const foeReplacements = resultFoes
+                    .map((foe, index) => [foe.id, combatFoeLabel(foe, index)])
+                    .sort((a, b) => b[0].length - a[0].length);
+                const cleanLogLine = text => {
+                    let cleaned = String(text ?? '');
+                    for (const [id, label] of foeReplacements) {
+                        if (id && cleaned.includes(id)) cleaned = cleaned.replaceAll(id, label);
+                    }
+                    return cleaned;
+                };
+
+                aethermoorLastCombatLog = [
+                    `Turn ${result.turn} · ${actionsInput.qtik ? combatActionLabel('qtik', actionsInput.qtik) : "Q'tik Down"} / ${actionsInput.tansy ? combatActionLabel('tansy', actionsInput.tansy) : 'Tansy Down'}`,
+                    ...(result.exchanges || []).map(exchange => {
+                        const hits = (exchange.hits || [])
+                            .filter(hit => hit.damage > 0)
+                            .map(hit => `${foeLabel(hit.id)} −${hit.damage} HP (${hit.hp} left)`);
+                        const rollTag = `[P:${exchange.playerRoll}${exchange.enemyRoll != null ? `/E:${exchange.enemyRoll}` : ''}]`;
+                        const missNote = exchange.enemyMiss
+                            ? (exchange.enemyRoll === 1 ? '  Enemy attack missed (rolled 1).' : '  Enemy attack missed (Ice Patch).')
+                            : null;
+                        const rawEffects = (exchange.effects || []).map(cleanLogLine);
+                        const hasIndividualInterrupts = rawEffects.some(line => line.includes('was interrupted by Frost Stomp'));
+                        const cleanedEffects = rawEffects.filter(line =>
+                            !(hasIndividualInterrupts && line === 'Frost Stomp interrupted ordinary specialists for Ex1')
+                        );
+                        const tansyDamageAlreadyStated = exchange.backlineDamage > 0 && cleanedEffects.some(line =>
+                            line.includes(`dealt ${exchange.backlineDamage} damage to Tansy`) ||
+                            line.includes(`dealt ${exchange.backlineDamage} splash to Tansy`) ||
+                            line.includes(`, ${exchange.backlineDamage} to Tansy)`)
+                        );
+
+                        return [
+                            `Exchange ${exchange.exchange} ${rollTag}: ${hits.join('; ') || 'No damage dealt'}`,
+                            ...(exchange.frontlineDamage > 0 ? [`  Q'tik took ${exchange.frontlineDamage} damage.`] : []),
+                            ...(exchange.backlineDamage > 0 && !tansyDamageAlreadyStated ? [`  Tansy took ${exchange.backlineDamage} damage.`] : []),
+                            ...(missNote ? [missNote] : []),
+                            ...cleanedEffects.map(effect => `  ${effect}`)
+                        ].join('\n');
+                    }),
+                    ...(result.turnEffects || []).map(cleanLogLine),
+                    '',
+                    `Remaining: ${resultFoes.filter(f => f.hp > 0).map(f => `${foeLabel(f.id)} ${f.hp}/${f.maxHp} HP`).join('; ') || 'none'}`,
+                    `Q'tik: ${result.summary.qtikHp}/${result.summary.qtikMaxHp} HP`,
+                    `Tansy: ${result.summary.tansyHp}/${result.summary.tansyMaxHp} HP`,
+                    result.rewards?.applied ? `Rewards: +${result.rewards.xp} XP, +${result.rewards.silver} silver` : 'No victory rewards yet.'
+                ].join('\n');
+
+                aethermoorLastCombatLogKey = `${result.summary.encounter.id}:${result.turn}`;
+                resultBox.textContent = aethermoorLastCombatLog;
+                resultBox.scrollTop = 0;
+
+                const statusAfter = result.summary?.encounter?.status;
+                if (statusAfter === 'fled' || statusAfter === 'dead') {
+                    const destination = state.activeInstanceId && !result.death?.totalDefeat ? 'instances' : 'world';
+                    aethermoorActiveTab = destination;
+                    renderAethermoorTab(destination);
+                } else {
+                    renderAethermoorTab('combat');
+                }
+            } catch (error) {
+                resultBox.hidden = false;
+                resultBox.textContent = `Turn was not resolved: ${error instanceof Error ? error.message : String(error)}`;
+                reportAethermoorError(error, 'Combat turn failed');
+            } finally {
+                aethermoorCombatBusy = false;
+                resolveButton.disabled = false;
+                resolveButton.textContent = 'Resolve Turn';
+            }
+        });
+
+        const survivorBanner = (qtikDown || tansyDown)
+            ? makeAethermoorSection(
+                'COMPANION DOWN · LAST STAND',
+                qtikDown
+                    ? "Q'tik is at 0 HP. Her commands, DEF, and 90% frontline mitigation are offline — surviving frontline enemies will hit Tansy for full raw ATK.\nTansy can push for a solo kill or attempt to flee. The death XP penalty has already been applied once."
+                    : "Tansy is at 0 HP. Her commands, gear, and summons are offline.\nQ'tik can fight solo with her own ATK/DEF or attempt to flee. The death XP penalty has already been applied once.",
+                'combat'
+            )
+            : null;
+
+        const fleeButton = makeAethermoorAction('Attempt Flee', 'combat', () => attemptFlee(fleeButton));
+        inlineHost.appendChild(el('div', { className: 'aethermoor-combat-controls' },
+            survivorBanner,
+            el('pre', { className: 'aethermoor-combat-status', text: combatStatusText(state) }),
+            qtikDown ? null : qtikGroup,
+            qtikDown ? null : qtikPotions,
+            tansyDown ? null : tansyGroup,
+            tansyDown ? null : tansyPotions,
+            tansyDown ? null : tansyRaiseShadows,
+            tansyDown ? null : tansyUnfuseShadows,
+            targetGroup,
+            comboForecast,
+            el('div', { className: 'aethermoor-combat-actions' }, resolveButton, fleeButton),
+            resultBox
+        ));
+
+        updateCombatAbilityButtons(inlineHost, state);
+        showSelectedSubGroups();
+        refreshComboForecast();
+
+        try {
+            decorateAethermoorCombatControls(inlineHost, state);
+        } catch (error) {
+            console.warn('[Aethermoor] Combat tooltip decoration failed', error);
+        }
+    }
+
+    function openNarrationDebug() {
+        const metadata = getContext().chatMetadata;
+        assert(metadata, 'Open a chat before viewing narration diagnostics');
+        document.getElementById('aethermoor_narration_debug')?.remove();
+
+        const status = el('div', { className: 'aethermoor-ui-text' });
+        const output = el('div', { className: 'aethermoor-debug-records' });
+
+        async function copyDebugText(text, label) {
+            await copyTextToClipboard(text);
+            toastr.info(`${label} copied to clipboard.`, 'Narration Debug');
+        }
+
+        async function changeDebug(change) {
+            try {
+                assert(getContext().chatMetadata === metadata, 'Chat changed; reopen Narration Debug in the current chat');
+                await saveNarrationDebugChange(metadata, change);
+                refresh();
+            } catch (error) {
+                toastr.error(error.message || String(error), 'Narration Debug');
+            }
+        }
+
+        const toggle = makeAethermoorAction('Enable recording', 'world', () => {
+            void changeDebug(debug => { debug.enabled = !debug.enabled; });
+        });
+        const refreshButton = makeAethermoorAction('Refresh records', 'world', refresh);
+        const clear = makeAethermoorAction('Clear records', 'world', () => {
+            void changeDebug(debug => { debug.entries = []; debug.errors = []; });
+        });
+        const createTestRumor = makeAethermoorAction('Create test rumor', 'world', async () => {
+            try {
+                const result = await runStoredMechanic({
+                    cases: [{
+                        name: 'debug_create_rumor',
+                        kind: 'debug_create_rumor',
+                        inquiryId: `watchtower-test-${Date.now()}`,
+                        reason: 'Test Rumor Site',
+                        completionEvidence: 'A debug rumor points to a test destination.'
+                    }]
+                });
+                assert(
+                    result?.ok === true && result.results?.[0]?.ok !== false,
+                    result?.results?.[0]?.error || 'Could not create test rumor'
+                );
+                toastr.info('Test rumor created.', 'Aethermoor Debug');
+            } catch (error) {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor Debug');
+            }
+        });
+        const resetCampaign = makeAethermoorAction('Reset This Chat’s Campaign', 'world', async () => {
+            if (window.prompt('This permanently replaces this chat’s Aethermoor campaign state. The chat messages will remain. Type RESET to continue.') !== 'RESET') {
+                return;
+            }
+            resetCampaign.disabled = true;
+            try {
+                await resetAethermoorCampaign();
+                clearAethermoorContractNotifications();
+                for (const id of [
+                    'aethermoor_shop_window', 'aethermoor_herbalist_window',
+                    'aethermoor_inn_window', 'aethermoor_charsheet_window'
+                ]) {
+                    document.getElementById(id)?.remove();
+                }
+                clearAethermoorQueuedMove();
+                clearAethermoorQueuedInn();
+                aethermoorLastCombatLog = '';
+                aethermoorLastCombatLogKey = null;
+                combatSelections.target = null;
+                aethermoorActiveTab = 'world';
+                if (aethermoorPanelOpen) renderAethermoorTab('world');
+                panel.remove();
+                toastr.success('This chat’s campaign reset to its level-1 start. Earlier chat messages were not deleted.', 'Aethermoor');
+            } catch (error) {
+                resetCampaign.disabled = false;
+                reportAethermoorError(error, 'Campaign reset failed');
+            }
+        });
+
+        const header = el('header', { className: 'aethermoor-panel-header' },
+            el('b', { className: 'aethermoor-panel-title', text: 'NARRATION DEBUG' }),
+            el('button', { type: 'button', className: 'aethermoor-panel-close', text: 'Close', onClick: () => panel.remove() })
+        );
+        const panel = el('section', {
+            id: 'aethermoor_narration_debug',
+            className: 'aethermoor-panel',
+            style: { zIndex: '10002' },
+            attrs: { role: 'dialog', 'aria-label': 'Narration Debug' }
+        },
+            header,
+            el('main', { className: 'aethermoor-panel-content' },
+                status,
+                el('div', { className: 'aethermoor-ui-actions' }, toggle, refreshButton, clear, createTestRumor, resetCampaign),
+                output
+            )
+        );
+
+        function refresh() {
+            const debug = metadata[AETHERMOOR_DEBUG_KEY];
+            const entries = debug?.entries || [];
+            const errors = debug?.errors || [];
+
+            status.textContent =
+                `Recording: ${debug?.enabled ? 'ON' : 'OFF'} · ` +
+                `${entries.length}/${AETHERMOOR_DEBUG_LIMIT} events · ` +
+                `${errors.length}/${AETHERMOOR_DEBUG_LIMIT} errors\n` +
+                'Errors are saved even when narration recording is OFF.\n' +
+                'Private diagnostic context may contain hidden quest information.';
+            toggle.textContent = debug?.enabled ? 'Disable recording' : 'Enable recording';
+
+            output.replaceChildren(
+                el('div', { className: 'aethermoor-ui-heading', text: `SAVED ERRORS · ${errors.length}` }),
+                ...[...errors].reverse().map(entry => el('section', { className: 'aethermoor-debug-record' },
+                    el('div', {
+                        className: 'aethermoor-ui-text',
+                        text: `${entry.time} · Revision ${entry.revision ?? 'none'}\n${entry.context}\n${entry.message}`
+                    }),
+                    makeAethermoorAction('Copy error', 'world', () => void copyDebugText(JSON.stringify(entry, null, 2), 'Error record'))
+                )),
+                el('div', { className: 'aethermoor-ui-heading', text: `NARRATION EVENTS · ${entries.length}` }),
+                ...(entries.length === 0
+                    ? [el('div', { className: 'aethermoor-ui-text', text: 'No narration records.' })]
+                    : [...entries].reverse().map((entry, index) => {
+                        const details = entry.details || {};
+                        const copyLabel = entry.type === 'assistant_notification'
+                            ? 'Copy observed message'
+                            : entry.type === 'handoff_injected'
+                                ? 'Copy injected handoff'
+                                : 'Copy record';
+                        const copyPayload = typeof details.text === 'string'
+                            ? details.text
+                            : JSON.stringify(details, null, 2);
+
+                        return el('section', { className: 'aethermoor-debug-record' },
+                            el('div', { className: 'aethermoor-ui-heading', text: `${entries.length - index}. ${entry.type} · ${entry.time}` }),
+                            el('div', {
+                                className: 'aethermoor-ui-text',
+                                text: `Revision: ${entry.revision ?? 'none'}` +
+                                    (details.eventType ? ` · Event: ${details.eventType}` : '') +
+                                    (details.messageId !== undefined && details.messageId !== null ? ` · Message: ${details.messageId}` : '')
+                            }),
+                            makeAethermoorAction(copyLabel, 'world', () => void copyDebugText(copyPayload, 'Diagnostic text'))
+                        );
+                    }))
+            );
+        }
+
+        document.body.appendChild(panel);
+        attachAethermoorWindowGeometry(panel, header, 'aethermoorDebugWindowGeometry');
+        refresh();
+    }
+
+    return {
+        createAethermoorController,
+        registerAethermoorCombatAutoRefresh,
+        registerAethermoorCampaignAutoRefresh,
+        scheduleAethermoorContractNotifications,
+        clearAethermoorContractNotifications,
+        updateAethermoorPauseButton,
+        aethermoorStatusReadouts,
+        takeQueuedMove,
+        takeQueuedInn
+    };
+}

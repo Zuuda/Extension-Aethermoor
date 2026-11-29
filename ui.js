@@ -57,7 +57,7 @@ export function aethermoorStatusReadouts(state) {
         },
         {
             key: 'tansy',
-            text: `Tansy HP: ${crew.tansy.hp}/${stats.tansyMaxHp}`
+            text: `Tansy Shadow-Veil: ${crew.tansy.hp}/${stats.tansyMaxHp}`
         },
         { key: 'silver', text: `Silver: ${crew.purse}s` }
     ];
@@ -365,10 +365,10 @@ export function createAethermoorUi(api) {
 .aethermoor-panel-title { color:#4da6ff; font-family:Consolas,monospace; font-size:12px; font-weight:700; letter-spacing:1px; }
 .aethermoor-status-strip { display:flex; flex-wrap:wrap; gap:4px 12px; padding:7px 12px; color:#d0d7de; background:#101419; border-bottom:1px solid #1f2730; font:11px/1.4 Consolas,monospace; }
 .aethermoor-status-strip span { white-space:nowrap; }
-.aethermoor-status-strip [data-stat="level"] { color:#c084fc; }
+.aethermoor-status-strip [data-stat="level"] { color:#ffffff; }
 .aethermoor-status-strip [data-stat="xp"] { color:#4ade80; }
-.aethermoor-status-strip [data-stat="qtik"] { color:#38bdf8; }
-.aethermoor-status-strip [data-stat="tansy"] { color:#f9a8d4; }
+.aethermoor-status-strip [data-stat="qtik"] { color:#4ade80; }
+.aethermoor-status-strip [data-stat="tansy"] { color:#c084fc; }
 .aethermoor-status-strip [data-stat="silver"] { color:#ffd166; }
 .aethermoor-status-copy { margin-left:auto; padding:1px 7px; color:#9caab8; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; }
 .aethermoor-status-copy:hover, .aethermoor-status-copy:focus-visible { color:#ffffff; border-color:#4da6ff; }
@@ -4390,19 +4390,6 @@ export function createAethermoorUi(api) {
 
     function combatLogKey(state) {
         return `${state.encounter?.id || 'none'}:${state.encounter?.turn || 0}`;
-    }
-
-    function aethermoorStatusReadouts(state) {
-        const crew = state.crew;
-        const stats = derived(crew);
-
-        return [
-            { key: 'level', text: `Level: ${crew.level}` },
-            { key: 'xp', text: `XP: ${crew.xp}/${nextXp(crew.level)}` },
-            { key: 'qtik', text: `Q'tik HP: ${crew.qtik.hp}/${stats.qtikMaxHp}` },
-            { key: 'tansy', text: `Tansy HP: ${crew.tansy.hp}/${stats.tansyMaxHp}` },
-            { key: 'silver', text: `Silver: ${crew.purse}s` }
-        ];
     }
 
     async function copyAethermoorStatus() {

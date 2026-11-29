@@ -3434,19 +3434,19 @@ export function createAethermoorUi(api) {
                 section.appendChild(openChest);
             }
 
-            if (room.id === 'entrance' || instance.status === 'exhausted') {
-                const leave = makeAethermoorAction(
-                    room.id === 'entrance'
-                        ? 'Leave instance'
-                        : 'Leave instance (cleared)',
-                    'world',
-                    () => copyAethermoorCommand(
-                        instanceCommand(instance.id, 'exit')
-                    )
-                );
-                leave.disabled = blocked;
-                section.appendChild(leave);
-            }
+            const leave = makeAethermoorAction(
+                room.id === 'entrance'
+                    ? 'Leave instance'
+                    : instance.status === 'exhausted'
+                        ? 'Leave instance (cleared)'
+                        : 'Leave instance (retrace out)',
+                'world',
+                () => copyAethermoorCommand(
+                    instanceCommand(instance.id, 'exit')
+                )
+            );
+            leave.disabled = blocked;
+            section.appendChild(leave);
 
             host.appendChild(section);
             return;

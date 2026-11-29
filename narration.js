@@ -794,7 +794,7 @@ export function travelNarrationPacket(result) {
         lines.push(
             result.movement.journeySegmentConsumed
                 ? `The crew completed the final route segment and arrived at ${result.destinationLabel}.`
-                : `Arrival at ${result.destinationLabel} was finalized without consuming another route segment.',
+                : `Arrival at ${result.destinationLabel} was finalized without consuming another route segment.`,
             'No random travel event was rolled for this arrival.',
             'Any destination opportunity or threat must come from the established quest, rumor, or site mechanics.'
         );
@@ -2008,7 +2008,7 @@ export function zoneSpineRequestPacket(state, targetZone) {
         'PRIVATE ZONE SPINE REQUEST — do not recite or discuss in prose.',
         isCurrentZone
             ? `Establish the compact regional story spine for ${zoneDisplayName(state, targetZone)} (build naturally on any tensions, factions, or NPCs already established in chat).`
-            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its compact regional story spine before arrival.',
+            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its compact regional story spine before arrival.`,
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
             : []),

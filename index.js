@@ -2521,14 +2521,14 @@ function combatNarrativeTurn(
 
                 if (bodyguardSplitMatch) {
                     describedBacklineHit = true;
-                    events.push(`Q'tik absorbed half of a ranged attack from ${foeLabelOrFallback(bodyguardSplitMatch[1])}, with the remainder grazing Tansy's Shadow-Ward.`);
+                    events.push(`Q'tik absorbed half of a ranged attack from ${foeLabelOrFallback(bodyguardSplitMatch[1])}, with the remainder grazing Tansy's Shadow-Veil.`);
                 } else if (bodyguardMatch) {
                     events.push(`Q'tik intercepted a ranged attack from ${foeLabelOrFallback(bodyguardMatch[1])} aimed at Tansy.`);
                 } else if (effect.startsWith('Bodyguard blocked Sweeping Cleave')) {
                     events.push("Q'tik shielded Tansy from the sweeping shockwave.");
                 } else if (rangedHitMatch) {
                     describedBacklineHit = true;
-                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} struck Tansy's Shadow-Ward from range.`);
+                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} struck Tansy's Shadow-Veil from range.`);
                 } else if (healedMatch) {
 
                     events.push(`${foeLabelOrFallback(healedMatch[1])} healed ${foeLabelOrFallback(healedMatch[2])}.`);
@@ -2560,7 +2560,7 @@ function combatNarrativeTurn(
             }
 
             if (exchange.backlineDamage > 0 && !describedBacklineHit) {
-                events.push("Tansy's Shadow-Ward absorbed an enemy hit.");
+                events.push("Tansy's Shadow-Veil absorbed an enemy hit.");
             }
 
             return {
@@ -12777,15 +12777,22 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         entry.packet
     );
 
+    const statusLine = state?.crew
+        ? aethermoorUi.aethermoorStatusReadouts(state).map(r => {
+            if (r.key === 'qtik') return `<span style="color:#4ade80;">${r.text}</span>`;
+            if (r.key === 'tansy') return `<span style="color:#c084fc;">${r.text}</span>`;
+            return r.text;
+        }).join(' | ')
+        : '';
+
     const statusBlock = state?.crew
         ? '* **CREW STATUS:**\n' +
-          aethermoorUi.aethermoorStatusReadouts(state).map(r => r.text).join(' | ') + '\n' +
-          "Fiction note: Tansy's HP represents her woven Shadow-Ward; while above 0 HP, hits crack or drain the ward rather than drawing blood, and potions/rest replenish it (only 0 HP shatters it and downs her).\n" +
+          statusLine + '\n' +
+          "Fiction note: Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her).\n" +
           `Supplies: ${state.inventory?.supplies || 'None recorded.'}\n` +
           'If supplies change (used, eaten, bought, lost), emit ' +
           '<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>.\n\n'
         : '';
-
 
     return {
         is_user: false,

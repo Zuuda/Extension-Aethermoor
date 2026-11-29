@@ -1,0 +1,2156 @@
+import {
+    nextXp,
+    zoneDisplayName,
+    SHADOW_TYPE_LABELS,
+    shadowSummaryText,
+    formatAchievementBonus,
+    narrativeFoeLabel
+} from './core.js';
+
+function findSavedQuest(state, questId) {
+    if (!state || !questId) return null;
+    if (state.activeQuest?.id === questId) return state.activeQuest;
+    for (const bucket of Object.values(state.quests || {})) {
+        if (!Array.isArray(bucket)) continue;
+        const match = bucket.find(entry => entry?.id === questId);
+        if (match) return match;
+    }
+    return null;
+}
+
+export function escapeSystemLogHtml(text) {
+    return String(text ?? '')
+        .replace(/&/g, '&')
+        .replace(/</g, '<')
+        .replace(/>/g, '>')
+        .replace(/"/g, '"');
+}
+
+export function systemLogButtonHtml(label, color = '#9caab8', border = '#2b3542') {
+    return `<span style="display:inline-block; padding:2px 8px; border:1px solid ${border}; background:#181d23; color:${color}; border-radius:2px; font-weight:700;">${escapeSystemLogHtml(label)}</span>`;
+}
+
+export function systemLogCardHtml({ accent, heading, rightHtml = '', bodyHtml, buttons = ['close'] }) {
+    const buttonHtml = buttons.map(kind => {
+        if (kind === 'accept') return systemLogButtonHtml('Accept', '#4ade80', '#4ade80');
+        if (kind === 'decline') return systemLogButtonHtml('Decline', '#f87171', '#f87171');
+        return systemLogButtonHtml('Close');
+    }).join(' ');
+
+    return `<div style="background:#12161c; border:1px solid #2b3542; border-left:3px solid ${accent}; border-radius:2px; padding:8px 10px; font-family:'Segoe UI', Tahoma, sans-serif; font-size:11px; color:#d0d7de; line-height:1.45; max-width:440px;">` +
+        `<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; border-bottom:1px solid #1f2730; padding-bottom:4px; margin-bottom:6px;">` +
+            `<b style="color:${accent}; text-transform:uppercase; letter-spacing:0.6px;">${escapeSystemLogHtml(heading)}</b>` +
+            (rightHtml ? `<span style="white-space:nowrap;">${rightHtml}</span>` : '') +
+        `</div>` +
+        bodyHtml +
+        `<div style="display:flex; justify-content:flex-end; gap:6px; margin-top:7px; padding-top:5px; border-top:1px solid #1f2730;">${buttonHtml}</div>` +
+    `</div>`;
+}
+
+export const GEAR_SLOT_LABELS = {
+    weapon: 'Weapon',
+    gloves: 'Bracers',
+    chest: 'Chest',
+    trousers: 'Trousers',
+    headgear: 'Headgear',
+    boots: 'Boots',
+    neck: 'Necklace',
+    ring1: 'Ring 1',
+    ring2: 'Ring 2',
+    amulet: 'Amulet',
+    wristCuffs: 'Wrist Cuffs'
+};
+
+export function gearSlotLabel(item, fallbackSlot = null) {
+    if (item?.classRestricted) return 'Off-Class';
+    const slot = item?.slot || fallbackSlot;
+    return GEAR_SLOT_LABELS[slot] || slot || null;
+}
+
+export function formatGearLabel(item) {
+    if (!item || typeof item !== 'object') return 'Unnamed gear';
+
+    const rawName = String(item.name || 'Unnamed gear').trim();
+    const baseName = rawName
+        .replace(/^(?:Tansy|Q['’]tik)\s+/i, '')
+        .replace(/\s*\(Stat\s+\d+\)\s*$/i, '')
+        .trim() || rawName;
+
+    const ownerLabel = item.classRestricted
+        ? 'Off-Class'
+        : item.owner === 'qtik'
+            ? "Q'tik"
+            : item.owner === 'tansy'
+                ? 'Tansy'
+                : null;
+
+    const stat = item.rawStat ?? item.stat;
+    const meta = [
+        ownerLabel,
+        Number.isInteger(stat) && stat > 0 ? `Stat ${stat}` : null
+    ].filter(Boolean);
+
+    return meta.length ? `${baseName} (${meta.join(' · ')})` : baseName;
+}
+
+export function contractOfferedCardHtml(quest) {
+    const isMsq = quest.isMsq === true;
+    const salvage = quest.salvage || {};
+    const salvageColor = salvage.rarityColor || '#ffffff';
+    const gateLabel = `${quest.gates} ${quest.gates === 1 ? 'Gate' : 'Gates'}`;
+    const isClimax = quest.msq?.isClimax === true || quest.msq?.phase === 'finale';
+    const rightBadge = isMsq
+        ? `<b style="color:#c084fc;">${isClimax ? 'Climax' : `Ch. ${quest.msq?.chapter || 1}`} · Rank ${escapeSystemLogHtml(quest.rank)} · ${gateLabel}</b>`
+        : `<b style="color:#4ade80;">Rank ${escapeSystemLogHtml(quest.rank)} · ${gateLabel}</b>`;
+
+    return systemLogCardHtml({
+        accent: isMsq ? '#c084fc' : '#d99b26',
+        heading: isMsq
+            ? 'System Log // Main Story Offered'
+            : 'System Log // Contract Offered',
+        rightHtml: rightBadge,
+        bodyHtml:
+            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(quest.title)}</b> — ${escapeSystemLogHtml(quest.currentGate?.objective || '')}</div>` +
+            `<div style="margin-top:4px;"><b>Payout:</b> <b style="color:#4ade80;">${quest.payout.xp} XP</b> | <b style="color:#ffd166;">${quest.payout.silver}s</b> | <b style="color:#38bdf8;">+${quest.payout.repSteps} Rep</b></div>` +
+            `<div><b>Salvage:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(salvage.name ? formatGearLabel(salvage) : 'Salvage')}</b></div>`,
+        buttons: ['accept', 'decline', 'close']
+    });
+}
+
+export function contractCompleteCardHtml({ title, rank = null, rewards, isMsq = false }) {
+    const salvage = (rewards?.loot || [])[0] || null;
+    const salvageColor = salvage?.rarityColor || '#ffffff';
+    const salvageHtml = salvage
+        ? `<div style="margin-top:4px;"><b style="color:#e5a93c;">Salvage Awarded:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(formatGearLabel(salvage))}</b>${Number.isInteger(salvage.sellValue) ? ` <span style="color:#9caab8;">(Pawn: ${salvage.sellValue}s)</span>` : ''}</div>`
+        : '';
+
+    return systemLogCardHtml({
+        accent: isMsq ? '#c084fc' : '#d99b26',
+        heading: isMsq
+            ? 'System Log // Main Story Complete'
+            : 'System Log // Contract Complete',
+        rightHtml: rank
+            ? `<b style="color:${isMsq ? '#c084fc' : '#4ade80'};">Rank ${escapeSystemLogHtml(rank)}</b>`
+            : '',
+        bodyHtml:
+            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(title)}</b> — <b style="color:#4ade80;">+${rewards.xp} XP</b> | <b style="color:#ffd166;">+${rewards.silver}s</b> | <b style="color:#38bdf8;">+${rewards.repSteps} Rep</b></div>` +
+            salvageHtml,
+        buttons: ['close']
+    });
+}
+
+export function xpProgressCardHtml(crew, levelUps = []) {
+    const threshold = nextXp(crew.level);
+    const first = levelUps[0];
+    const last = levelUps.at(-1);
+
+    if (levelUps.length > 0 && first?.before && last?.after) {
+        const before = first.before;
+        const after = last.after;
+        const oldLevel = first.level - 1;
+        const regenPart = after.regen !== before.regen
+            ? ` | Regen ${before.regen} → <b style="color:#4ade80;">${after.regen}</b>`
+            : '';
+
+        const beforeSlots = 3 + Math.floor(oldLevel / 2);
+        const afterSlots = 3 + Math.floor(crew.level / 2);
+        const gainedSlots = afterSlots - beforeSlots;
+        const summonsLine = gainedSlots > 0
+            ? `<div>• <b>Summons:</b> Shadow-Weasels ${beforeSlots} → <b style="color:#4ade80;">${afterSlots}</b> (+${gainedSlots} ${gainedSlots === 1 ? 'slot' : 'slots'})</div>`
+            : '';
+
+        return systemLogCardHtml({
+            accent: '#4ade80',
+            heading: 'System Log // Level-Up',
+            rightHtml: `<b style="color:#ffffff;">Lv ${oldLevel} → Lv ${crew.level} (${crew.xp}/${threshold} XP)</b>`,
+            bodyHtml:
+                `<div>• <b>Vitality:</b> Q'tik ${before.qtikMaxHp} → <b style="color:#4ade80;">${after.qtikMaxHp} HP</b> | Tansy ${before.tansyMaxHp} → <b style="color:#4ade80;">${after.tansyMaxHp} HP</b>${regenPart}</div>` +
+                `<div>• <b>Parameters:</b> ATK ${before.atk} → <b style="color:#4ade80;">${after.atk}</b> | DEF ${before.def} → <b style="color:#4ade80;">${after.def}</b> | LUK ${before.luk} → <b style="color:#4ade80;">${after.luk}</b></div>` +
+                summonsLine,
+            buttons: ['close']
+        });
+    }
+
+    return systemLogCardHtml({
+        accent: '#4ade80',
+        heading: 'System Log // Crew Progression',
+        rightHtml: `<b style="color:#ffffff;">Level ${crew.level}</b>`,
+        bodyHtml:
+            `<div><b>XP:</b> <b style="color:#4ade80;">${crew.xp} / ${threshold}</b> <span style="color:#9caab8;">(${threshold - crew.xp} XP to Level ${crew.level + 1})</span></div>`,
+        buttons: ['close']
+    });
+}
+
+function formatAcquiredBonusHtml(item) {
+    if (item.classRestricted) {
+        return `<b style="color:#f87171;">✕ Class Restricted (Trade/Pawn Fodder)</b>`;
+    }
+
+    const labels = {
+        crewAtk: 'Crew ATK',
+        tansyMaxHp: 'Tansy MaxHP',
+        qtikMaxHp: "Q'tik MaxHP",
+        frontlineDef: 'Frontline DEF',
+        crewLuk: 'Crew LUK'
+    };
+
+    const parts = Object.entries(item.bonus || {})
+        .filter(([, value]) => Number(value) > 0)
+        .map(([key, value]) => `+${value} ${labels[key] || key}`);
+
+    const statHtml = parts.length
+        ? `<b style="color:#4ade80;">${escapeSystemLogHtml(parts.join(', '))}</b>`
+        : `<span style="color:#9caab8;">Stat ${item.rawStat ?? item.stat ?? 0}</span>`;
+    const trinketHtml = item.trinket?.name
+        ? `<div style="color:#ffd166;">★ ${escapeSystemLogHtml(item.trinket.name)} — ${escapeSystemLogHtml(item.trinket.summary || '')}</div>`
+        : '';
+
+    return statHtml + trinketHtml;
+}
+
+export function acquiredItemsCardHtml(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return '';
+
+    const rows = entries.map((entry, index) => {
+        const divider = index > 0
+            ? 'border-top:1px solid #1f2730; margin-top:6px; padding-top:6px;'
+            : '';
+
+        if (entry.kind === 'curio') {
+            const curio = entry.curio;
+            const color = curio.rarity === 'Rare' ? '#38bdf8' : '#ffffff';
+            return `<div style="${divider}">` +
+                `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                    `<b style="color:${color};">${escapeSystemLogHtml(curio.name)}</b>` +
+                    `<span style="color:#6e7f91; white-space:nowrap;">Curio — ${escapeSystemLogHtml(curio.rarity)}</span>` +
+                `</div>` +
+                `<div>Zone ${curio.zone} Curio • <span style="color:#ffd166;">Value: ${curio.value}s</span></div>` +
+            `</div>`;
+        }
+
+        if (entry.kind === 'consumable') {
+            const item = entry.item;
+            const effect = item.heal
+                ? `Restores ${item.heal} HP`
+                : 'Clears eligible debuff stacks';
+            return `<div style="${divider}">` +
+                `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                    `<b style="color:#4ade80;">${escapeSystemLogHtml(item.name)} ×1</b>` +
+                    `<span style="color:#6e7f91; white-space:nowrap;">Consumable</span>` +
+                `</div>` +
+                `<div>${escapeSystemLogHtml(effect)}</div>` +
+            `</div>`;
+        }
+
+        const item = entry.item || entry;
+        const color = item.rarityColor || '#ffffff';
+        const slot = item.slot
+            ? `${item.slot[0].toUpperCase()}${item.slot.slice(1)}`
+            : 'Gear';
+        const pawn = Number.isInteger(item.sellValue)
+            ? ` • <span style="color:#ffd166;">Pawn: ${item.sellValue}s</span>`
+            : '';
+
+        return `<div style="${divider}">` +
+            `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                `<b style="color:${color};">${escapeSystemLogHtml(formatGearLabel(item))}</b>` +
+                `<span style="color:#6e7f91; white-space:nowrap;">${escapeSystemLogHtml(slot)}</span>` +
+            `</div>` +
+            `<div>${formatAcquiredBonusHtml(item)}${pawn}</div>` +
+        `</div>`;
+    }).join('');
+
+    return systemLogCardHtml({
+        accent: '#4da6ff',
+        heading: 'System Log // Acquired Items',
+        bodyHtml: rows,
+        buttons: ['close']
+    });
+}
+
+export function xpProgressNarrationLines(crew, levelUps = []) {
+    if (!crew) return [];
+
+    return [
+        'At this XP award, display this exact System progression HTML card ' +
+            'verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+        xpProgressCardHtml(crew, levelUps),
+        ...(levelUps.length
+            ? [
+                'A level-up chime sounds for the crew. Mention the chime in this reward scene.'
+            ]
+            : []),
+        'These are visible System facts.'
+    ];
+}
+
+export function achievementUnlockedCardHtml(unlocked) {
+    if (!Array.isArray(unlocked) || unlocked.length === 0) return '';
+
+    const rows = unlocked.map((ach, index) => {
+        const divider = index > 0
+            ? 'border-top:1px solid #1f2730; margin-top:6px; padding-top:6px;'
+            : '';
+
+        return `<div style="${divider}">` +
+            `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                `<b style="color:#ffd166;">${escapeSystemLogHtml(ach.title)}</b>` +
+                `<span style="color:#4ade80; white-space:nowrap;">${escapeSystemLogHtml(formatAchievementBonus(ach.bonus))}</span>` +
+            `</div>` +
+            `<div style="color:#9caab8; font-style:italic;">${escapeSystemLogHtml(ach.blurb)}</div>` +
+        `</div>`;
+    }).join('');
+
+    return systemLogCardHtml({
+        accent: '#ffd166',
+        heading: unlocked.length === 1
+            ? 'System Log // Achievement Unlocked'
+            : `System Log // ${unlocked.length} Achievements Unlocked`,
+        bodyHtml: rows,
+        buttons: ['close']
+    });
+}
+
+export function landmarkDiscoveredCardHtml(xp, crew) {
+    const xpLine = crew
+        ? `<div style="margin-top:4px; color:#9caab8;"><b>XP:</b> <b style="color:#4ade80;">${crew.xp} / ${nextXp(crew.level)}</b></div>`
+        : '';
+
+    return systemLogCardHtml({
+        accent: '#38bdf8',
+        heading: 'System Log // Landmark Discovered',
+        rightHtml: `<b style="color:#4ade80;">+${xp} XP</b>`,
+        bodyHtml:
+            `<div><b style="color:#ffffff;">[Landmark Name]</b></div>` +
+            `<div style="color:#9caab8; font-style:italic;">[Short 1–2 sentence lore blurb]</div>` +
+            xpLine,
+        buttons: ['close']
+    });
+}
+
+export function shadowImprintsCardHtml(imprintOffer) {
+    const imprints = imprintOffer?.imprints || [];
+    if (imprints.length === 0) return '';
+
+    const rows = imprints.map((entry, index) => {
+        const divider = index > 0
+            ? 'border-top:1px solid #241838; margin-top:6px; padding-top:6px;'
+            : '';
+        const name = SHADOW_TYPE_LABELS[entry.type] || entry.type;
+        const meta = entry.type === 'archer'
+            ? `(Lv ${entry.sourceMobLevel})`
+            : `(Lv ${entry.sourceMobLevel} · Tier ${entry.shadowTier})`;
+        const badge = entry.isNew
+            ? '<b style="color:#4ade80;">New Imprint</b>'
+            : `<b style="color:#ffd166;">Replaces Tier ${entry.previousTier} (Lv ${entry.previousLevel})</b>`;
+        const summary = shadowSummaryText(entry.type, entry.shadowTier);
+
+        return `<div style="${divider}">` +
+            `<b style="color:#e9d5ff;">${escapeSystemLogHtml(name)}</b> ` +
+            `<span style="color:#9caab8;">${escapeSystemLogHtml(meta)}</span> — ${badge}` +
+            `<div style="color:#9caab8;">${escapeSystemLogHtml(summary)}</div>` +
+        `</div>`;
+    }).join('');
+
+    const zoneTag = Number.isInteger(imprintOffer.zone)
+        ? `Zone ${imprintOffer.zone}`
+        : '';
+
+    return `<div style="background:#100c18; border:1px solid #2e1f47; border-left:3px solid #7c3aed; border-radius:2px; padding:8px 10px; font-family:'Segoe UI', Tahoma, sans-serif; font-size:11px; color:#d0d7de; line-height:1.45; max-width:440px;">` +
+        `<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; border-bottom:1px solid #241838; padding-bottom:4px; margin-bottom:6px;">` +
+            `<i style="color:#d8b4fe; letter-spacing:0.2px;">Lingering shadow-imprints cling to the fallen.</i>` +
+            (zoneTag ? `<span style="color:#9caab8; white-space:nowrap;">${escapeSystemLogHtml(zoneTag)}</span>` : '') +
+        `</div>` +
+        rows +
+        `<div style="display:flex; justify-content:flex-end; gap:6px; margin-top:7px; padding-top:5px; border-top:1px solid #241838;">` +
+            `<span style="display:inline-block; padding:2px 8px; border:1px solid #7c3aed; background:#1c1330; color:#e9d5ff; border-radius:2px; font-weight:700;">Bind</span>` +
+            `<span style="display:inline-block; padding:2px 8px; border:1px solid #2e1f47; background:#14101f; color:#9caab8; border-radius:2px; font-weight:700;">Dismiss</span>` +
+        `</div>` +
+    `</div>`;
+}
+
+export function shadowBindNarrationPacket(result) {
+    const bound = result?.bound || [];
+    if (bound.length === 0) return null;
+
+    const lines = [
+        'PRIVATE SHADOW BINDING RESULT — do not recite this heading.',
+        'Tansy drew the lingering shadow-imprint(s) from the fallen into her Shadow Deck:'
+    ];
+
+    for (const entry of bound) {
+        const name = SHADOW_TYPE_LABELS[entry.type] || entry.type;
+        const status = entry.isNew
+            ? `newly bound (Lv ${entry.sourceMobLevel}${entry.type === 'archer' ? '' : `, Tier ${entry.shadowTier}`})`
+            : `upgraded to Lv ${entry.sourceMobLevel}, Tier ${entry.shadowTier} (replaced Lv ${entry.previousLevel}, Tier ${entry.previousTier})`;
+        lines.push(`- ${name}: ${status}.`);
+    }
+
+    lines.push(
+        'Portray Tansy binding these shadow-imprints naturally in this reply (short, evocative class moment; ordinary NPCs cannot see System prompts, though they may notice her shadow-craft).',
+        'If the combat recap above also listed these imprints as pending, Tansy has ALREADY chosen to bind them—portray her binding them now instead of waiting for a choice.',
+        'The shadow deck update is ALREADY applied to saved state; do not ask her to bind them again.'
+    );
+
+    return lines.join('\n');
+}
+
+export const TRADE_MARKET_LABELS = {
+    lowball_trolls: 'Lowball Trolls (Unsold)',
+    standard_market: 'Standard Market',
+    guild_bulk_buyer: 'Guild Bulk Buyer',
+    bidding_war: 'Bidding War',
+    whale_collector_buyout: 'Whale Collector Buyout'
+};
+
+export function aetherNetReceiptCardHtml(settlements) {
+    if (!Array.isArray(settlements) || settlements.length === 0) return '';
+
+    const totalSilver = settlements.reduce(
+        (sum, entry) => sum + Number(entry.silverGained || 0),
+        0
+    );
+
+    const rows = settlements.map((entry, index) => {
+        const divider = index > 0
+            ? 'border-top:1px solid #1f2730; margin-top:6px; padding-top:6px;'
+            : '';
+        const item = entry.item || {};
+        const color = item.rarityColor || '#ffffff';
+        const outcomeLabel =
+            TRADE_MARKET_LABELS[entry.marketResult] ||
+            (entry.status === 'sold' ? 'Sold' : 'Unsold');
+        const rightText = entry.status === 'sold'
+            ? `<b style="color:#ffd166;">+${entry.silverGained}s</b>`
+            : `<b style="color:#f87171;">Returned</b>`;
+
+        return `<div style="${divider}">` +
+            `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                `<b style="color:${color};">${escapeSystemLogHtml(formatGearLabel(item))}</b>` +
+                `<span style="white-space:nowrap;">${rightText}</span>` +
+            `</div>` +
+            `<div style="color:#9caab8;">${escapeSystemLogHtml(outcomeLabel)}</div>` +
+        `</div>`;
+    }).join('');
+
+    return systemLogCardHtml({
+        accent: '#38bdf8',
+        heading: 'System Log // Aether-Net Escrow',
+        rightHtml: totalSilver > 0
+            ? `<b style="color:#ffd166;">+${totalSilver}s Total</b>`
+            : `<span style="color:#f87171;">No Sales</span>`,
+        bodyHtml: rows,
+        buttons: ['close']
+    });
+}
+
+export function tradeSettleNarrationPacket(result) {
+    const settlements = result.settlements || [];
+    const totalSilver = settlements.reduce(
+        (sum, entry) => sum + Number(entry.silverGained || 0),
+        0
+    );
+
+    const hasWhaleOrRare = settlements.some(entry =>
+        entry.status === 'sold' && (
+            entry.marketResult === 'whale_collector_buyout' ||
+            entry.item?.slot === 'skill_tome' ||
+            ['rare', 'epic', 'legendary'].includes(
+                String(entry.item?.rarity || '').toLowerCase()
+            )
+        )
+    );
+    const hasBiddingWar = settlements.some(
+        entry => entry.marketResult === 'bidding_war'
+    );
+    const hasGuildBulk = settlements.some(
+        entry => entry.marketResult === 'guild_bulk_buyer'
+    );
+    const hasUnsold = settlements.some(
+        entry => entry.status === 'unsold'
+    );
+
+    const toneGuidance = hasWhaleOrRare
+        ? 'PRESENTATION WEIGHT: High spectacle. An absurdly rich Immortal, ' +
+          'collector, or streamer snapped up the listing while regional ' +
+          'Trade-Stream chat lost its mind over the overpay (3–5 short ' +
+          'Twitch-style Immortal handles/comments beneath the card).'
+        : hasBiddingWar
+            ? 'PRESENTATION WEIGHT: Lively Bidding War. Show 3–5 short ' +
+              'Immortal handles sniping and trash-talking in the Trade-Stream ' +
+              'feed beneath the card.'
+            : hasGuildBulk
+                ? 'PRESENTATION WEIGHT: Clean escrow slip with a brief, dry ' +
+                  'guild-quartermaster note (e.g., stocking recruit gear).'
+                : hasUnsold && totalSilver === 0
+                    ? 'PRESENTATION WEIGHT: Unsold / Lowball Trolls. Show 1–2 ' +
+                      'obnoxious lowball whisper-offers explaining why the ' +
+                      'listing expired and bounced back to Bag Reserves.'
+                    : 'PRESENTATION WEIGHT: Quiet Standard Market escrow. Keep ' +
+                      'it grounded and concise—at most a 1-line buyer note ' +
+                      '(e.g., "ty fast trade") or none at all. Do NOT invent ' +
+                      'livestream hype for ordinary starter gear.';
+
+    return [
+        'AETHER-NET TRADE-STREAM SETTLEMENT — narrate when the crew checks their listings.',
+        ...settlements.map(entry => {
+            const label = TRADE_MARKET_LABELS[entry.marketResult] || entry.status;
+            return entry.status === 'sold'
+                ? `- SOLD: ${formatGearLabel(entry.item)} for +${entry.silverGained}s (${label}).`
+                : `- UNSOLD: ${formatGearLabel(entry.item)} returned to Bag Reserves (${label}).`;
+        }),
+        'Display this exact System Escrow HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+        aetherNetReceiptCardHtml(settlements),
+        toneGuidance,
+        'System Escrow transfers items and silver automatically—no in-person ' +
+            'delivery or meetup is required. Silver and returned items are ' +
+            'ALREADY applied to saved state; do not add or deduct silver again.'
+    ].join('\n');
+}
+
+export function tradeListingNarrationPacket(result) {
+    const item = result.item || {};
+    const label = formatGearLabel(item);
+    const rarity = item.rarity || 'Common';
+    const slot = gearSlotLabel(item);
+    const activeCount = Number.isInteger(result.activeCount)
+        ? ` (${result.activeCount}/3 active listings)`
+        : '';
+
+    if (result.action === 'withdraw') {
+        return [
+            'PRIVATE AETHER-NET WITHDRAWAL — do not recite this heading.',
+            `Withdrew from Aether-Net Trade-Stream: ${label} (${rarity}${slot ? `, ${slot}` : ''})${activeCount}.`,
+            'The item is already returned to Bag Reserves in saved state; no silver changed hands.'
+        ].join('\n');
+    }
+
+    return [
+        'PRIVATE AETHER-NET DEPOSIT — do not recite this heading.',
+        `Listed on Aether-Net Trade-Stream: ${label} (${rarity}${slot ? `, ${slot}` : ''})${activeCount}.`,
+        ...(item.trinket?.name
+            ? [`Keystone Trinket: ${item.trinket.name} — ${item.trinket.summary || ''}`]
+            : []),
+        'The item has already been moved from Bag Reserves into System Escrow. ' +
+            'Do not invent different items, and do not invent a buyer, sale price, ' +
+            'or silver payout yet—the market result stays hidden until the listing is settled.'
+    ].join('\n');
+}
+
+export function chestLootNarrationLines(cache) {
+    if (cache.kind === 'curio' || cache.kind === 'rare_curio') {
+        const curio = cache.curio;
+        const interestGuidance = {
+            uninterested:
+                'LOCAL BUYER INTEREST (PRIVATE): Uninterested. Ordinary ' +
+                'shopkeepers treat it as common junk or clutter and will ' +
+                'NOT fawn over it; it is only worth modest pawn value ' +
+                'unless the crew specifically hunts down a niche buyer.',
+            practical:
+                'LOCAL BUYER INTEREST (PRIVATE): Practical. A relevant ' +
+                'tradesman or pawnbroker recognizes modest workmanship ' +
+                'and will buy it without making a fuss.',
+            collector:
+                'LOCAL BUYER INTEREST (PRIVATE): Collector interest. A ' +
+                'local scholar, jeweler, or antiquarian will genuinely ' +
+                'care about its origin and gladly buy it.'
+        }[curio.buyerInterest];
+
+        return [
+            `Found (${curio.rarity} Curio): ${curio.name} — ` +
+                `locked resale value ${curio.value} silver.`,
+            interestGuidance,
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ kind: 'curio', curio }]),
+            'Write a concise <template> note recording this curio’s name, ' +
+                'physical appearance, locked value, and private buyer-interest ' +
+                'attitude so future NPCs react consistently.'
+        ];
+    }
+
+    if (cache.kind === 'consumable') {
+        return [
+            `Found (Consumable): 1× ${cache.item.name}` +
+                (cache.item.heal
+                    ? ` (heals ${cache.item.heal} HP).`
+                    : ' (cleansing tonic).'),
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ kind: 'consumable', item: cache.item }])
+        ];
+    }
+
+    if (cache.kind === 'silver') {
+        return [
+            `Found (Coin Stash): ${cache.silver} silver added to the crew’s purse.`
+        ];
+    }
+
+    if (cache.kind === 'gear') {
+        return [
+            `Found (Gear): ${cache.item.name} (${cache.item.rarity}, ` +
+                `Stat ${cache.item.rawStat}) — placed in Bag Reserves, NOT equipped.`,
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ kind: 'gear', item: cache.item }])
+        ];
+    }
+
+    return [];
+}
+
+export function instanceChestNarrationPacket(result) {
+    const trinketLines = result.loot?.trinket
+        ? [
+            `Found (Keystone Trinket): ${result.loot.trinket.name} (${result.loot.trinket.rarity}, ` +
+                `Stat ${result.loot.trinket.rawStat} · ${result.loot.trinket.trinket?.summary || ''}) — placed in Bag Reserves, NOT equipped.`,
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ kind: 'gear', item: result.loot.trinket }])
+        ]
+        : [];
+
+    return [
+        '* **INSTANCE CHEST OPENED!**',
+        `Location: ${result.instanceLabel} — ${result.roomLabel}.`,
+        'Portray the crew opening the chest and discovering the exact ' +
+            'contents below. The contents are ALREADY added to saved state. ' +
+            'Do not add extra coin, gear, traps, or combat.',
+        ...chestLootNarrationLines(result.loot),
+        ...trinketLines,
+        ...(result.status === 'exhausted'
+            ? ['All threats and chests in this instance are cleared. The instance is now exhausted.']
+            : [])
+    ].join('\n');
+}
+
+export function instanceNarrationPacket(result) {
+    if (result.action === 'exit') {
+        const quickExit =
+            Boolean(result.exitedFromRoomId) &&
+            result.exitedFromRoomId !== 'entrance';
+
+        return [
+            quickExit
+                ? 'The instance is cleared; the crew made their way back out ' +
+                    'to the surface (retracing the cleared halls or taking a ' +
+                    'side passage out).'
+                : 'The crew left the instance through its entrance.',
+            'They are at the saved overland entrance; no travel segment ' +
+                'or random encounter was rolled.',
+            'Previously visited rooms and room threats remain saved.'
+        ].join('\n');
+    }
+
+    const lines = [
+        `The crew ${result.action === 'enter'
+            ? 'entered'
+            : 'moved within'} the instance.`,
+        `Current room: ${result.roomLabel}.`,
+        ...(Array.isArray(result.passedThrough) && result.passedThrough.length > 0
+            ? [
+                `They retraced their steps through ${result.passedThrough.join(' → ')} ` +
+                    'to reach this room (those rooms are already cleared; summarize the walk briefly in passing).'
+            ]
+            : []),
+        result.firstVisit
+            ? 'This is the first visit to this room.'
+            : 'This room was already visited. Do not treat this revisit ' +
+                'as a new discovery or reward roll.'
+    ];
+
+    if (result.encounter) {
+        lines.push(
+            `The room contains its saved ${result.encounter.type} threat.`,
+            `Encounter ${result.encounter.id} is spotted, not engaged.`,
+            'Describe signs of the threat and leave engagement, avoidance, ' +
+                'or retreat to the protagonists.',
+            'Do not create another encounter if the protagonists return ' +
+                'to this room.'
+        );
+    } else if (result.roomThreatStatus === 'cleared') {
+        lines.push(
+            'This room’s saved threat has already been cleared.',
+            'Do not create another encounter or reward here.'
+        );
+    } else if (result.roomFeature === 'lore' && result.firstVisit) {
+        lines.push(
+            'This dead-end side room has no combat threat. It holds a quiet ' +
+                'narrative scrap of local or Pre-Calamity lore (e.g., an ' +
+                'inscription, weathered mural, forgotten ledger, or architectural ' +
+                'clue). Purely narrative world-building—no mechanical loot, XP, ' +
+                'or quest.'
+        );
+    } else if (result.roomFeature === 'scenic' && result.firstVisit) {
+        lines.push(
+            'This dead-end side room has no combat threat. Portray it as a ' +
+                'memorable scenic or liminal pocket (ecological reclamation, ' +
+                'still water, striking ruins, or quiet atmosphere). No mechanical ' +
+                'loot, XP, or quest.'
+        );
+    } else {
+        lines.push(
+            'This room has no combat threat in the current instance plan.'
+        );
+    }
+
+    if (result.chest) {
+        if (!result.chest.opened) {
+            lines.push(
+                '* **UNOPENED CHEST SPOTTED!** This chamber holds a sealed ' +
+                    'or hidden chest/container.',
+                ...(result.chest.obstacle
+                    ? [
+                        `Environmental obstacle around the chest: ${result.chest.obstacle}. ` +
+                            'Stage this as a brief fictional complication for the crew to deal with.'
+                    ]
+                    : []),
+                'Do NOT open the chest or invent its contents yet. Wait for ' +
+                    'the player to open it in the fiction.'
+            );
+        } else {
+            lines.push(
+                'The chest in this chamber has already been opened and emptied.'
+            );
+        }
+    }
+
+    lines.push(
+        `Visible exits: ${
+            result.knownExits.map(exit =>
+                exit.blocked
+                    ? `${exit.label} (blocked until this room is cleared)`
+                    : exit.label
+            ).join(', ') || 'none'
+        }.`,
+        result.status === 'exhausted'
+            ? 'All required instance content has been cleared. The ' +
+                'instance is exhausted.'
+            : 'Other instance content may remain unresolved.',
+        'Describe only architecture, atmosphere, and the engine-established ' +
+            'threat or chest. Do not add extra loot, quests, bosses, or rewards.'
+    );
+
+    return lines.join('\n');
+}
+
+export function travelNarrationPacket(result) {
+    const regionLabel = zoneDisplayName(result.state, result.zone);
+    const lines = [
+        `One travel step was resolved in ${regionLabel}.`
+    ];
+
+    if (result.event === 'quiet_travel') {
+        lines.push(
+            'Nothing notable was discovered on this stretch.'
+        );
+    } else if (result.event === 'passing_vignette') {
+        lines.push(
+            'PASSING VIGNETTE — weave one brief, zero-mechanics living-world ' +
+                'moment into this stretch for the crew to notice or react to ' +
+                '(fits the current scene, region, or companions — e.g. passing ' +
+                'locals or Immortals, weather or terrain quirk, weasel antics, ' +
+                'or a Pre-Calamity detail).',
+            'Keep it purely diegetic: do NOT start combat, grant loot or silver, ' +
+                'offer a quest, or invent a rumor destination.'
+        );
+    } else if (result.event === 'hidden_cache' && result.cache) {
+        lines.push(
+            '* **HIDDEN CACHE FOUND!** Tansy’s shadow-weasels sniffed out ' +
+                'a hidden stash, buried box, or tucked-away cache along the route.',
+            'Portray the weasels alerting Tansy and the crew recovering ' +
+                'the cache. Dress the hiding spot to fit the saved geography.',
+            'The contents below are ALREADY added to saved state. Do not ' +
+                'add extra coin, gear, traps, or combat.',
+            ...chestLootNarrationLines(result.cache)
+        );
+    } else if (result.event === 'hidden_instance' && result.hiddenInstance) {
+        const site = result.hiddenInstance;
+        lines.push(
+            '* **RARE HIDDEN INSTANCE DISCOVERED!**',
+            site.atEntrance
+                ? 'Tansy’s shadow-weasels or the crew uncovered the concealed ' +
+                    'entrance to a rare, one-time hidden site right here ' +
+                    '(e.g., a collapsed smuggling tunnel, sealed Pre-Calamity ' +
+                    'cellar, forgotten vault, or hidden shrine). They are ' +
+                    'standing at its entrance and may enter or leave it for later.'
+                : 'Along the route, the crew spotted the concealed entrance to ' +
+                    'a rare, one-time hidden site tucked off the path. Its ' +
+                    'location is now recorded for a future visit while their ' +
+                    'current journey continues.',
+            'Do NOT enter the site, start combat, or grant loot automatically.'
+        );
+    } else if (result.event === 'environmental_sign') {
+        lines.push(
+            `Environmental sign: ${result.environmentalSign}.`,
+            'Portray this roadside sign naturally without resolving what lies behind it. Leave the choice to pause and investigate or keep moving to the protagonists.'
+        );
+    } else if (result.event === 'point_of_interest' && result.discovery) {
+        const { xp, levelUps = [] } = result.discovery;
+
+        lines.push(
+            '* **LANDMARK DISCOVERED!** The crew came across a memorable ' +
+                'landmark, vista, Pre-Calamity monument, natural wonder, or ' +
+                'local curiosity fitting the saved geography and regional flavor ' +
+                '(bigger and more lasting than a minor passing vignette).',
+            'Give the landmark an evocative name and weave a short blurb of ' +
+                'local or Pre-Calamity lore around it. Do NOT add hidden loot, ' +
+                'encounters, or quests.',
+            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. ` +
+                'Display this exact System HTML card verbatim (visible to Q’tik ' +
+                'and Tansy, not ordinary NPCs), replacing ONLY [Landmark Name] ' +
+                'and [Short 1–2 sentence lore blurb]:',
+            landmarkDiscoveredCardHtml(xp, result.state?.crew),
+            ...(levelUps.length > 0
+                ? xpProgressNarrationLines(result.state?.crew, levelUps)
+                : [])
+        );
+    } else if (result.event === 'wild_encounter') {
+        lines.push(
+            `The crew spotted encounter ${result.encounterId}.`,
+            'The encounter remains spotted, not engaged. Narrate signs of the group and leave the response to the protagonists.'
+        );
+    } else if (result.event === 'social_opportunity') {
+        lines.push(
+            'The crew has encountered a traveler.',
+            `First-meeting manner: ${result.social.demeanor}.`,
+            `Private inclination: ${
+                result.social.inclination ||
+                result.social.sincerity ||
+                'not recorded'
+            }.`,
+            'The manner is observable; the inclination is not. ' +
+            'Give any consequential hidden truth a plausible, ' +
+            'scene-specific one-line <template> precommit. ' +
+            'If the inclination is no_hidden_complication, do not invent a secret ' +
+            'or create a <template> merely to fill the profile.',
+            'This traveler has already been seeded. Do not report them ' +
+            'again with INTRODUCE_NPC if they acquire a name.'
+        );
+
+        if (result.rumor) {
+            lines.push(
+                `The traveler shares this claim: ${result.rumor.claim}`,
+                `The claim points to ${result.rumor.targetLabel}.`,
+                'Whether the claim is true has not been established. ' +
+                'The crew has not visited that place or received a quest.'
+            );
+        } else {
+            lines.push(
+                'The traveler offers no rumor or quest lead.'
+            );
+        }
+    }
+
+    if (result.movement?.arrivalOnly) {
+        lines.push(
+            result.movement.journeySegmentConsumed
+                ? `The crew completed the final route segment and ` +
+                  `arrived at ${result.destinationLabel}.`
+                : `Arrival at ${result.destinationLabel} was finalized ` +
+                  'without consuming another route segment.',
+            'No random travel event was rolled for this arrival.',
+            'Any destination opportunity or threat must come from the ' +
+                'established quest, rumor, or site mechanics.'
+        );
+    } else if (result.journey) {
+        const journey = result.journey;
+
+        if (journey.status === 'paused') {
+            lines.push(
+                `The journey toward ${journey.destinationLabel} is paused ` +
+                'by a spotted encounter. The crew has not reached the destination.',
+                'Do not narrate arrival. The crew must resolve or avoid the encounter before travel continues.'
+            );
+        } else {
+            lines.push(
+                `The crew is still traveling toward ${journey.destinationLabel}.`,
+                'Describe the journey naturally. Do not mention numeric segment counters.'
+            );
+        }
+    }
+
+    for (const questGate of result.questGates || []) {
+        const questLabel = questGate.questId
+            ? ` for quest ${questGate.questId}`
+            : '';
+
+        lines.push(
+            `Evidence found at the destination${questLabel}: ` +
+                `${questGate.evidence || 'established arrival evidence'}.`,
+            `Quest gate ${questGate.completed.step} completed: ` +
+                `${questGate.completed.objective}`,
+            questGate.next
+                ? `Next gate ${questGate.next.step}: ` +
+                    `${questGate.next.objective}`
+                : 'This gate has no further field objective.',
+            'This gate clearance alone granted no quest payout.'
+        );
+    }
+
+    for (const ready of result.deliveryReadyList || []) {
+        lines.push(
+            `${ready.cargo} has returned to ${ready.recipient}'s settlement.`,
+            `Cargo handover is ready for quest ${ready.questId}.`,
+            'Arrival did not hand over the cargo or pay quest rewards. ' +
+                'Leave the actual handover to the player.'
+        );
+    }
+
+    for (const completion of result.questCompletions || []) {
+        const completedQuest = findSavedQuest(result.state, completion.questId);
+        lines.push(
+            `The missing person reached safety; the System completed ${completion.title}.`,
+            'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy):',
+            contractCompleteCardHtml({
+                title: completion.title,
+                rank: completedQuest?.rank || null,
+                rewards: completion.rewards,
+                isMsq: completedQuest?.isMsq === true
+            }),
+            ...xpProgressNarrationLines(
+                result.state?.crew,
+                completion.levelUps || []
+            )
+        );
+    }
+
+    for (const secured of result.questObjectiveSecuredList || []) {
+        if (!secured.questCompletion) continue;
+        const rewards = secured.questCompletion.rewards;
+        const completedQuest = findSavedQuest(result.state, secured.questId);
+
+        lines.push(
+            'The System completed the quest at its final objective.',
+            'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not to ordinary NPCs):',
+            contractCompleteCardHtml({
+                title: completedQuest?.title || 'Contract',
+                rank: completedQuest?.rank || null,
+                rewards,
+                isMsq: completedQuest?.isMsq === true
+            }),
+            ...xpProgressNarrationLines(
+                result.state?.crew,
+                secured.questCompletion.levelUps || []
+            )
+        );
+    }
+
+    if (result.zoneTransition) {
+        const transition = result.zoneTransition;
+        const flavor = transition.flavor;
+
+        lines.push(
+            `The crew crossed into ${transition.toRegion}.`,
+            `Terrain transition: from ${transition.fromGeography || 'the previous region'} ` +
+                `toward ${transition.toGeography || 'the next region'}.`,
+            ...(flavor
+                ? [
+                    `Regional flavor: ${flavor.label} — ${flavor.hook}`,
+                    ...(flavor.transitBridge
+                        ? [`Diegetic route bridge: ${flavor.transitBridge}.`]
+                        : []),
+                    ...(flavor.splinterVariant
+                        ? [
+                            'SPLINTER VARIANT: This flavor appeared earlier' +
+                                (flavor.previousRegionName
+                                    ? ` in ${flavor.previousRegionName}`
+                                    : '') +
+                                '. Twist it into a distinct splinter tradition, ' +
+                                'rival guild, or local mutation.'
+                        ]
+                        : [])
+                ]
+                : []),
+            'Describe the geographic transition gradually. Do not treat the region change as a teleport.'
+        );
+    }
+
+    return lines.join('\n');
+}
+
+export function trailSignInvestigationNarrationPacket(result) {
+    const lines = [
+        `The crew paused to investigate the roadside sign: ${result.sign}.`,
+        'No journey segment was consumed by this detour.'
+    ];
+
+    if (result.event === 'cold_trail') {
+        lines.push(
+            'INVESTIGATION RESULT: Cold trail / benign oddity.',
+            'Following the sign leads to a grounded, mundane explanation or a trail that fades out cleanly. ' +
+                'Make it clear there is nothing further to find here—do not add encounters, loot, or quests.'
+        );
+    } else if (result.event === 'wild_encounter') {
+        lines.push(
+            `INVESTIGATION RESULT: Following the sign led to spotted encounter ${result.encounterId}.`,
+            'The encounter is spotted, not engaged. Leave the choice to engage, avoid, or retreat to the protagonists.'
+        );
+    } else if (result.event === 'hidden_cache' && result.cache) {
+        lines.push(
+            '* **INVESTIGATION RESULT: HIDDEN CACHE FOUND!**',
+            'Following the sign led the crew to a tucked-away stash or salvageable cache. ' +
+                'The contents below are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
+            ...chestLootNarrationLines(result.cache)
+        );
+    } else if (result.event === 'social_opportunity' && result.social) {
+        lines.push(
+            'INVESTIGATION RESULT: Following the sign led to a traveler or local nearby.',
+            `First-meeting manner: ${result.social.demeanor}.`,
+            `Private inclination: ${result.social.inclination || 'not recorded'}.`,
+            'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, ' +
+                'scene-specific one-line <template> precommit. Do not report this traveler with INTRODUCE_NPC.',
+            ...(result.rumor
+                ? [
+                    `The traveler shares this claim: ${result.rumor.claim}`,
+                    `The claim points to ${result.rumor.targetLabel}.`,
+                    'Whether the claim is true has not been established.'
+                ]
+                : ['The traveler offers no rumor or quest lead.'])
+        );
+    } else if (result.event === 'point_of_interest' && result.discovery) {
+        const { xp, levelUps = [] } = result.discovery;
+        lines.push(
+            '* **INVESTIGATION RESULT: LANDMARK DISCOVERED!** Following the sign revealed a memorable local landmark or Pre-Calamity curiosity.',
+            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. Display this exact System HTML card verbatim (replacing ONLY [Landmark Name] and [Short 1–2 sentence lore blurb]):`,
+            landmarkDiscoveredCardHtml(xp, result.state?.crew),
+            ...(levelUps.length > 0
+                ? xpProgressNarrationLines(result.state?.crew, levelUps)
+                : [])
+        );
+    }
+
+    return lines.join('\n');
+}
+
+const NARRATIVE_ROLE_CUES = {
+    brute: 'frontline bruiser',
+    archer: 'ranged attacker (weapons like bow, sling, or spell, or natural like spit or thrown hazard)',
+    mender: 'healer / support',
+    hexer: 'debuffer / hexer',
+    buffer: 'pack protector / buffer',
+    elite: 'elite threat',
+    boss: 'regional boss threat'
+};
+
+export function discoveryNarrationPacket(encounter, state = null) {
+    const foes = encounter.foes.map((foe, index) => {
+        const label = narrativeFoeLabel(foe, index);
+        const cue = NARRATIVE_ROLE_CUES[foe.role];
+        return cue ? `${label} (${cue})` : label;
+    });
+    const regionLabel = state
+        ? zoneDisplayName(state, encounter.zone)
+        : 'the current region';
+
+    return [
+        'A new encounter has been discovered.',
+        `Region: ${regionLabel}.`,
+        `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
+        'These cues describe combat roles, not fixed species or gear. ' +
+            'Dress each opponent to fit the saved quest and location so ' +
+            'their role makes fictional sense (e.g., if a beast pack has a ' +
+            'ranged attacker or healer, explain how—such as a rider, ' +
+            'spitting variant, or shamanic leader). Keep the opponent count consistent.',
+        ...(encounter.type === 'normal_pack' &&
+            encounter.packTactic?.id !== 'none'
+            ? [
+                `Pack tactic: ${encounter.packTactic.label}.`,
+                encounter.packTactic.description
+            ]
+            : []),
+        'They are spotted, not engaged. Do not narrate an attack or ' +
+            'assume a special ability was used before combat records it.',
+        'Leave the choice to engage, avoid, investigate, negotiate, ' +
+            'or retreat to the protagonists.'
+    ].join('\n');
+}
+
+const PUBLIC_QUEST_FACT_KEYS = {
+    sealed_cache: ['cache', 'place', 'stakes'],
+    dormant_hazard: ['site', 'threat', 'stakes'],
+    missing_person: ['sponsor', 'person', 'place', 'stakes'],
+    local_bounty: ['sponsor', 'site', 'threat', 'stakes'],
+    field_job: ['sponsor', 'task', 'place', 'stakes'],
+    courier_recovery: ['sponsor', 'item', 'place', 'stakes']
+};
+
+export function publicQuestFactLines(quest) {
+    const keys = PUBLIC_QUEST_FACT_KEYS[quest.archetype?.id] || [];
+    return keys
+        .filter(key => typeof quest.facts?.[key] === 'string')
+        .map(key =>
+            `${key === 'sponsor' ? 'affected party' : key}: ` +
+            quest.facts[key]
+        );
+}
+
+export function sidequestSpineGuidance(quest, state) {
+    if (!quest || quest.isMsq === true) return [];
+
+    const zone = quest.seed?.zone ?? state?.zone;
+    const spine = state?.world?.zones?.[zone]?.spine;
+
+    if (quest.seed?.channel === 'instance') {
+        return [
+            'INDEPENDENT RUIN LEAD: Keep this ancient site strictly ' +
+                'independent of current town politics. At most allow ambient ' +
+                'resonance (e.g. old salvage relevant to local needs), never ' +
+                'a convenient main-plot MacGuffin.'
+        ];
+    }
+
+    if (!spine?.established) return [];
+
+    const msqCompleted =
+        state?.world?.zones?.[zone]?.msq?.status === 'completed';
+
+    if (quest.spineTieIn === 'fallout') {
+        return msqCompleted
+            ? [
+                `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the ` +
+                    `aftermath of defeating ${spine.bossConcept} and breaking ` +
+                    `"${spine.publicTension}" — e.g. cleanup, power-vacuum ` +
+                    `friction, or weakened remnants among ${spine.keyFactions.join(', ')}.`
+            ]
+            : [
+                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s ` +
+                    `open tension ("${spine.publicTension}") and active factions ` +
+                    `(${spine.keyFactions.join(', ')}) — e.g. collateral fallout, ` +
+                    'pressured workers, or local friction. Do NOT resolve the ' +
+                    'region’s main conflict or expose hidden conspiracies.'
+            ];
+    }
+
+    if (quest.spineTieIn === 'ripple') {
+        return msqCompleted
+            ? [
+                `ZONE SPINE TIE-IN (AFTERMATH RIPPLE): You may frame this ` +
+                    `wilderness lead as lingering fallout from the defeated crisis ` +
+                    `("${spine.publicTension}").`
+            ]
+            : [
+                `ZONE SPINE TIE-IN (COLLATERAL RIPPLE): You may link this ` +
+                    `wilderness lead as a loose side-effect of "${spine.publicTension}", ` +
+                    'without turning it into a main-plot MacGuffin.'
+            ];
+    }
+
+    return [
+        'ORDINARY LIFE / WILDCARD: Keep this job grounded in everyday local ' +
+            'or frontier life, separate from the region’s main faction tension.'
+    ];
+}
+
+export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
+    const zone = quest.msq?.zone ?? quest.seed?.zone ?? state?.zone;
+    const spine = state?.world?.zones?.[zone]?.spine;
+    const shape = arcShapes.find(
+        entry => entry.id === spine?.arcShape
+    );
+    const phase = quest.msq?.phase || 'opening';
+
+    const secretLines = phase === 'finale'
+        ? [
+            `HIDDEN TRUTH (CLIMAX): ${spine?.hiddenTruth || ''}`,
+            `ZONE BOSS CONCEPT: ${spine?.bossConcept || ''}`,
+            'This is the regional Main Story climax culminating in the Zone Boss showdown. ' +
+                'Build directly on the NPCs, factions, and choices established in chat.'
+        ]
+        : phase === 'escalation'
+            ? [
+                `HIDDEN TRUTH (NOW SURFACING): ${spine?.hiddenTruth || ''}`,
+                'The deeper conspiracy or root cause is now coming into focus. ' +
+                    'Weave this chapter directly out of what the crew has already done in chat. ' +
+                    'Do NOT spawn or reveal the Zone Boss yet.'
+            ]
+            : [
+                'EARLY CHAPTER: Keep this grounded in the open local tension and ' +
+                    'everyday fallout. Do NOT reveal the hidden truth or Zone Boss yet.'
+            ];
+
+    return [
+        '* **MAIN STORY CHAPTER OFFERED!**',
+        `Region: ${zoneDisplayName(state, zone)}.`,
+        ...(shape ? [`Arc Shape: ${shape.label} — ${shape.guidance}`] : []),
+        ...(spine
+            ? [
+                `Open Tension: ${spine.publicTension}`,
+                `Active Factions: ${spine.keyFactions.join(', ')}.`
+            ]
+            : []),
+        ...secretLines,
+        `Mechanical Skeleton: ${quest.pitch}`,
+        ...publicQuestFactLines(quest),
+        `First objective: ${quest.currentGate.objective}`,
+        'Portray the story hook naturally in-world first (NPCs cannot see System ' +
+            'windows; do NOT mention total chapter count or meta story structure). ' +
+            'Then display this exact System HTML card verbatim (visible only to Q’tik and Tansy):',
+        contractOfferedCardHtml(quest)
+    ].join('\n');
+}
+
+export function questOfferNarrationPacket(quest, state = null) {
+    const sourceText =
+        quest.seed?.channel === 'instance'
+            ? 'Examining the ruin clue revealed an old Pre-Calamity lead (no living town sponsor).'
+            : {
+                rumor: 'Following the rumor revealed a local concern.',
+                pack_drop: 'Following the pack breadcrumb revealed a lead.',
+                social: 'A local concern was discovered.',
+                debug_test: 'A test trigger created this offer.'
+            }[quest.seed?.source] ||
+              'A local concern has been established.';
+
+    return [
+        '* **QUEST OFFERED!**',
+        sourceText,
+        `Concern: ${quest.pitch || quest.title}`,
+        ...publicQuestFactLines(quest),
+        ...sidequestSpineGuidance(quest, state),
+        `First objective: ${quest.currentGate.objective}`,
+        'First portray the concern in-world (NPCs do not know about System ' +
+            'rewards). Then display this exact System offer HTML card verbatim ' +
+            '(visible only to Q’tik and Tansy; do not accept it for them):',
+        contractOfferedCardHtml(quest)
+    ].join('\n');
+}
+
+export function inventoryActionNarrationPacket(result, action) {
+    if (action === 'equip') {
+        return [
+            'PRIVATE EQUIPMENT RESULT — do not recite this heading.',
+            `${result.equipped.owner === 'qtik' ? "Q'tik" : 'Tansy'} ` +
+                `equipped ${result.equipped.name}.`,
+            ...(result.replaced?.name
+                ? [`Replaced ${result.replaced.name}; it is now in Bag Reserves.`]
+                : []),
+            'The engine has already applied the equipment and stat changes. ' +
+                'Describe the change naturally; do not apply it again.'
+        ].join('\n');
+    }
+
+    return [
+        'PRIVATE CONSUMABLE RESULT — do not recite this heading.',
+        `${result.itemName} was used on ` +
+            `${result.recipient === 'qtik' ? "Q'tik" : 'Tansy'}.`,
+        `Actual HP restored: ${result.healing}.`,
+        `Bottles remaining: ${result.stockAfter}.`,
+        'The bottle and healing have already been applied. ' +
+            'Describe the use naturally; do not consume or heal again.'
+    ].join('\n');
+}
+
+export function innRestNarrationPacket(result) {
+    const recovery = result.restRecovery;
+    if (!recovery) return null;
+
+    const healedParts = [];
+    if (recovery.qtikHealed > 0) {
+        healedParts.push(
+            `Q'tik (+${recovery.qtikHealed} HP, now ${recovery.qtikHp}/${recovery.qtikMaxHp})`
+        );
+    }
+    if (recovery.tansyHealed > 0) {
+        healedParts.push(
+            `Tansy (+${recovery.tansyHealed} HP, now ${recovery.tansyHp}/${recovery.tansyMaxHp})`
+        );
+    }
+
+    return [
+        'PRIVATE INN REST RESULT — do not recite this heading.',
+        `The crew rented ${recovery.roomLabel} (${result.receipt.cost}s total spent at the inn).`,
+        healedParts.length
+            ? `Resting for at least two in-world hours (a nap or overnight sleep) restored full HP: ${healedParts.join('; ')}.`
+            : 'Both protagonists were already at full HP.',
+        'The silver deduction and full-HP recovery are already applied to saved state; portray the rest naturally.'
+    ].join('\n');
+}
+
+export function questDiscoveryContextPacket(quest, state) {
+    if (
+        quest?.status !== 'in_progress' ||
+        quest.objectiveResolution
+    ) {
+        return null;
+    }
+
+    const discovery = quest.discoveries?.find(
+        item => item.id === quest.currentGate?.requiredDiscoveryId
+    );
+
+    if (!discovery || discovery.state === 'acquired') return null;
+
+    const similarQuestsElsewhere = (state.quests?.accepted || [])
+        .filter(other =>
+            other.id !== quest.id &&
+            other.status === 'in_progress' &&
+            other.archetype?.id === quest.archetype?.id &&
+            other.destinationId !== quest.destinationId
+        );
+
+    const stageHasObstacleLock =
+        quest.currentGate?.decisive === true ||
+        quest.currentGate?.stage === 'find_access';
+
+    const lines = [
+        '* **QUEST OBJECTIVE HERE — portray this in the current scene.**',
+        `* **This site belongs to quest:** ${quest.id}.`,
+        `* **Objective:** ${quest.currentGate.objective}`,
+        `* **Established subject:** ${discovery.name}.`,
+        `* **Where:** ${discovery.hidingPlace}.`,
+        `* **Saved state:** ${discovery.state}.`,
+        ...(similarQuestsElsewhere.length
+            ? [
+                '* **Separate accepted work:** Other quests of this type ' +
+                    'have their own saved destination and discovery. Even if ' +
+                    'its objectives sound identical only one quest is completed. ' +
+                    'Do not narrate both as finished or report the other ' +
+                    'quest’s discovery ID here.'
+            ]
+            : []),
+        '* **Do now:** Describe the current site and give the crew ' +
+            'a clear, in-world opportunity to interact with the ' +
+            'established subject at its authored location.',
+        '* **Stop before success:** Arrival alone does not perform the ' +
+          'required action, acquire the object, complete the gate, or ' +
+          'award rewards. Leave the next action to the player.',
+        `* **Required action:** ${
+            discovery.requiredAction || 'expose the object'
+        }.`,
+        `* **Significance once found:** ${discovery.significance}`,
+        ...(stageHasObstacleLock
+            ? [
+                '* **Lock the obstacle in <template> (once per gate):** ' +
+                    'If no <template> exists yet in chat locking this gate’s ' +
+                    'obstacle, write one now recording: (1) the concrete ' +
+                    'physical, mechanical, or social snag standing in the way, ' +
+                    '(2) the clear warning sign (telegraph) and what goes wrong ' +
+                    'if the crew rushes or uses an ill-suited method, and ' +
+                    '(3) what condition solves it (keep solutions open to any ' +
+                    'clever use of powers, gear, or mundane work—never require ' +
+                    'one secret password). If a <template> for this gate ' +
+                    'already exists, enforce it strictly; do not soften or rewrite it.',
+                '* **Goal vs. method:** If the player states a desired outcome ' +
+                    'without a workable method (e.g. "we clear it out of the way"), ' +
+                    'narrate them starting the attempt, hitting the locked snag, ' +
+                    'and stopping on that concrete resistance so they must decide how to tackle it.',
+                '* **Telegraph before break:** If the crew tries a risky or ' +
+                    'mismatched approach, show the clear warning sign once ' +
+                    '(e.g. metal groaning before shearing, footing slipping) and ' +
+                    'pause so they can back off or pivot. Only if they push past ' +
+                    'the warning, enforce the failure mode. If they then invent ' +
+                    'a genuinely clever way to improvise past the setback, let ' +
+                    'them try it; if the objective is ruined or abandoned, ' +
+                    'withhold <AETHERMOOR:FOUND>.'
+            ]
+            : []),
+        '* **Report only what happens in the scene:** Do not emit a ' +
+          'discovery tag merely because this context appeared or the ' +
+          'player stated a desired outcome. Judge what their actions ' +
+          'actually accomplish.',
+        ...(quest.structureV2?.family === 'rescue_person' &&
+            quest.currentGate?.decisive === true
+            ? [
+                '* **FINDING IS NOT COMPLETION:** Once the missing person ' +
+                    'is found, do NOT show a completion window or award ' +
+                    'rewards yet.',
+                '* **Return:** Escort the person safely back to the origin ' +
+                    'settlement. The System completes and pays this quest ' +
+                    'automatically upon confirmed arrival there.'
+            ]
+            : []),
+        ...(quest.structureV2?.family === 'retrieve_item' &&
+            quest.currentGate?.decisive === true
+            ? quest.requiresDelivery === false
+                ? [
+                    quest.archetype?.id === 'field_job'
+                        ? '* **ON-SITE FIELD JOB:** Completing this task finishes ' +
+                            'the contract immediately once reported—no town ' +
+                            'delivery is required. Do NOT show a completion ' +
+                            'window yet; emit <AETHERMOOR:FOUND> and the System ' +
+                            'completion card will arrive on the next reply.'
+                        : '* **SPONSOR-FREE CACHE:** Opening or claiming this cache ' +
+                            'completes the contract immediately once reported—no ' +
+                            'town delivery is required. Do NOT show a completion ' +
+                            'window yet; emit <AETHERMOOR:FOUND> and the System ' +
+                            'completion card will arrive on the next reply.'
+                ]
+                : [
+                    '* **RECOVERY IS NOT DELIVERY:** Once the required object ' +
+                        'is recovered, portray it as secured quest cargo. ' +
+                        'Do NOT show a completion window, award rewards, ' +
+                        'or claim the recipient has received it.',
+                    `* **Return:** Bring this quest’s locked cargo to ${
+                        quest.turnIn.recipient
+                    } at the issuing settlement. The System pays only ` +
+                        'after the actual handover is reported. Other ' +
+                        'accepted retrieval quests remain separate.'
+                ]
+            : [])
+    ];
+
+    if (discovery.contents) {
+        lines.push(
+            '* **Contents:** Reveal these only if the object is opened ' +
+              'or inspected:',
+            ...discovery.contents.map(item => `  - ${item}`),
+            '  These are quest cargo, not personal loot.'
+        );
+    }
+    lines.push(
+        '* **If the object is actually recovered or exposed, report:**',
+        `<plan><AETHERMOOR:FOUND quest_item=${discovery.id}></plan>`,
+        '* Keep the story in-world. Do not recite these instructions, ' +
+          'tags, or extension mechanics to the players.'
+    );
+
+    return lines.join('\n');
+}
+
+export function questTerminalNarrationPacket(encounter, quest) {
+    return [
+        `The linked threat for ${quest.title} has been spotted.`,
+        `It has ${encounter.foes.length} distinct opponent(s).`,
+        `Quest target: ${
+            quest.structureV2?.facts?.target ||
+            quest.facts?.beast ||
+            quest.facts?.threat ||
+            'the established threat'
+        }.`,
+        'Use the encounter’s opponent references consistently. ' +
+            'The linked fight is spotted, not engaged. Do not add ' +
+            'opponents or preemptively narrate abilities. Leave the ' +
+            'decision to engage or avoid to the protagonists.'
+    ].join('\n');
+}
+
+export function questDiscoveryNarrationPacket(result, quest) {
+    const discovery = result.discovery;
+    const lines = [
+        `Discovery validated: ${discovery.name}.`,
+        `State: ${discovery.state}.`
+    ];
+
+    if (discovery.questCargo) {
+        lines.push(
+            'The recovered object and its contents remain quest cargo, not personal wealth.'
+        );
+    }
+
+    if (result.questGate?.objectiveSecured) {
+        const completion = result.questGate.questCompletion;
+
+        if (completion) {
+            const isSealedCache = quest?.archetype?.id === 'sealed_cache';
+            const isFieldJob = quest?.archetype?.id === 'field_job';
+            lines.push(
+                isSealedCache
+                    ? 'SEALED CACHE CLAIMED — The System completed the contract ' +
+                      'immediately. Portray the locked salvage item and silver below ' +
+                      'as physically resting inside the opened cache (while the System ' +
+                      'chimes XP and Rep). Display this exact System completion HTML ' +
+                      'card verbatim (visible to Q’tik and Tansy):'
+                    : isFieldJob
+                        ? 'FIELD JOB COMPLETED — The System validated the on-site task ' +
+                          'and completed the contract immediately. Display this exact ' +
+                          'System completion HTML card verbatim (visible to Q’tik and Tansy):'
+                        : 'The System validated this quest’s final objective and completed ' +
+                          'the contract. Display this exact System completion HTML card ' +
+                          'verbatim (visible to Q’tik and Tansy):',
+                contractCompleteCardHtml({
+                    title: completion.title || quest?.title || 'Contract',
+                    rank: completion.rank || quest?.rank || null,
+                    rewards: completion.rewards,
+                    isMsq: quest?.isMsq === true
+                }),
+                ...xpProgressNarrationLines(
+                    result.state?.crew,
+                    completion.levelUps || []
+                ),
+                'Rewards are already applied to saved state; do not add extra loot or coin.'
+            );
+        } else {
+            lines.push(
+                quest?.structureV2?.family === 'retrieve_item'
+                    ? 'The required item is secured as quest cargo. Return ' +
+                      'to the locked recipient; no quest rewards have ' +
+                      'been paid and no completion window appeared.'
+                    : 'The missing person has been found or freed; bring them ' +
+                      'safely to the origin settlement before the System ' +
+                      'completes the quest.'
+            );
+        }
+    } else if (result.questGate?.next) {
+        lines.push(
+            `Gate ${result.questGate.completed.step} completed.`,
+            `Next objective: ${result.questGate.next.objective}`
+        );
+
+        if (result.questGate.linkedEncounter) {
+            lines.push(
+                'That next objective has revealed its linked threat. ' +
+                'The encounter is spotted, not engaged; the crew must choose how to respond.'
+            );
+        }
+    }
+
+    return lines.join('\n');
+}
+
+export function questDeliveryNarrationPacket(
+    result,
+    quest,
+    { preHandover = false } = {}
+) {
+    const rewards = result.rewards || {
+        xp: 0,
+        silver: 0,
+        repSteps: 0,
+        loot: []
+    };
+
+    const timingLines = preHandover
+        ? [
+            'If the crew has not handed over the cargo yet, portray them ' +
+                'delivering it to the recipient in this reply, then display ' +
+                'the System cards above immediately after the handover.',
+            'If the handover was already portrayed in the previous reply, ' +
+                'continue from it naturally without staging a second delivery.'
+        ]
+        : [
+            'In the next reply, continue from the already-described handover ' +
+                'and report these exact rewards naturally.',
+            'This retrieval quest has locked turn-in cargo: it was handed ' +
+                'over in the previous reply. Do not stage a second delivery.'
+        ];
+
+    return [
+        'AUTHORITATIVE QUEST COMPLETION CONTRACT — use these values exactly.',
+        `Quest completed: ${quest.title}.`,
+        `Handover recipient: ${quest.turnIn?.recipient || quest.facts?.sponsor || quest.town}.`,
+        'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy):',
+        contractCompleteCardHtml({
+            title: quest.title,
+            rank: quest.rank,
+            rewards,
+            isMsq: quest.isMsq === true
+        }),
+        ...xpProgressNarrationLines(
+            result.state?.crew,
+            result.levelUps || []
+        ),
+        ...timingLines,
+        'The System, not the recipient, supplied the rewards after that handover.',
+        'Do not calculate, alter, repeat, or grant any additional rewards.',
+        'Do not mention software, extensions, protocol tags, or reward administration in story prose.'
+    ].join('\n');
+}
+
+export function questActionNarrationPacket(result, questAction) {
+    const quest = result.quest;
+
+    if (questAction === 'accept') {
+        return [
+            `The crew accepted the quest offer: ${quest.title}.`,
+            `The quest has ${quest.gates} gate(s).`,
+            `The payout is ${quest.payout.xp} XP and ` +
+                `${quest.payout.silver} silver, plus ` +
+                `${quest.payout.repSteps} reputation step(s).`,
+            `The offered salvage is ${quest.salvage.name} ` +
+                `(${quest.salvage.rarity}).`,
+            quest.pitch || 'The accepted request is now active.',
+            ...publicQuestFactLines(quest),
+            `The current gate is ${quest.currentGate.mode}: ` +
+                `${quest.currentGate.objective}`,
+            'Do not reveal coreTruth or change established quest facts.'
+        ].join('\n');
+    }
+
+    if (questAction === 'decline') {
+        return [
+            `The crew declined the quest offer: ${quest.title}.`,
+            'No quest rewards were paid and no objective was completed.',
+            'The crew remains free to pursue other leads or explore.'
+        ].join('\n');
+    }
+
+    if (questAction === 'cancel') {
+        return [
+            `The crew cancelled the active quest: ${quest.title}.`,
+            'No quest rewards or reputation were granted.',
+            'The quest was not completed and remains recorded in the quest history.'
+        ].join('\n');
+    }
+
+    if (questAction === 'fail') {
+        return [
+            `The crew failed the active quest: ${quest.title}.`,
+            'No quest rewards, salvage, or reputation were granted.',
+            quest.isMsq === true
+                ? 'This Main Story chapter failed forward—the regional story ' +
+                  'continues with the worse fallout from this setback.'
+                : 'The quest is closed as failed. The crew is free to pursue other plans.'
+        ].join('\n');
+    }
+
+    if (questAction === 'complete') {
+        const rewards = result.rewards;
+
+        return [
+            `System contract completed: ${quest.title}.`,
+            quest.structureV2?.family === 'rescue_person'
+                ? `${quest.facts.person} reached the origin settlement safely.`
+                : 'The final field objective was validated.',
+            'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not ordinary NPCs):',
+            contractCompleteCardHtml({
+                title: quest.title,
+                rank: quest.rank,
+                rewards,
+                isMsq: quest.isMsq === true
+            }),
+            ...xpProgressNarrationLines(
+                result.state?.crew,
+                result.levelUps || []
+            ),
+            'NPC reactions may be narrated separately. No NPC handover ' +
+                'or additional reward is required.'
+        ].join('\n');
+    }
+
+    return null;
+}
+
+export function avoidEncounterNarrationPacket(encounter) {
+    return [
+        `The crew chose to avoid spotted encounter ${encounter.id}.`,
+        'Combat did not begin. No combat rewards were earned.',
+        'Narrate the crew leaving or bypassing the group in a way consistent with the user’s stated approach. Do not claim the enemies were defeated.'
+    ].join('\n');
+}
+
+export function combatNarrationPacket(result, actions) {
+    if (actions?.flee === true) {
+        return [
+            'COMBAT ESCAPE RESULT — narrate naturally.',
+            result.flee?.success
+                ? (result.death
+                    ? 'The surviving crew member escaped.'
+                    : 'The crew escaped the encounter.')
+                : 'Escape failed; one enemy response was resolved.',
+            ...(result.death
+                ? [
+                    `Death XP penalty for this encounter: ` +
+                        `${result.death.xpLost}.`,
+                    result.death.totalDefeat
+                        ? 'Both protagonists fell and respawned at the ' +
+                            'zone’s primary settlement.'
+                        : result.death.respawned
+                            ? 'The fallen protagonist respawned at the ' +
+                                'stone when the survivor escaped. The ' +
+                                'survivor did not respawn.'
+                            : 'One protagonist remains at 0 HP; the ' +
+                                'survivor may try to flee again.'
+                ]
+                : []),
+            'No combat rewards were granted for fleeing.'
+        ].join('\n');
+    }
+
+    const qtikActions = {
+        fire_melee: 'Fire Melee',
+        bodyguard: 'Bodyguard',
+        stun: 'Stun',
+        ice_patch: 'Ice Patch',
+        frost_stomp: 'Frost Stomp',
+        drink: 'Drink'
+    };
+
+    const tansyActions = {
+        visor: 'Visor',
+        vitals: 'Vitals',
+        overrun: 'Overrun',
+        recall: 'Recall',
+        surge: 'Surge',
+        drink: 'Drink',
+        raise_shadow: 'Raise Shadow',
+        unfuse_shadow: 'Unfuse Shadow'
+    };
+
+    const roster = result.summary?.encounter?.foes || [];
+    const foeNames = new Map(
+        roster.map((foe, index) => [
+            foe.id,
+            narrativeFoeLabel(foe, index)
+        ])
+    );
+    const foeName = id => foeNames.get(id) || id;
+    const qtikLabel =
+        (qtikActions[actions?.qtik] || actions?.qtik || 'an action') +
+        (actions?.qtik === 'drink' && result.itemUse?.qtik?.itemName
+            ? ` (${result.itemUse.qtik.itemName})`
+            : '');
+    const shadowActionName =
+        (actions?.tansy === 'raise_shadow' || actions?.tansy === 'unfuse_shadow') && actions?.shadowId
+            ? (SHADOW_TYPE_LABELS[String(actions.shadowId).replace(/^shadow-/, '')] || actions.shadowId)
+            : null;
+    const tansyLabel =
+        (tansyActions[actions?.tansy] || actions?.tansy || 'a command') +
+        (actions?.tansy === 'drink' && result.itemUse?.tansy?.itemName
+            ? ` (${result.itemUse.tansy.itemName})`
+            : shadowActionName
+                ? ` (${shadowActionName})`
+                : '');
+
+    const lines = [
+        'COMBAT SCENE RESULT.',
+        actions?.qtik ? `Q'tik used ${qtikLabel}.` : "Q'tik was down (0 HP) and could not act.",
+        actions?.tansy ? `Tansy used ${tansyLabel}.` : 'Tansy was down (0 HP) and could not act.',
+        'Dramatize these established events as a coherent scene. ' +
+        'Add atmosphere, pacing, dialogue, and physical description, ' +
+        'but do not add attacks, injuries, decisions, enemy behavior, ' +
+        'or outcomes absent from this result.'
+    ];
+
+    if (actions?.target) {
+        lines.push(`The selected target was ${foeName(actions.target)}.`);
+    }
+
+    if (result.death) {
+        lines.push(
+            `${result.death.fallen.map(owner =>
+                owner === 'qtik' ? "Q'tik" : 'Tansy'
+            ).join(' and ')} fell.`,
+            `Shared XP death penalty: ${result.death.xpLost}.`,
+            result.death.respawned
+                ? result.death.totalDefeat
+                    ? 'Both respawned at the zone’s primary settlement. ' +
+                        'The encounter ended without victory rewards.'
+                    : 'The fallen protagonist respawned at the stone ' +
+                        'when combat ended. The survivor did not respawn.'
+                : 'The fallen protagonist remains at 0 HP. Combat is ' +
+                    'still active; the survivor can attempt to flee.'
+        );
+    }
+
+    const narrativeTurn =
+        result.state?.encounter?.narrativeTurns?.at(-1);
+
+    const notableBeats = (narrativeTurn?.exchanges || [])
+        .flatMap(exchange => exchange.events || []);
+
+    if (notableBeats.length > 0) {
+        lines.push(
+            'Established battle beats: ' +
+            notableBeats.join(' ')
+        );
+    }
+
+    const living = (result.summary?.encounter?.foes || [])
+        .filter(foe => foe.hp > 0)
+        .map(foe => foeName(foe.id));
+
+    if (result.rewards?.applied) {
+        lines.push(
+            `The encounter was cleared. Rewards applied: ` +
+            `${result.rewards.xp} XP and ${result.rewards.silver} silver.`
+        );
+        if ((result.rewards.loot || []).length > 0) {
+            lines.push(
+                'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy but not to ordinary NPCs):',
+                acquiredItemsCardHtml(result.rewards.loot)
+            );
+        }
+
+        if (
+            result.rewards.packDrop?.result ===
+            'diegetic_quest_breadcrumb'
+        ) {
+            lines.push(
+                'The cleared pack left a visible quest breadcrumb.',
+                `Breadcrumb reference: ${
+                    result.rewards.packDrop.breadcrumbId
+                }.`,
+                'Give it a modest, setting-fitting physical form. ' +
+                    'Do not invent its eventual quest, sponsor, objective, ' +
+                    'destination, or reward.',
+                'Finding it is not the decision to pursue it. Leave ' +
+                    'that choice to the protagonists.'
+            );
+        }
+        lines.push(
+            ...xpProgressNarrationLines(
+                result.state?.crew,
+                result.levelUps || []
+            )
+        );
+
+        if (result.shadowImprints?.imprints?.length > 0) {
+            lines.push(
+                'SHADOW IMPRINTS DETECTED — display this exact class HTML card verbatim, separate from the victory/loot cards (visible only to Tansy and Q’tik; leave binding or dismissing to the player):',
+                shadowImprintsCardHtml(result.shadowImprints)
+            );
+        }
+    } else if (result.packCleared) {
+        lines.push(
+            'The encounter was cleared; no rewards were applied.'
+        );
+    } else if (!result.death) {
+        lines.push(
+            living.length
+                ? `Enemies still standing: ${living.join(', ')}.`
+                : 'No enemies remain standing.'
+        );
+    }
+
+    if (result.summary) {
+        lines.push(
+            `After the fight: Q'tik ` +
+                `${result.summary.qtikHp}/${result.summary.qtikMaxHp} HP; ` +
+                `Tansy ${result.summary.tansyHp}/` +
+                `${result.summary.tansyMaxHp} HP.`
+        );
+    }
+
+    for (const questGate of result.questGates ||
+        (result.questGate ? [result.questGate] : [])) {
+        lines.push(
+            `Quest gate ${questGate.completed.step} completed` +
+                (
+                    questGate.questId
+                        ? ` for quest ${questGate.questId}`
+                        : ''
+                ) +
+                '.',
+            questGate.next
+                ? `Next objective: ${questGate.next.objective}`
+                : questGate.questCompletion
+                    ? 'The System completed this quest and applied its rewards.'
+                    : 'The missing person is free; bring them safely to the origin settlement.'
+        );
+
+        if (questGate.questCompletion) {
+            const rewards = questGate.questCompletion.rewards;
+            const completedQuest = findSavedQuest(result.state, questGate.questId);
+            lines.push(
+                'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not ordinary NPCs):',
+                contractCompleteCardHtml({
+                    title: completedQuest?.title || 'Contract',
+                    rank: completedQuest?.rank || null,
+                    rewards,
+                    isMsq: completedQuest?.isMsq === true
+                })
+            );
+        }
+    }
+
+    lines.push(
+        'Use natural story language. Do not mention extension internals, ' +
+        'numeric travel counters, per-exchange HP bookkeeping, or this result packet.'
+    );
+
+    return lines.join('\n');
+}
+
+export function combatRecapPrompt(receipt) {
+    const lines = [
+        'Please narrate the completed fight as a concise, cinematic scene.',
+        'Use only the actions and events listed below. Do not add attacks, injuries, enemy behavior, decisions, or outcomes.',
+        'Combat rewards have already been applied. Present them as the aftermath; do not invent a search or claim that rewards still need to be collected.',
+        ''
+    ];
+
+    for (const turn of receipt.narrativeTurns || []) {
+        lines.push(
+            turn.actions?.flee === true
+                ? `Turn ${turn.turn}: The crew attempted to flee, but failed.`
+                : `Turn ${turn.turn}: Q'tik chose ${turn.actions.qtik}; ` +
+                    `Tansy chose ${turn.actions.tansy}.` +
+                    (turn.actions.target
+                        ? ` Their selected target was ${turn.actions.target}.`
+                        : '')
+        );
+
+        for (const exchange of turn.exchanges || []) {
+            for (const event of exchange.events || []) {
+                lines.push(`- ${event}`);
+            }
+        }
+    }
+
+    lines.push(
+        '',
+        `Result: victory. ${receipt.xp} XP and ${receipt.silver} silver were received.`
+    );
+
+    if ((receipt.loot || []).length > 0) {
+        lines.push(
+            'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy but not ordinary NPCs):',
+            acquiredItemsCardHtml(receipt.loot)
+        );
+    }
+
+    if (
+        receipt.packDrop?.result ===
+        'diegetic_quest_breadcrumb'
+    ) {
+        if (receipt.packDrop.breadcrumbId) {
+            lines.push(
+                'The cleared pack left a visible quest breadcrumb.',
+                `Breadcrumb reference: ${receipt.packDrop.breadcrumbId}.`,
+                'Give it a modest, setting-fitting physical form. ' +
+                    'Do not invent its eventual quest, sponsor, objective, ' +
+                    'destination, or reward.',
+                'Finding it is not the decision to pursue it. Leave ' +
+                    'that choice to the protagonists.'
+            );
+        } else {
+            lines.push('A quest breadcrumb was found.');
+        }
+    }
+
+    if (receipt.xpProgress) {
+        lines.push(
+            ...xpProgressNarrationLines(
+                receipt.xpProgress,
+                receipt.levelUps || []
+            )
+        );
+    } else {
+        for (const levelUp of receipt.levelUps || []) {
+            lines.push(`The crew reached level ${levelUp.level}.`);
+        }
+    }
+
+    if (receipt.death) {
+        const fallenNames = (receipt.death.fallen || [])
+            .map(owner => (owner === 'qtik' ? "Q'tik" : 'Tansy'))
+            .join(' and ');
+
+        lines.push(
+            `${fallenNames} fell during the fight (${receipt.death.xpLost} XP death penalty applied) ` +
+                'and respawned at the stone once the fight ended.'
+        );
+    }
+
+    if (receipt.postFightHp) {
+        lines.push(
+            `After the fight: Q'tik ${receipt.postFightHp.qtik}/` +
+                `${receipt.postFightHp.qtikMax} HP; ` +
+                `Tansy ${receipt.postFightHp.tansy}/` +
+                `${receipt.postFightHp.tansyMax} HP.`
+        );
+    }
+
+    if (receipt.shadowImprints?.imprints?.length > 0) {
+        lines.push(
+            'SHADOW IMPRINTS DETECTED — display this exact class HTML card verbatim, separate from the victory/loot cards (visible only to Tansy and Q’tik; leave binding or dismissing to the player):',
+            shadowImprintsCardHtml(receipt.shadowImprints)
+        );
+    }
+
+    if (receipt.questGate) {
+        const questGate = receipt.questGate;
+        lines.push(
+            `Quest gate ${questGate.completed.step} completed` +
+                (questGate.questId
+                    ? ` for quest ${questGate.questId}`
+                    : '') +
+                '.',
+            questGate.next
+                ? `Next objective: ${questGate.next.objective}`
+                : questGate.questCompletion
+                    ? 'The System completed this quest and applied its rewards.'
+                    : 'The missing person is free; bring them safely to the origin settlement.'
+        );
+
+        if (questGate.questCompletion) {
+            const rewards = questGate.questCompletion.rewards;
+            lines.push(
+                'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not to ordinary NPCs):',
+                contractCompleteCardHtml({
+                    title: questGate.questCompletion.title || 'Contract',
+                    rank: questGate.questCompletion.rank || null,
+                    rewards,
+                    isMsq: questGate.questCompletion.isMsq === true
+                })
+            );
+        }
+    }
+
+    return lines.join('\n');
+}
+
+export function onwardRoadsContextPacket(state) {
+    const currentZone = state.world?.zones?.[state.zone];
+    const nextZone = state.world?.zones?.[state.zone + 1];
+    const options = currentZone?.onwardOptions;
+
+    if (!Array.isArray(options) || options.length === 0 || nextZone?.visited === true) {
+        return null;
+    }
+
+    const anyUnnamed = options.some(o => !o.regionName || !o.settlementName);
+
+    return [
+        `Roads out of ${zoneDisplayName(state, state.zone)} (optional flavor for Immortal/traveler chatter or if the crew asks` +
+            (anyUnnamed ? '; unnamed routes are named via STOCK_NAMES' : '') +
+            '):',
+        ...options.map(option => {
+            const namedPlace = option.regionName && option.settlementName
+                ? ` — ${option.regionName} / ${option.settlementName}`
+                : option.regionName
+                    ? ` — ${option.regionName}`
+                    : '';
+            return (
+                `- ${option.direction}${namedPlace} (${option.geographyLabel} · ${option.flavorLabel}): ` +
+                `${option.rumor}` +
+                (option.transitBridge ? ` Via ${option.transitBridge}.` : '')
+            );
+        })
+    ].join('\n');
+}
+
+export function settlementWorkContextPacket(state, settlement) {
+    const pendingRumorContact = Object.values(
+        state.socialOpportunities?.contacts || {}
+    ).find(contact =>
+        contact.settlementId === settlement.id &&
+        contact.result === 'rumor' &&
+        contact.pendingRumor
+    );
+
+    if (pendingRumorContact) {
+        const rumor = pendingRumorContact.pendingRumor;
+        return [
+            `LOCAL RUMOR HEARD — ${settlement.label}.`,
+            `Rumor: ${rumor.claim}`,
+            `Destination mentioned: ${rumor.placeLabel}.`,
+            'Weave this local rumor naturally into tavern chatter, overheard ' +
+                'gossip, or an NPC remark in this reply, dressed to fit the ' +
+                'settlement and regional flavor.',
+            'Whether the claim is true has NOT been established. Do not ' +
+                'invent a quest, encounter, or reward—no paid job offer is ' +
+                'saved for this reply.'
+        ].join('\n');
+    }
+
+    const pending = Object.values(
+        state.socialOpportunities?.contacts || {}
+    ).find(contact =>
+        contact.settlementId === settlement.id &&
+        contact.result === 'offer' &&
+        contact.pendingQuest
+    );
+
+    if (!pending) {
+        return `${settlement.label}: No local work offer is saved for this reply. ` +
+            'If asked for jobs, NPCs have no paid openings or leads to recommend right now.';
+    }
+
+    const quest = pending.pendingQuest;
+    const zoneFlavor = state.world?.zones?.[state.zone]?.flavor;
+    const flavorHint = zoneFlavor?.label
+        ? `${zoneFlavor.label} (${zoneFlavor.hook})`
+        : 'the current settlement';
+
+    return [
+        `* **QUEST FOUND!** A quest from The System must appear in this reply.`,
+        `Local concern: ${quest.pitch}`,
+        ...publicQuestFactLines(quest),
+        ...sidequestSpineGuidance(quest, state),
+        `CREATIVE FREEDOM: Treat the concern and facts above as a loose ` +
+            `mechanical skeleton. Dress the sponsor, target, site, and motive ` +
+            `using ${settlement.label}'s active NPCs, factions, tensions, and ` +
+            `regional flavor: ${flavorHint}. Keep the mechanical scope intact ` +
+            `(do not add extra gates, encounters, or rewards).`,
+        `System offer: ${quest.title}.`,
+        `First objective: ${quest.currentGate.objective}`,
+        `System rewards on completion: ${quest.payout.xp} XP, ` +
+            `${quest.payout.silver} silver, ` +
+            `${quest.payout.repSteps} reputation step(s), and ` +
+            `${quest.salvage.name} (${quest.salvage.rarity}).`,
+        '**Follow these steps in order — do not skip the story beat:**',
+        '1. FIRST, establish why THIS quest appears NOW. Show a ' +
+            'specific in-world request, remark, need, notice, or clue ' +
+            'that makes the quest above apparent to Q’tik and Tansy. ' +
+            'Do this on the page before mentioning its System window.',
+        '   If another quest in the current scene sounds similar, ' +
+            'explicitly make this offer legible as additional work. ' +
+            'The same NPC, conversation, or clue may reveal both quests; but they ' +
+            'may not share a destination or be gathered on the same trip. ' +
+            'Do not silently treat a second System window as the first ' +
+            'quest repeating, or skip its in-world reason.',
+        '   Fit the reason to the established scene and the saved ' +
+            'concern. Do not invent a new mandatory meeting, ' +
+            'different objective, extra quantity, or separate journey.',
+        '2. THEN display this exact System offer HTML card verbatim to ' +
+            'Q’tik and Tansy (ordinary NPCs cannot see it; do not accept it for the crew):',
+        contractOfferedCardHtml(quest),
+        '3. Immediately write a concise and thematic <template> ' +
+            'recording this quest, objective, and rewards.',
+        'The System offers and pays this quest, NOT the affected local ' +
+            'party. Do not invent another objective, encounter, or reward.'
+    ].join('\n');
+}
+
+export function zoneSpineRequestPacket(state, targetZone) {
+    const zoneRecord = state.world?.zones?.[targetZone];
+    const flavor = zoneRecord?.flavor;
+    const isCurrentZone = targetZone === state.zone;
+
+    return [
+        'PRIVATE ZONE SPINE REQUEST — do not recite or discuss in prose.',
+        isCurrentZone
+            ? `Establish the compact regional story spine for ${zoneDisplayName(state, targetZone)} ` +
+              `(build naturally on any tensions, factions, or NPCs already established in chat).`
+            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). ` +
+              'Pre-generate its compact regional story spine before arrival.',
+        ...(flavor
+            ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
+            : []),
+        'Return ONE JSON object inside <plan> using this exact tag:',
+        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the open local conflict or pressure locals talk about","hiddenTruth":"One sentence describing the deeper secret or real driver behind it (kept private until later chapters)","keyFactions":["Faction 1","Faction 2"],"bossConcept":"Short concept for the region's climactic Zone Boss (person, construct, or creature)"}</AETHERMOOR:ZONE_SPINE>`,
+        'Keep stakes grounded and regional (town-level prize, turf war, failing Imperial infrastructure, or local menace—not world-ending). ' +
+            'Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
+    ].join('\n');
+}
+
+export function stockNamingRequestPacket(state, targetZone, missingNamingEntries) {
+    const zoneRecord = state.world?.zones?.[targetZone];
+    const flavor = zoneRecord?.flavor;
+
+    return [
+        'PRIVATE COSMETIC STOCK NAMING REQUEST.',
+        `Region: ${zoneDisplayName(state, targetZone)}.`,
+        `Geography: ${zoneRecord.geography.description}.`,
+        ...(flavor
+            ? [
+                `Regional Flavor: ${flavor.label} — ${flavor.hook}`,
+                ...(flavor.splinterVariant
+                    ? [
+                        'SPLINTER VARIANT: This flavor appeared earlier' +
+                            (flavor.previousRegionName
+                                ? ` in ${flavor.previousRegionName}`
+                                : '') +
+                            '. Give the region, settlement, and gear a distinct splinter twist.'
+                    ]
+                    : [])
+            ]
+            : []),
+        'In this reply, return one JSON object containing ' +
+            'exactly these keys and fictional item names:',
+        ...missingNamingEntries.map(entry =>
+            `- ${entry.key}: ${entry.description}`
+        ),
+        'Put it inside this exact form in <plan>:',
+        `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>{"key":"cosmetic name"}</AETHERMOOR:STOCK_NAMES>`,
+        'Replace the example JSON with ALL requested ' +
+            'keys. Use the keys exactly. Give each item ' +
+            'a distinct, evocative, locally grounded name ' +
+            '(vary materials, craft styles, and motifs—do ' +
+            'not repeat the same material prefix across ' +
+            'every item). Names are cosmetic only: no ' +
+            'numbers, HP, prices, tiers, stats, or ' +
+            'mechanical claims.',
+        'Do not recite this request or delay the ' +
+            'ordinary scene to discuss naming.'
+    ].join('\n');
+}

@@ -1802,10 +1802,10 @@ export function combatNarrationPacket(result, actions) {
 
     if (result.summary) {
         lines.push(
-            `After the fight: Q'tik ` +
-                `${result.summary.qtikHp}/${result.summary.qtikMaxHp} HP; ` +
-                `Tansy ${result.summary.tansyHp}/` +
-                `${result.summary.tansyMaxHp} HP.`
+            `After the fight: <span style="color:#4ade80;">Q'tik HP: ` +
+                `${result.summary.qtikHp}/${result.summary.qtikMaxHp}</span>; ` +
+                `<span style="color:#c084fc;">Tansy Shadow-Veil: ${result.summary.tansyHp}/` +
+                `${result.summary.tansyMaxHp}</span>.`
         );
     }
 
@@ -1932,10 +1932,10 @@ export function combatRecapPrompt(receipt) {
 
     if (receipt.postFightHp) {
         lines.push(
-            `After the fight: Q'tik ${receipt.postFightHp.qtik}/` +
-                `${receipt.postFightHp.qtikMax} HP; ` +
-                `Tansy ${receipt.postFightHp.tansy}/` +
-                `${receipt.postFightHp.tansyMax} HP.`
+            `After the fight: <span style="color:#4ade80;">Q'tik HP: ${receipt.postFightHp.qtik}/` +
+                `${receipt.postFightHp.qtikMax}</span>; ` +
+                `<span style="color:#c084fc;">Tansy Shadow-Veil: ${receipt.postFightHp.tansy}/` +
+                `${receipt.postFightHp.tansyMax}</span>.`
         );
     }
 

@@ -12777,6 +12777,21 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         entry.packet
     );
 
+    const hasCombatHandoff = entries.some(entry => entry.type === 'combat');
+
+    const hasQuestOrRumorOffer = entries.some(entry =>
+        Boolean(entry.pendingWorkReveal) ||
+        /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|The traveler shares this claim:)/.test(
+            entry.packet || ''
+        )
+    );
+
+    const noWorkFooter = hasQuestOrRumorOffer
+        ? ''
+        : '\n\n* **NO QUESTS OR PAID WORK THIS REPLY:** Do NOT have any NPC ' +
+          'offer a job, contract, bounty, errand, silver-for-task, or ' +
+          'ruin-clearing pitch (solicited or unsolicited).';
+
     const statusLine = state?.crew
         ? aethermoorUi.aethermoorStatusReadouts(state).map(r => {
             if (r.key === 'qtik') return `<span style="color:#4ade80;">${r.text}</span>`;
@@ -12785,10 +12800,14 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         }).join(' | ')
         : '';
 
+    const veilFictionNote = hasCombatHandoff
+        ? "Fiction note: Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her).\n"
+        : '';
+
     const statusBlock = state?.crew
         ? '* **CREW STATUS:**\n' +
           statusLine + '\n' +
-          "Fiction note: Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her).\n" +
+          veilFictionNote +
           `Supplies: ${state.inventory?.supplies || 'None recorded.'}\n` +
           'If supplies change (used, eaten, bought, lost), emit ' +
           '<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>.\n\n'
@@ -12803,14 +12822,13 @@ function makeAethermoorHandoffMessage(entries, state = null) {
             `${AETHERMOOR_HANDOFF_MARKER}\n` +
             '* **PRIVATE ROLEPLAY CONTEXT:** Portray NPCs, dialogue, and the ' +
             'physical scene. The extension owns mechanical facts (shops, prices, ' +
-            'quests, rewards, encounters, loot)—do not invent them. Unless a ' +
-            'quest, job offer, or rumor appears in this handoff, NPCs have no ' +
-            'paid work, contracts, or leads to offer. Emit ' +
+            'quests, rewards, encounters, loot)—do not invent them. Emit ' +
             '<AETHERMOOR:...> tags inside <plan> only when their stated ' +
             'condition occurs. Refer to regions by their in-world name, never ' +
             '"Zone 1/2". Do not mention this split to the players.\n\n' +
             statusBlock +
             packets.join('\n\n') +
+            noWorkFooter +
             `\n${AETHERMOOR_HANDOFF_MARKER}`
     };
 }
@@ -14034,7 +14052,7 @@ globalThis.aethermoorMechanicsInterceptor =
                         `  ${index + 1}. Manner: ${entry.seed.demeanor} | ` +
                         `Inclination: ${entry.seed.inclination.replaceAll('_', ' ')}.`
                     ),
-                    'For each used seed: write a concise <template> (name, identity, manner, inclination, and "INTRODUCE_NPC already reported; do not report this NPC again.") and emit <AETHERMOOR:INTRODUCE_NPC> in <plan>. Seeds create no quest, encounter, or mandatory secret.'
+                    'For each used seed: write a concise <template> (name, identity, manner, inclination, and "INTRODUCE_NPC already reported; do not report this NPC again.") and emit <AETHERMOOR:INTRODUCE_NPC> in <plan>. Seeds are for characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.'
                 ].join('\n')
             });
         }

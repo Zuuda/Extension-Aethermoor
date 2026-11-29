@@ -12790,11 +12790,6 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
 }
 
 function makeAethermoorHandoffMessage(entries, state = null) {
-    const packets = entries.map(entry =>
-        `* **${entry.type.toUpperCase()}:**\n` +
-        entry.packet
-    );
-
     const hasCombatHandoff = entries.some(entry => entry.type === 'combat');
 
     const hasQuestOrRumorOffer = entries.some(entry =>
@@ -12804,32 +12799,93 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         )
     );
 
-    const noWorkFooter = hasQuestOrRumorOffer
-        ? ''
-        : '\n\n* **NO QUESTS OR PAID WORK THIS REPLY:** Do NOT have any NPC ' +
-          'offer a job, contract, bounty, errand, silver-for-task, or ' +
-          'ruin-clearing pitch (solicited or unsolicited).';
+    const activeTypes = new Set([
+        'combat',
+        'discovery',
+        'rumor_arrival',
+        'achievement'
+    ]);
+    const directiveTypes = new Set([
+        'quest_context',
+        'quest_delivery_context',
+        'instance_theme_request',
+        'instance_identity',
+        'breadcrumb_context',
+        'cosmetic_naming',
+        'zone_spine_request',
+        'shop_briefing'
+    ]);
 
-    const statusLine = state?.crew
-        ? aethermoorUi.aethermoorStatusReadouts(state).map(r => {
+    const activeEntries = [];
+    const directiveEntries = [];
+    const backgroundEntries = [];
+
+    for (const entry of entries) {
+        if (activeTypes.has(entry.type) || entry.pendingWorkReveal) {
+            activeEntries.push(entry);
+        } else if (directiveTypes.has(entry.type)) {
+            directiveEntries.push(entry);
+        } else {
+            backgroundEntries.push(entry);
+        }
+    }
+
+    const formatEntry = entry =>
+        `### ${entry.type.toUpperCase()}\n${entry.packet}`;
+
+    const sections = [
+        '## PRIVATE ROLEPLAY CONTEXT\n' +
+        '- **Ownership:** You portray NPCs, dialogue, and the physical scene. The extension owns all mechanical facts (shops, prices, quests, rewards, encounters, loot)—never invent them.\n' +
+        '- **System Rewards Only:** The System—NEVER an NPC—generates and pays quest XP, silver, Rep, and Salvage items. NPCs cannot see System cards and must never promise, mention, or offer System silver or Salvage items as payment (even if an item’s name fits their trade).\n' +
+        '- **Protocol & Naming:** Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs. Refer to regions by their in-world name, never "Zone 1/2". Never mention this split to the players.'
+    ];
+
+    if (state?.crew) {
+        const statusLine = aethermoorUi.aethermoorStatusReadouts(state).map(r => {
             if (r.key === 'qtik') return `<span style="color:#4ade80;">${r.text}</span>`;
             if (r.key === 'tansy') return `<span style="color:#c084fc;">${r.text}</span>`;
             return r.text;
-        }).join(' | ')
-        : '';
+        }).join(' | ');
 
-    const veilFictionNote = hasCombatHandoff
-        ? "Fiction note: Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her).\n"
-        : '';
+        const statusLines = [
+            '## CREW STATUS',
+            statusLine,
+            ...(hasCombatHandoff
+                ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her)."]
+                : []),
+            `**Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change—used, eaten, bought, lost—emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
+        ];
+        sections.push(statusLines.join('\n'));
+    }
 
-    const statusBlock = state?.crew
-        ? '* **CREW STATUS:**\n' +
-          statusLine + '\n' +
-          veilFictionNote +
-          `Supplies: ${state.inventory?.supplies || 'None recorded.'}\n` +
-          'If supplies change (used, eaten, bought, lost), emit ' +
-          '<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>.\n\n'
-        : '';
+    if (activeEntries.length > 0) {
+        sections.push(
+            '## ACTIVE EVENTS (RESOLVE IN THIS REPLY)\n\n' +
+            activeEntries.map(formatEntry).join('\n\n---\n\n')
+        );
+    }
+
+    if (directiveEntries.length > 0) {
+        sections.push(
+            '## SCENE DIRECTIVES\n\n' +
+            directiveEntries.map(formatEntry).join('\n\n')
+        );
+    }
+
+    const backgroundBlocks = backgroundEntries.map(formatEntry);
+    if (!hasQuestOrRumorOffer) {
+        backgroundBlocks.push(
+            '### NO QUESTS OR PAID WORK THIS REPLY\n' +
+            'Do NOT have any NPC offer a job, contract, bounty, errand, silver-for-task, or ruin-clearing pitch (solicited or unsolicited).'
+        );
+    }
+
+    if (backgroundBlocks.length > 0) {
+        sections.push(
+            '## BACKGROUND TOOLS & GUARDRAILS\n\n' +
+            backgroundBlocks.join('\n\n')
+        );
+    }
 
     return {
         is_user: false,
@@ -12838,15 +12894,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         send_date: Date.now(),
         mes:
             `${AETHERMOOR_HANDOFF_MARKER}\n` +
-            '* **PRIVATE ROLEPLAY CONTEXT:** Portray NPCs, dialogue, and the ' +
-            'physical scene. The extension owns mechanical facts (shops, prices, ' +
-            'quests, rewards, encounters, loot)—do not invent them. Emit ' +
-            '<AETHERMOOR:...> tags inside <plan> only when their stated ' +
-            'condition occurs. Refer to regions by their in-world name, never ' +
-            '"Zone 1/2". Do not mention this split to the players.\n\n' +
-            statusBlock +
-            packets.join('\n\n') +
-            noWorkFooter +
+            sections.join('\n\n---\n\n') +
             `\n${AETHERMOOR_HANDOFF_MARKER}`
     };
 }

@@ -1,0 +1,558 @@
+/*
+ * Static campaign catalogs for Aethermoor.
+ * Pure data only — no runtime state, RNG, or imports from other modules.
+ */
+
+export const ZONE_NAMES = {
+    1: 'Thornhaven Valley'
+};
+
+export const WORLD_SCHEMA_VERSION = 1;
+export const WORLD_FLAVOR_COOLDOWN = 6;
+
+/*
+ * Profiles describe traversable geographic regions. Terrain flows
+ * gradually along `next` edges without immediately backtracking.
+ */
+export const WORLD_GEOGRAPHY = {
+    valley: { label: 'river valley', next: ['marsh_edge', 'rising_hills'] },
+    marsh_edge: { label: 'marsh outskirts', next: ['marsh', 'valley'] },
+    marsh: { label: 'deep marsh', next: ['karst', 'marsh_edge'] },
+    karst: { label: 'karst caverns', next: ['hills'] },
+    hills: { label: 'open hills', next: ['rising_hills', 'valley', 'coastal_uplands'] },
+    rising_hills: { label: 'rising uplands', next: ['mountain'] },
+    mountain: { label: 'mountain slopes below the snowline', next: ['snowline'] },
+    snowline: { label: 'mountain snowline', next: ['high_mountain', 'descending_mountain'] },
+    high_mountain: { label: 'high snowy mountains', next: ['descending_mountain'] },
+    descending_mountain: { label: 'descending mountain valleys', next: ['coastal_uplands', 'valley'] },
+    coastal_uplands: { label: 'uplands overlooking the coast', next: ['coast'] },
+    coast: { label: 'coastal shores and tidal inlets', next: ['ocean', 'coastal_uplands'] },
+    ocean: { label: 'ocean crossings and inhabited sea routes', next: ['floating_city', 'archipelago'] },
+    floating_city: { label: 'floating-city waters', next: ['archipelago', 'underwater'] },
+    underwater: { label: 'inhabited underwater passages', next: ['archipelago'] },
+    archipelago: { label: 'island chains', next: ['far_coast', 'ocean'] },
+    far_coast: { label: 'shores of another landmass', next: ['valley', 'hills', 'marsh_edge'] }
+};
+
+/*
+ * Pre-Calamity Flavor Deck. Every locale bends to the same broken-empire
+ * spine so special flavors feel native to Aethermoor. Unchosen Crossroads
+ * options never burn cooldown; cooldown and visit counts increment only
+ * on actual arrival. Manual Swerve overrides both terrain and cooldown.
+ */
+export const WORLD_FLAVORS = {
+    frontier: {
+        id: 'frontier',
+        label: 'Post-Calamity Frontier',
+        hook: 'Settlers eking out a living inside half-understood Imperial bones—farming around dead conduits and salvaging what they cannot repair.',
+        rumor: 'Ordinary frontier trade road; steady salvage, grounded locals, and a clean stretch to push onward.',
+        terrains: Object.keys(WORLD_GEOGRAPHY)
+    },
+    aether_body_arts: {
+        id: 'aether_body_arts',
+        label: 'Aether Body-Arts Sect',
+        hook: 'Monastic lineages preserving Pre-Calamity kinetic and aether body-arts; draws Immortals prodding the System for martial classes.',
+        rumor: 'Travelers mention austere cliffside lineages training in old Imperial body-arts, packed with martial-minded Immortals.',
+        terrains: ['hills', 'rising_hills', 'mountain', 'snowline', 'high_mountain', 'floating_city', 'archipelago']
+    },
+    foundry_city: {
+        id: 'foundry_city',
+        label: 'Reverse-Engineered Foundry-City',
+        hook: 'Artificer guilds built over an intact Imperial manufactory, running aether-steam engines and clockwork workshops.',
+        rumor: 'Caravans talk of coal-and-aether smoke rising from guilds that actually got an old Imperial manufactory running again.',
+        terrains: ['valley', 'karst', 'hills', 'rising_hills', 'mountain', 'descending_mountain', 'coast']
+    },
+    aether_rail: {
+        id: 'aether_rail',
+        label: 'Aether-Rail Junction',
+        hook: 'A bustling frontier boomtown built around a still-running Pre-Calamity freight line; caravans, surveyors, and train-guards.',
+        rumor: 'Teamsters say an intact Imperial freight rail still hums along that stretch, drawing merchants and rail-guards.',
+        terrains: ['valley', 'marsh_edge', 'hills', 'rising_hills', 'descending_mountain', 'coastal_uplands']
+    },
+    proving_grounds: {
+        id: 'proving_grounds',
+        label: 'Imperial Proving Grounds',
+        hook: 'An intact Imperial garrison-colosseum where combat-obsessed Immortals grind duels, tournaments, and prestige classes.',
+        rumor: 'Immortals are heading that way in droves for an old Imperial arena where duelists test builds and hunt combat classes.',
+        terrains: ['valley', 'hills', 'rising_hills', 'descending_mountain', 'floating_city', 'far_coast']
+    },
+    customs_bazaar: {
+        id: 'customs_bazaar',
+        label: 'Gilded Customs-Bazaar',
+        hook: 'A neutral smuggling and auction metropolis built inside a colossal Imperial trade-vault; packed with brokers and guilds.',
+        rumor: 'Merchants whisper about a massive free-trade vault ahead where anything salvaged from the old empire can be bought or fenced.',
+        terrains: ['valley', 'coast', 'ocean', 'floating_city', 'archipelago', 'far_coast']
+    },
+    forge_caldera: {
+        id: 'forge_caldera',
+        label: 'Ashen Forge-Caldera',
+        hook: 'Imperial thermal heat-sinks tapped into active volcanic or deep-earth vents, now worked by stubborn smith-clans.',
+        rumor: 'Miners speak of steaming geothermal vents tapped by old Imperial heat-sinks, where smith-clans hammer heavy metal.',
+        terrains: ['karst', 'rising_hills', 'mountain', 'snowline', 'high_mountain', 'descending_mountain']
+    },
+    sky_arcology: {
+        id: 'sky_arcology',
+        label: 'Unfallen Sky-Arcology',
+        hook: 'An Imperial lift-engine citadel that never dropped, now overgrown into terraced wind-gardens and glider docks.',
+        rumor: 'Scouts swear an old Imperial sky-citadel still floats above that route, reachable by lift-towers or an intact Transit Arch.',
+        transitBridge: 'a working Pre-Calamity lift-tower or intact Transit Arch',
+        terrains: ['mountain', 'high_mountain', 'coastal_uplands', 'coast', 'ocean', 'floating_city', 'archipelago']
+    },
+    harvest_conservatory: {
+        id: 'harvest_conservatory',
+        label: 'Aether-Harvest Conservatory',
+        hook: 'Working Imperial weather-spires keeping an impossible terraced orchard and valley in eternal mild bloom.',
+        rumor: 'Peddlers carry out-of-season fruit from terraced orchards kept warm year-round by humming Imperial weather-spires.',
+        terrains: ['valley', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast']
+    },
+    sunken_aqueduct: {
+        id: 'sunken_aqueduct',
+        label: 'Sunken Aqueduct Metropolis',
+        hook: 'Half-drowned Pre-Calamity viaduct city where scavengers, merchants, and boat-guilds live on the upper arches.',
+        rumor: 'Boatmen talk of a flooded Imperial viaduct city ahead where whole neighborhoods cling to the dry upper arches.',
+        terrains: ['marsh_edge', 'marsh', 'coast', 'ocean', 'archipelago', 'far_coast']
+    },
+    glass_dome_deepway: {
+        id: 'glass_dome_deepway',
+        label: 'Glass-Dome Deepway',
+        hook: 'Intact pressurized Imperial transit-domes beneath the water or deep karst, tended by locals who adapted to the dark.',
+        rumor: 'Salvagers mention glowing Imperial transit-domes sealed beneath the depths, entered through an old sea-lock or Transit Arch.',
+        transitBridge: 'a pressurized Pre-Calamity sea-lock or intact Transit Arch',
+        terrains: ['karst', 'coast', 'ocean', 'floating_city', 'underwater']
+    },
+    bone_shipyard: {
+        id: 'bone_shipyard',
+        label: 'Leviathan Bone-Shipyard',
+        hook: 'A rugged salvage port built around the half-dismantled hull of a colossal Pre-Calamity dreadnought or sky-barge.',
+        rumor: 'Shipwrights are stripping ribs off a beached Imperial dreadnought down that way—loud, rough, and crawling with salvagers.',
+        terrains: ['marsh_edge', 'coast', 'ocean', 'archipelago', 'far_coast']
+    },
+    dead_megalopolis: {
+        id: 'dead_megalopolis',
+        label: 'Dead-Empire Megalopolis',
+        hook: 'Towering, hollow Pre-Calamity skyline where scavenger-clans camp in the lobbies and Immortals raid the upper floors.',
+        rumor: 'Treasure-hunters say an intact dead-empire skyline rises beyond the next ridge, full of hollow towers and deep salvage.',
+        terrains: ['valley', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast']
+    },
+    witnesses_enclave: {
+        id: 'witnesses_enclave',
+        label: "The Witnesses' Enclave",
+        hook: 'Long-lived or adapted peoples who actually remember what the Calamity broke—hoarding intact archives and guarding sealed vaults.',
+        rumor: 'Old-timers speak of a guarded enclave ahead held by folk who still remember the Calamity and keep the old archives locked tight.',
+        terrains: ['valley', 'marsh', 'karst', 'high_mountain', 'underwater', 'archipelago']
+    },
+    mana_blight_basin: {
+        id: 'mana_blight_basin',
+        label: 'Quarantined Mana-Blight Basin',
+        hook: 'A cracked Imperial reactor leaking mutated ecology and lucrative, dangerous anomalies; attracts weird class-hunters.',
+        rumor: 'Wardens warn of a warped basin ahead where a cracked Imperial core twisted the wildlife—dangerous, weird, and lucrative.',
+        terrains: ['marsh_edge', 'marsh', 'karst', 'snowline', 'underwater', 'far_coast']
+    },
+    flesh_sculptors_spire: {
+        id: 'flesh_sculptors_spire',
+        label: "Flesh-Sculptors' Spire",
+        hook: 'Still-functioning Imperial medical and chimera labs run by eccentric healers, alchemists, and body-modders.',
+        rumor: 'Rumors point to an old Imperial apothecary spire ahead where eccentric alchemists and body-modders trade strange tonics.',
+        terrains: ['marsh', 'karst', 'mountain', 'coastal_uplands', 'underwater']
+    },
+    chronos_observatory: {
+        id: 'chronos_observatory',
+        label: 'Chronos-Observatory Citadel',
+        hook: 'An intact Imperial star-chart and weather observatory where time and light feel slightly off; a magnet for scholar Immortals.',
+        rumor: 'Scholars are trekking toward a gleaming Imperial observatory ahead where the clocks run strange and old star-charts still turn.',
+        terrains: ['mountain', 'snowline', 'high_mountain', 'floating_city', 'underwater']
+    }
+};
+
+export const WORLD_ZONE_OVERRIDES = {
+    1: {
+        profile: 'valley',
+        flavorId: 'frontier',
+        regionName: 'Thornhaven Valley',
+        settlementName: 'Thornhaven',
+        settlementNameEstablished: true
+    }
+};
+
+export const ONWARD_DIRECTIONS = ['East', 'North', 'Northeast', 'West', 'Northwest'];
+
+export const KEYSTONE_TRINKETS = {
+    tansy: [
+        {
+            id: 'keen_edge',
+            name: 'Executioner’s Fang',
+            summary: 'Ex1: bonus single-target strike (spills overkill)'
+        },
+        {
+            id: 'ember_burst',
+            name: 'Ember Burst Charm',
+            summary: 'Ex1: AoE fire blast hitting all living foes'
+        },
+        {
+            id: 'siphon_fang',
+            name: 'Siphon Fang',
+            summary: 'Ex1: bonus strike + heals Tansy'
+        },
+        {
+            id: 'sundering_charm',
+            name: 'Sundering Charm',
+            summary: 'Ex1: light strike + shreds target DEF for the turn'
+        }
+    ],
+    qtik: [
+        {
+            id: 'thorns_ward',
+            name: 'Thorns Ward',
+            summary: '1/turn: reflects DEF-scaled damage on first frontline hit'
+        },
+        {
+            id: 'bastion_seal',
+            name: 'Bastion Seal',
+            summary: '1/turn: absorbs flat damage from first frontline hit'
+        },
+        {
+            id: 'rime_pulse',
+            name: 'Rime Pulse',
+            summary: '1/turn: chills all living foes when an enemy misses'
+        }
+    ]
+};
+
+const achDef = (id, title, requirement, blurb, bonus, chain) =>
+    ({ id, ...(chain ? { chain } : {}), title, requirement, blurb, bonus });
+
+export const AETHERMOOR_ACHIEVEMENTS = [
+    // Combat & Escalation
+    achDef('first_blood', 'First Blood', 'Defeat your first foe.', 'Every legend starts with somebody swinging first. Mostly you.', { hp: 5 }, 'kills'),
+    achDef('kills_10', 'Field Clearing', 'Defeat 10 foes.', 'Ten down and the local wildlife is already rethinking its life choices.', { atk: 1 }, 'kills'),
+    achDef('kills_50', 'Seasoned Blades', 'Defeat 50 foes.', 'Fifty fights later, you have stopped counting bruises and started counting silver.', { hp: 10 }, 'kills'),
+    achDef('kills_100', 'Centurion', 'Defeat 100 foes.', 'One hundred hostiles cleared. The regional ecology sends its regards.', { atk: 2 }, 'kills'),
+    achDef('elite_1', 'Apex Hunter', 'Defeat your first Elite.', 'Bigger, meaner, and still folded in half.', { atk: 1 }, 'elites'),
+    achDef('elite_5', 'Giant Killer', 'Defeat 5 Elites.', 'Regional terrors are starting to look like walking loot bags.', { hp: 10, atk: 1 }, 'elites'),
+    achDef('sovereign_down', 'Sovereign Down', 'Defeat your first Zone Boss.', 'You knocked the biggest piece off the board and kept walking.', { hp: 15, atk: 2 }),
+    achDef('untouchable', 'Untouchable', 'Win a fight taking 0 total HP damage.', 'Not a scratch, not a scuff, not even a dry-cleaning bill.', { def: 1 }),
+    achDef('punching_up', 'Punching Up', 'Defeat a foe 5+ levels above your crew level.', 'Recommended level brackets are more of a polite suggestion.', { atk: 1 }, 'punch_up'),
+    achDef('severe_disparity', 'Severe Disparity', 'Defeat a foe 10+ levels above your crew level.', 'The System flagged this fight as ill-advised. You won anyway.', { atk: 2, luk: 1 }, 'punch_up'),
+
+    // Daredevil / Risky
+    achDef('by_a_hair', 'By a Hair', 'Win a fight with Q’tik or Tansy surviving at 15% HP or less.', 'Walked away on fumes, stubbornness, and pure spite.', { hp: 15, luk: 1 }),
+    achDef('dry_powder', 'Dry Powder', 'Defeat an Elite or Boss without using any potions or tonics.', 'Saved the good bottles for a real emergency. Again.', { hp: 10, def: 1 }),
+    achDef('no_one_left_behind', 'No One Left Behind', 'Win a fight on the same exchange a companion hits 0 HP.', 'Cut it so close the Respawn Stone barely had time to warm up.', { hp: 15 }),
+    achDef('iron_stomach', 'Iron Stomach', 'Use 4 potions on one character in a single fight and win.', 'At this point you are more river-reed tonic than person.', { hp: 10 }),
+    achDef('tactical_withdrawal', 'Tactical Withdrawal', 'Successfully flee from an encounter.', 'Running away is just advancing in a more survivable direction.', { luk: 1 }),
+    achDef('clean_getaway', 'Clean Getaway', 'Successfully flee after a companion hits 0 HP.', 'Live to argue about whose fault that was.', { luk: 1 }),
+    achDef('stonebound', 'Stonebound', 'Experience your first Respawn Stone return.', 'Welcome to immortality. The gravel tastes terrible.', { hp: 10 }),
+
+    // Levels (10 through 100)
+    ...[10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(lvl =>
+        achDef(`level_${lvl}`, `Tier Mark: Level ${lvl}`, `Reach Level ${lvl}.`, `Level ${lvl} reached. The frontier is starting to look a little smaller.`, { hp: 5, atk: 1 }, 'level')
+    ),
+
+    // Exploration, Caches, Chests, Instances, Rumors
+    achDef('zone_2', 'Beyond the Palisade', 'Cross into a new region beyond Thornhaven.', 'Out of the cradle and onto the real road.', { hp: 5 }, 'zone'),
+    achDef('zone_5', 'Long Road', 'Reach a Zone 5 region.', 'Five regions deep and your boots are still holding together.', { hp: 10 }, 'zone'),
+    achDef('zone_10', 'Deep Frontier', 'Reach a Zone 10 region.', 'Far past the starter corridors where the tourists turn back.', { hp: 15, def: 1 }, 'zone'),
+    achDef('cache_1', 'Sharp Nose', 'Find your first Hidden Cache.', 'Somebody hid that well. Just not well enough.', { luk: 1 }, 'caches'),
+    achDef('cache_10', 'Scavenger’s Eye', 'Find 10 Hidden Caches.', 'Ten hidden stashes liberated from ditches, stumps, and loose stones.', { hp: 5, luk: 1 }, 'caches'),
+    achDef('cache_50', 'Stashed Away', 'Find 50 Hidden Caches.', 'At this point the continent is basically your personal pantry.', { hp: 10, luk: 1 }, 'caches'),
+    achDef('cache_100', 'Nothing Stays Hidden', 'Find 100 Hidden Caches.', 'A hundred secret caches found. Nothing stays buried for long around you.', { hp: 15, luk: 2 }, 'caches'),
+    achDef('chest_1', 'First Latch', 'Open your first Instance Chest.', 'Nothing beats the sound of a rusty lid finally giving way.', { luk: 1 }, 'chests'),
+    achDef('chest_10', 'Vault Cracker', 'Open 10 Instance Chests.', 'Ten sealed vaults cracked open and emptied to the floorboards.', { hp: 5, luk: 1 }, 'chests'),
+    achDef('chest_50', 'Hoard Breaker', 'Open 50 Instance Chests.', 'Pre-Calamity locks are practically popping open out of politeness.', { hp: 10, luk: 1 }, 'chests'),
+    achDef('chest_100', 'Master of Locks', 'Open 100 Instance Chests.', 'One hundred chests looted. If it has a hinge, it belongs to you.', { hp: 15, luk: 2 }, 'chests'),
+    achDef('instance_1', 'Into the Dark', 'Enter your first Instance.', 'Wet stone, bad smells, and terrible lighting—must be loot inside.', { hp: 5 }, 'instances'),
+    achDef('instance_10', 'Delver', 'Enter 10 distinct Instances.', 'Ten basements, vaults, and ruins explored without losing your nerve.', { hp: 10 }, 'instances'),
+    achDef('instance_50', 'Dungeon Regular', 'Enter 50 distinct Instances.', 'You spend more time under hills than most moles.', { hp: 10, def: 1 }, 'instances'),
+    achDef('instance_100', 'Underworld Tourist', 'Enter 100 distinct Instances.', 'A hundred ruined doors kicked open across the continent.', { hp: 15, def: 2 }, 'instances'),
+    achDef('site_cleared', 'Site Cleared', 'Completely exhaust your first Instance.', 'Every corner checked, every threat down, nothing left breathing.', { hp: 10 }),
+    achDef('off_the_charts', 'Off the Charts', 'Discover a rare Hidden Instance.', 'Not on any road map, and all the better for it.', { luk: 1 }),
+    achDef('rumor_1', 'Chasing Whispers', 'Investigate your first traveler rumor.', 'Could be treasure, could be nonsense. Only one way to find out.', { hp: 5 }, 'rumors'),
+    achDef('rumor_10', 'Rumor Mill', 'Investigate 10 traveler rumors.', 'Ten roadside tips followed to the bitter—or shiny—end.', { luk: 1 }, 'rumors'),
+    achDef('rumor_50', 'Trail Hound', 'Investigate 50 traveler rumors.', 'If somebody whispers about lights in a ditch, you are already walking.', { hp: 10, luk: 1 }, 'rumors'),
+    achDef('rumor_100', 'Every Tavern’s Story', 'Investigate 100 traveler rumors.', 'A hundred rumors chased down. Half the gossip is about you now.', { hp: 15, luk: 2 }, 'rumors'),
+
+    // Contracts & Standing
+    achDef('humble_start', 'Humble Start', 'Complete your first Rank F contract.', 'Everyone starts with somebody’s chores. Silver still spends.', { hp: 5 }, 'quest_rank'),
+    achDef('rank_d', 'Moving Up', 'Complete a Rank D contract.', 'Past the errand work and into jobs with actual teeth.', { atk: 1 }, 'quest_rank'),
+    achDef('rank_c', 'Serious Work', 'Complete a Rank C contract.', 'When a town has a real problem, they stop calling rookies.', { hp: 10, atk: 1 }, 'quest_rank'),
+    achDef('rank_b', 'High Priority', 'Complete a Rank B contract.', 'Region-scale trouble handled without breaking stride.', { hp: 15, atk: 2 }, 'quest_rank'),
+    achDef('quest_1', 'First Contract', 'Complete your first contract.', 'Congratulations! You fulfilled your first contract—here is to a hundred more!', { hp: 5 }, 'quests'),
+    achDef('quest_5', 'Reliable Hands', 'Complete 5 contracts.', 'Five jobs done right. Word travels fast in small towns.', { hp: 10 }, 'quests'),
+    achDef('quest_20', 'Veteran Contractors', 'Complete 20 contracts.', 'You have left a trail of people who know your name—and owe you a drink.', { atk: 1, luk: 1 }, 'quests'),
+    achDef('rep_known', 'Familiar Faces', 'Reach Known standing in any settlement.', 'The innkeeper remembers your order before you sit down.', { hp: 5 }, 'reputation'),
+    achDef('rep_respected', 'Well Regarded', 'Reach Well Respected standing in any settlement.', 'Doors open faster when locals trust your boots.', { hp: 10 }, 'reputation'),
+    achDef('rep_renowned', 'Local Legend', 'Reach Renowned standing in any settlement.', 'Your names are going to outlive the tavern roof.', { hp: 15, luk: 1 }, 'reputation'),
+
+    // Gear & Economy
+    achDef('proper_kit', 'Proper Kit', 'Equip your first Uncommon item.', 'Goodbye starter scraps, hello real metalwork.', { atk: 1 }, 'gear_rarity'),
+    achDef('fine_workmanship', 'Fine Workmanship', 'Equip your first Rare item.', 'Blue-grade steel with the weight to prove it.', { hp: 10, atk: 1 }, 'gear_rarity'),
+    achDef('relic_grade', 'Relic-Grade', 'Equip your first Epic item.', 'The kind of salvage that makes Immortals stare in the tavern.', { hp: 15, atk: 2 }, 'gear_rarity'),
+    achDef('full_kit_tansy', 'Dressed for Trouble', 'Equip gear in all 9 of Tansy’s slots.', 'Not a single bare slot left—pocketed, laced, and ready to stab.', { tansyHp: 10, luk: 1 }),
+    achDef('full_kit_qtik', 'Decked Out', 'Equip gear in all 4 of Q’tik’s accessory slots.', 'Rings, cuffs, and amulet all humming in sync.', { qtikHp: 10, def: 1 }),
+    achDef('full_kit_crew', 'Fully Outfitted', 'Equip gear in every slot across both Tansy and Q’tik.', 'Thirteen slots filled. You finally look like proper adventurers.', { hp: 15, atk: 1, def: 1 }),
+    achDef('all_common_gear', 'Humble Uniform', 'Fill all 13 crew gear slots wearing only Common items.', 'Nothing flashy, just honest iron from head to toe.', { hp: 10, luk: 1 }),
+    achDef('all_uncommon_gear', 'Green Machine', 'Fill all 13 crew gear slots wearing only Uncommon items.', 'Every single slot gleaming Uncommon—pure dedication to the grind.', { hp: 15, atk: 1, def: 1 }),
+    achDef('field_medicine', 'Field Medicine', 'Use your first healing potion or tonic.', 'Turns out medicine works better when you actually drink it.', { hp: 5 }),
+    achDef('curio_broker', 'Curio Broker', 'Sell 5 salvaged curios.', 'One dead empire’s trash is your smoked-trout budget.', { luk: 1 }),
+    achDef('whale_bait', 'Whale Bait', 'Trigger a Whale Collector Buyout on the Aether-Net.', 'Somewhere out there, a rich Immortal just overpaid wildly.', { luk: 1 }),
+    achDef('mob_silver_100', 'Coin From Carnage', 'Earn 100 cumulative silver from defeating mobs.', 'A hundred silver pried straight off hostile hides.', { atk: 1 }, 'mob_silver'),
+    achDef('mob_silver_500', 'Blood Money', 'Earn 500 cumulative silver from defeating mobs.', 'Five hundred silver earned the loud, violent way.', { hp: 10 }, 'mob_silver'),
+    achDef('mob_silver_1000', 'Monster Payroll', 'Earn 1,000 cumulative silver from defeating mobs.', 'A thousand silver in combat salvage. The wilderness is paying your rent.', { hp: 15, atk: 1 }, 'mob_silver'),
+    achDef('shop_silver_100', 'Counter Regular', 'Earn 100 cumulative silver selling items at shops.', 'The local pawnbroker already has the scales ready when you walk in.', { luk: 1 }, 'shop_silver'),
+    achDef('shop_silver_500', 'Pawn Baron', 'Earn 500 cumulative silver selling items at shops.', 'Five hundred silver across the counter without blinking.', { hp: 10 }, 'shop_silver'),
+    achDef('shop_silver_1000', 'Liquidator', 'Earn 1,000 cumulative silver selling items at shops.', 'A thousand silver moved in local trade. Every merchant knows your pockets.', { hp: 10, luk: 1 }, 'shop_silver'),
+    achDef('trade_silver_100', 'Aether-Net Debut', 'Earn 100 cumulative silver from the Aether-Net Trade-Stream.', 'First hundred silver off the market board. Welcome to the hustle.', { luk: 1 }, 'trade_silver'),
+    achDef('trade_silver_500', 'Stream Hustler', 'Earn 500 cumulative silver from the Aether-Net Trade-Stream.', 'Five hundred silver from Immortals who hate farming their own gear.', { hp: 10 }, 'trade_silver'),
+    achDef('trade_silver_1000', 'Market Shark', 'Earn 1,000 cumulative silver from the Aether-Net Trade-Stream.', 'A thousand silver off the Trade-Stream. Certified loot tycoons.', { hp: 10, luk: 2 }, 'trade_silver'),
+
+    // Keystone Trinkets & Combat Synergies
+    achDef('trinket_first', 'First Keystone', 'Equip your first Keystone Trinket.', 'A little Pre-Calamity engineering goes a long way when the dice turn sour.', { luk: 1 }, 'trinkets'),
+    achDef('trinket_pair', 'Synchronized Pair', 'Equip a Keystone Trinket on both Tansy and Q’tik at the same time.', 'Necklace humming, amulet glowing—now you are fighting with both hands.', { hp: 10, luk: 1 }, 'trinkets'),
+    achDef('trinket_collector', 'Keystone Collector', 'Equip 4 distinct Keystone Trinkets over the campaign.', 'Four different charms field-tested. You are building a proper kit.', { hp: 10, luk: 1 }, 'trinkets'),
+    achDef('trinket_reliquary', 'Full Reliquary', 'Equip all 7 distinct Keystone Trinkets over the campaign.', 'Every charm in the deck worn and field-tested. Nothing left on the shelf.', { hp: 15, atk: 1, def: 1, luk: 1 }, 'trinkets'),
+    achDef('trinket_epic', 'Sovereign’s Charm', 'Equip an Epic Keystone Trinket.', 'Pried off a regional terror and still humming with Imperial charge.', { hp: 10, atk: 1 }),
+    achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat a foe using Q’tik’s Thorns Ward or Rime Pulse.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
+    achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming frontline hit to 0 damage with Bastion Seal.', 'The shield-charm flared, the blow bounced off, and Q’tik did not even blink.', { qtikHp: 10, def: 1 }),
+    achDef('trinket_flash_freeze', 'Flash Freeze', 'Trigger Rime Pulse on the same turn Q’tik uses Ice Patch.', 'Slippery floor, frozen air, miserable enemies.', { hp: 5, def: 1 }),
+    achDef('trinket_collateral', 'Collateral Spill', 'Kill a foe on Exchange 1 via Executioner’s Fang overkill spill.', 'One clean strike, two problems solved.', { atk: 1 }),
+    achDef('trinket_crowd_control', 'Crowd Control', 'Hit 4 living foes at once with Ember Burst Charm.', 'Nothing clears a crowded room like an Imperial fire-charm.', { atk: 1 }),
+    achDef('trinket_blood_price', 'Blood Price', 'Heal a wounded Tansy with Siphon Fang and win the fight.', 'Borrowing a little vitality straight out of the opposition.', { tansyHp: 10, luk: 1 }),
+    achDef('trinket_crack_shell', 'Crack the Shell', 'Shred an Elite or Boss’s DEF with Sundering Charm and win the fight.', 'Even thick armor stops looking impressive once the charm bites in.', { atk: 1, luk: 1 })
+];
+
+export const QUEST_ARCHETYPES = [
+    {
+        id: 'missing_person',
+        label: 'Find & Escort',
+        scenarios: [
+            {
+                variantId: 'lost',
+                ranks: ['F', 'E', 'D'],
+                pitch:
+                    'Someone failed to return or is stranded nearby, and ' +
+                    'a local party wants them found and brought back safely.',
+                truth:
+                    'The missing contact is stuck or lying low at a nearby ' +
+                    'sheltered spot and needs an escort back.',
+                facts: {
+                    sponsor: 'a local contact or faction',
+                    person: 'the missing contact',
+                    place: 'the last known location',
+                    evidence: 'signs left along their route',
+                    obstacle: 'the trail becomes difficult to follow'
+                }
+            },
+            {
+                variantId: 'abducted',
+                ranks: ['C', 'B'],
+                pitch:
+                    'A person was taken from a known route. The affected party ' +
+                    'wants the crew to find and recover them.',
+                truth:
+                    'A hostile group is holding the person at a nearby site.',
+                facts: {
+                    sponsor: 'the missing person’s affected party',
+                    person: 'the abducted person',
+                    place: 'the last known location',
+                    evidence: 'signs showing where the person was taken',
+                    obstacle: 'the group holding the person'
+                }
+            }
+        ],
+        gates: []
+    },
+    {
+        id: 'sealed_cache',
+        label: 'Sealed Pre-Calamity Cache',
+        scenarios: [
+            {
+                variantId: 'paymaster_strongbox',
+                ranks: ['E', 'D', 'C', 'B'],
+                pitch:
+                    'An old Imperial tally points to a concealed paymaster ' +
+                    'locker sealed before the Calamity.',
+                truth:
+                    'The strongbox survived intact in a tucked-away recess, ' +
+                    'its latch frozen by centuries of mineral crust.',
+                facts: {
+                    cache: 'the sealed paymaster strongbox',
+                    place: 'the old Imperial recess',
+                    evidence: 'faded Imperial sector markings',
+                    obstacle: 'a corroded bolt-seal hiding the locker'
+                }
+            },
+            {
+                variantId: 'cipher_compartment',
+                ranks: ['E', 'D', 'C', 'B'],
+                pitch:
+                    'A surviving maintenance cipher indicates a hidden ' +
+                    'service compartment built into a nearby Imperial structure.',
+                truth:
+                    'A recessed cache sits behind a false inspection plate ' +
+                    'that opens once its release pin is found.',
+                facts: {
+                    cache: 'the hidden service compartment',
+                    place: 'the marked Imperial structure',
+                    evidence: 'matching alignment marks etched into the stone',
+                    obstacle: 'a recessed release mechanism hidden in the stonework'
+                }
+            },
+            {
+                variantId: 'scout_dead_drop',
+                ranks: ['E', 'D', 'C', 'B'],
+                pitch:
+                    'A salvaged trail-note marks an unclaimed dead-drop left ' +
+                    'behind by an earlier surveyor or delver.',
+                truth:
+                    'The waterproof pack was wedged out of sight and never ' +
+                    'retrieved by whoever cached it.',
+                facts: {
+                    cache: 'the unclaimed dead-drop cache',
+                    place: 'the marked drop site',
+                    evidence: 'a faded scratch-mark left by the previous delver',
+                    obstacle: 'loose rubble and brush concealing the drop'
+                }
+            }
+        ]
+    },
+    {
+        id: 'dormant_hazard',
+        label: 'Dormant Imperial Hazard',
+        scenarios: [
+            {
+                variantId: 'rogue_automaton',
+                ranks: ['E', 'D', 'C', 'B'],
+                pitch:
+                    'An old maintenance log flags an active Pre-Calamity ' +
+                    'defense unit still running its security loop nearby.',
+                truth:
+                    'The leyline-fed constructs never received a shutdown ' +
+                    'order and attack anything entering their patrol zone.',
+                facts: {
+                    site: 'the active Imperial patrol section',
+                    threat: 'the rogue Pre-Calamity constructs',
+                    evidence: 'fresh scrape-marks and faint arcane-copper hum',
+                    obstacle: 'an automated choke-point guarding the sector'
+                }
+            },
+            {
+                variantId: 'breached_seal',
+                ranks: ['E', 'D', 'C', 'B'],
+                pitch:
+                    'A damaged Imperial survey log points to a sister-vault ' +
+                    'whose outer seal collapsed, letting something move inside.',
+                truth:
+                    'Hostile squatters have claimed the breached vault as ' +
+                    'their den.',
+                facts: {
+                    site: 'the breached sister-vault',
+                    threat: 'the vault occupants',
+                    evidence: 'recent tracks passing through the cracked seal',
+                    obstacle: 'a narrow approach watched from inside the breach'
+                }
+            },
+            {
+                variantId: 'leyline_anomaly',
+                ranks: ['D', 'C', 'B'],
+                pitch:
+                    'An Imperial warning slate marks a leaking conduit node ' +
+                    'that has drawn or warped a dangerous local threat.',
+                truth:
+                    'A hostile threat has nested around the leaking aether ' +
+                    'conduit and fiercely defends the ground.',
+                facts: {
+                    site: 'the leaking Imperial conduit node',
+                    threat: 'the conduit-warped threat',
+                    evidence: 'scorched mineral crust and erratic aether static',
+                    obstacle: 'unstable ground around the leaking conduit'
+                }
+            }
+        ]
+    },
+    {
+        id: 'local_bounty',
+        label: 'Clear Threat',
+        scenarios: [
+            {
+                ranks: ['F', 'E', 'D', 'C', 'B'],
+                pitch:
+                    'A hostile threat is causing trouble near the settlement ' +
+                    'and needs to be cleared out.',
+                truth:
+                    'The hostile threat is actively holding the target site.',
+                facts: {
+                    sponsor: 'a local contact or faction',
+                    site: 'the contested site',
+                    threat: 'the hostile threat',
+                    evidence: 'fresh signs of hostile activity',
+                    obstacle: 'hostiles holding the area'
+                }
+            }
+        ]
+    },
+    {
+        id: 'field_job',
+        label: 'Field Job',
+        scenarios: [
+            {
+                ranks: ['F', 'E', 'D', 'C', 'B'],
+                pitch:
+                    'A local contact needs a specific hands-on task, ' +
+                    'inspection, repair, or sabotage completed at a nearby site.',
+                truth:
+                    'The objective can be completed on site once its ' +
+                    'practical obstacle is handled.',
+                facts: {
+                    sponsor: 'a local contact or faction',
+                    task: 'the field objective',
+                    place: 'the target site',
+                    evidence: 'signs pointing to the objective',
+                    obstacle: 'a practical obstacle or complication at the site'
+                }
+            }
+        ]
+    },
+    {
+        id: 'courier_recovery',
+        label: 'Recovery & Handover',
+        scenarios: [
+            {
+                ranks: ['F', 'E', 'D', 'C', 'B'],
+                pitch:
+                    'Something of value is missing, stranded, or held ' +
+                    'elsewhere, and a local party wants it recovered and brought back.',
+                truth:
+                    'The target item is waiting at the recovery site and ' +
+                    'must be brought back to the sponsor.',
+                facts: {
+                    sponsor: 'a local contact or faction',
+                    item: 'the target item or consignment',
+                    place: 'the recovery site',
+                    evidence: 'clues pointing to where it ended up',
+                    obstacle: 'an obstacle keeping the item out of reach'
+                }
+            }
+        ]
+    }
+];
+
+export const QUEST_ARCHETYPES_BY_CHANNEL = {
+    social: new Set([
+        'local_bounty',
+        'field_job',
+        'courier_recovery',
+        'missing_person'
+    ]),
+    overland: new Set([
+        'local_bounty',
+        'field_job',
+        'courier_recovery',
+        'missing_person',
+        'sealed_cache',
+        'dormant_hazard'
+    ]),
+    instance: new Set([
+        'sealed_cache',
+        'dormant_hazard'
+    ])
+};

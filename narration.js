@@ -1038,8 +1038,7 @@ export function sidequestSpineGuidance(quest, state) {
                 `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the aftermath of defeating ${spine.bossConcept} and breaking "${spine.publicTension}" — e.g. cleanup, power-vacuum friction, or weakened remnants among ${spine.keyFactions.join(', ')}.`
             ]
             : [
-                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open tension ("${spine.publicTension}") and active factions (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, pressured workers, or local friction. Do NOT resolve the ' +
-                    'region’s main conflict or expose hidden conspiracies.'
+                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open tension ("${spine.publicTension}") and active factions (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, pressured workers, or local friction. Do NOT resolve the region’s main conflict or expose hidden conspiracies.`
             ];
     }
 

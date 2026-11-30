@@ -11310,6 +11310,80 @@ function resolveNarrativeEncounterRequest(test) {
     };
 }
 
+/*
+ * Out-of-character location sync for fiction desyncs (Debug tool).
+ * Snaps the crew cleanly to a known current-zone place without rolling
+ * travel events or injecting travel narration, while still running
+ * arrival quest gates (e.g. approach, deliveryReady, rescue return).
+ */
+function resolveSyncLocation(test) {
+    assert(
+        test.state && typeof test.state === 'object',
+        'Location sync requires saved state'
+    );
+    assert(
+        typeof test.destinationId === 'string' &&
+        test.destinationId.length > 0,
+        'Location sync requires a destinationId'
+    );
+
+    let state = clone(test.state);
+
+    assert(
+        !state.activeInstanceId,
+        'Leave the instance before syncing location'
+    );
+    assert(
+        !['active', 'spotted'].includes(state.encounter?.status),
+        'Resolve or avoid the current encounter before syncing location'
+    );
+
+    const settlement = Object.values(state.world?.settlements || {}).find(
+        entry => entry.locationId === test.destinationId
+    );
+    const place = state.places?.[test.destinationId] || null;
+
+    assert(
+        place || settlement,
+        `Unknown destination: ${test.destinationId}`
+    );
+
+    const destinationZone = settlement?.zone ?? place.zone;
+    assert(
+        destinationZone === state.zone,
+        'Location sync only supports destinations in the current zone'
+    );
+
+    const alreadyHere =
+        state.currentLocationId === test.destinationId &&
+        !state.currentJourney &&
+        state.currentPosition?.nodeId === test.destinationId;
+
+    assert(!alreadyHere, 'The crew is already at that location');
+
+    state.currentJourney = null;
+    state.trailSign = null;
+
+    const outcome = {
+        ok: true,
+        created: true,
+        action: 'sync_location',
+        destinationId: test.destinationId,
+        destinationLabel: place?.label || settlement?.label || test.destinationId
+    };
+
+    state = applyArrivalLocation(state, test.destinationId, outcome);
+
+    for (const arrivalQuest of questsForArrival(state, test.destinationId)) {
+        state = completeQuestArrivalGate(state, outcome, arrivalQuest.id);
+    }
+
+    return {
+        ...outcome,
+        state
+    };
+}
+
 function resolveBatch(args) {
     assert(
         Array.isArray(args.cases) &&
@@ -11387,6 +11461,9 @@ function resolveBatch(args) {
                     break;
                 case 'travel':
                     result = resolveTravelStep(test);
+                    break;
+                case 'sync_location':
+                    result = resolveSyncLocation(test);
                     break;
                 case 'investigate_sign':
                     result = resolveTrailSignInvestigation(test);
@@ -12510,6 +12587,35 @@ async function runStoredMechanic(args) {
               oneCase?.kind === 'travel' &&
               caseResult.created
                 ? travelNarrationPacket(caseResult)
+
+            : batch &&
+              oneCase?.kind === 'sync_location' &&
+              caseResult.created
+                ? (() => {
+                    const completed = [
+                        ...(caseResult.questCompletions || []),
+                        ...(caseResult.questObjectiveSecuredList || [])
+                            .map(entry => entry.questCompletion)
+                            .filter(Boolean)
+                    ];
+                    if (completed.length === 0) return null;
+                    return completed
+                        .map(entry => {
+                            const doneQuest = findQuestById(nextState, entry.questId);
+                            return doneQuest
+                                ? questActionNarrationPacket(
+                                    {
+                                        rewards: entry.rewards,
+                                        levelUps: entry.levelUps || [],
+                                        quest: doneQuest
+                                    },
+                                    'complete'
+                                )
+                                : null;
+                        })
+                        .filter(Boolean)
+                        .join('\n\n') || null;
+                })()
 
             : null;
 

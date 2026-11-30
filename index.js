@@ -6153,8 +6153,7 @@ function resolveTrailSignInvestigation(test) {
                 delivery
             };
         }
-    }
-
+    
     } else if (event === 'point_of_interest') {
         const percent = roll(state, 4) + 1;
         const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));

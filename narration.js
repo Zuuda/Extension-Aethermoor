@@ -549,22 +549,24 @@ export function chestLootNarrationLines(cache) {
         const curio = cache.curio;
         const interestGuidance = {
             uninterested:
-                'LOCAL BUYER INTEREST (PRIVATE): Uninterested. Ordinary shopkeepers treat it as common junk or clutter and will NOT fawn over it; it is only worth modest pawn value unless the crew specifically hunts down a niche buyer.',
+                'LOCAL BUYER INTEREST (PRIVATE): Ordinary clutter / low appeal. Tradesmen (blacksmiths, herbalists, innkeepers) will NOT buy it—they have no use for random knick-knacks and will wave it off. Only a general pawnbroker, scrap-peddler, or rag-and-bone fence will take it for modest pawn value.',
             practical:
-                'LOCAL BUYER INTEREST (PRIVATE): Practical. A relevant tradesman or pawnbroker recognizes modest workmanship and will buy it without making a fuss.',
+                'LOCAL BUYER INTEREST (PRIVATE): Trade-specific craft. Pick ONE fitting local trade or buyer type (e.g., tinkerer, mason, cobbler, apothecary, chandler, wainwright) and include a visible detail or maker’s mark pointing to that craft. Shopkeepers outside that trade will decline to buy it (though they may point the crew toward who actually works with that sort of thing).',
             collector:
-                'LOCAL BUYER INTEREST (PRIVATE): Collector interest. A local scholar, jeweler, or antiquarian will genuinely care about its origin and gladly buy it.'
+                'LOCAL BUYER INTEREST (PRIVATE): Niche collector piece. Pick ONE specific enthusiast or specialist (e.g., local scholar, antiquarian, jeweler, retired surveyor, eccentric noble) and include a visible historical or Pre-Calamity clue on the object. Ordinary shopkeepers do not recognize its value and will decline to buy it, leaving the crew to seek out or ask around for someone who collects that kind of relic.'
         }[curio.buyerInterest];
 
         return [
-            `Found (${curio.rarity} Curio): ${curio.name} — ` +
-                `locked resale value ${curio.value} silver.`,
+            `Found (${curio.rarity} Curio) — locked resale value ${curio.value} silver.`,
+            'Invent a short, distinct, locally grounded name (3–60 chars, no numbers or stats) and a brief physical description fitting the current region and exact spot where it was found.',
             interestGuidance,
-            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
-            acquiredItemsCardHtml([{ kind: 'curio', curio }]),
-            'Write a concise <template> note recording this curio’s name, physical appearance, locked value, and private buyer-interest attitude so future NPCs react consistently.'
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy), replacing ONLY [Curio Name] with your invented name:',
+            acquiredItemsCardHtml([{ kind: 'curio', curio: { ...curio, name: '[Curio Name]' } }]),
+            `In <plan>, register the exact same name with: <AETHERMOOR:CURIO_NAME id="${curio.id}">Curio Name</AETHERMOOR:CURIO_NAME>`,
+            'Write a concise <template> note recording this curio’s name, physical clue/markings, locked value, and which specific buyer type will actually purchase it (while other trades decline) so future NPCs react consistently.'
         ];
     }
+
 
     if (cache.kind === 'consumable') {
         return [

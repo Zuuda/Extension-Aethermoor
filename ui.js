@@ -3033,12 +3033,14 @@ export function createAethermoorUi(api) {
                     el('div', { className: 'aethermoor-inventory-item' },
                         el('div', { className: 'aethermoor-inventory-item-main' },
                             el('div', { className: 'aethermoor-vendor-name', style: { color: '#ffd166' }, text: ach.title }),
+                            el('div', { className: 'aethermoor-vendor-detail', style: { color: '#d0d7de' }, text: ach.requirement }),
                             el('div', { className: 'aethermoor-vendor-detail', style: { fontStyle: 'italic' }, text: ach.blurb }),
                             el('div', { className: 'aethermoor-inventory-gain', text: formatAchievementBonus(ach.bonus) })
                         )
                     )
                 )
         );
+
 
         host.append(
             makeAethermoorSection(

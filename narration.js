@@ -547,25 +547,21 @@ export function tradeListingNarrationPacket(result) {
 export function chestLootNarrationLines(cache) {
     if (cache.kind === 'curio' || cache.kind === 'rare_curio') {
         const curio = cache.curio;
-        const interestGuidance = {
-            uninterested:
-                'LOCAL BUYER INTEREST (PRIVATE): Ordinary clutter / low appeal. Tradesmen (blacksmiths, herbalists, innkeepers) will NOT buy it—they have no use for random knick-knacks and will wave it off. Only a general pawnbroker, scrap-peddler, or rag-and-bone fence will take it for modest pawn value.',
-            practical:
-                'LOCAL BUYER INTEREST (PRIVATE): Trade-specific craft. Pick ONE fitting local trade or buyer type (e.g., tinkerer, mason, cobbler, apothecary, chandler, wainwright) and include a visible detail or maker’s mark pointing to that craft. Shopkeepers outside that trade will decline to buy it (though they may point the crew toward who actually works with that sort of thing).',
-            collector:
-                'LOCAL BUYER INTEREST (PRIVATE): Niche collector piece. Pick ONE specific enthusiast or specialist (e.g., local scholar, antiquarian, jeweler, retired surveyor, eccentric noble) and include a visible historical or Pre-Calamity clue on the object. Ordinary shopkeepers do not recognize its value and will decline to buy it, leaving the crew to seek out or ask around for someone who collects that kind of relic.'
-        }[curio.buyerInterest];
+        const buyerNote = curio.buyerInterest === 'collector'
+            ? 'BUYER RULE (PRIVATE): The Blacksmith, Herbalist, and Innkeeper will NOT buy curios—they wave them off. Only a niche collector, antiquarian, or specialist enthusiast will buy this piece; include a visible historical or Pre-Calamity detail.'
+            : 'BUYER RULE (PRIVATE): The Blacksmith, Herbalist, and Innkeeper will NOT buy curios—they have no use for trinkets and will wave them off. Only a pawnbroker, scrap-dealer, or niche collector will buy it.';
 
         return [
             `Found (${curio.rarity} Curio) — locked resale value ${curio.value} silver.`,
             'Invent a short, distinct, locally grounded name (3–60 chars, no numbers or stats) and a brief physical description fitting the current region and exact spot where it was found.',
-            interestGuidance,
+            buyerNote,
             'Display this exact System HTML card verbatim (visible to Q’tik and Tansy), replacing ONLY [Curio Name] with your invented name:',
             acquiredItemsCardHtml([{ kind: 'curio', curio: { ...curio, name: '[Curio Name]' } }]),
             `In <plan>, register the exact same name with: <AETHERMOOR:CURIO_NAME id="${curio.id}">Curio Name</AETHERMOOR:CURIO_NAME>`,
-            'Write a concise <template> note recording this curio’s name, physical clue/markings, locked value, and which specific buyer type will actually purchase it (while other trades decline) so future NPCs react consistently.'
+            'Write a concise <template> note recording this curio’s name, physical details, and locked value.'
         ];
     }
+
 
 
     if (cache.kind === 'consumable') {
@@ -751,8 +747,8 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
         RUMOR_DELIVERY_GUIDANCE[fallbackDelivery];
 
     return [
-        `RUMOR LEAD: ${rumor.claim}`,
-        `Destination mentioned: ${rumor.targetLabel || rumor.placeLabel}.`,
+        `RUMOR HOOK (loose prompt — dress it to fit this region): ${rumor.claim}`,
+        `Map label: ${rumor.targetLabel || rumor.placeLabel} (invent a specific, natural local spot in prose rather than repeating generic wording like "old structure").`,
         guidance,
         'Do NOT have a stranger beeline to Q’tik and Tansy or interrupt them just to recite a rumor.',
         'Whether the claim is true has NOT been established. The crew has not visited that place or received a quest.',

@@ -5765,6 +5765,48 @@ export function createAethermoorUi(api) {
             el('b', { className: 'aethermoor-panel-title', text: 'NARRATION DEBUG' }),
             el('button', { type: 'button', className: 'aethermoor-panel-close', text: 'Close', onClick: () => panel.remove() })
         );
+        const syncNote = el('div', { className: 'aethermoor-ui-text' });
+        const syncSelect = el('select', { className: 'text_pole' });
+        const syncButton = makeAethermoorAction('Snap Here (No Travel Roll)', 'quest', async () => {
+            const destinationId = syncSelect.value;
+            if (!destinationId) return;
+            syncButton.disabled = true;
+            try {
+                assert(
+                    getContext().chatMetadata === metadata,
+                    'Chat changed; reopen Narration Debug in the current chat'
+                );
+                const result = await runStoredMechanic({
+                    cases: [{
+                        name: 'debug_sync_location',
+                        kind: 'sync_location',
+                        destinationId
+                    }]
+                });
+                assert(
+                    result?.ok === true && result.results?.[0]?.ok !== false,
+                    result?.results?.[0]?.error || 'Could not sync location'
+                );
+                clearAethermoorQueuedMove();
+                const label = result.results[0].result?.destinationLabel || destinationId;
+                toastr.success(`Location synced to ${label}.`, 'Aethermoor Debug');
+                refresh();
+                if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+            } catch (error) {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor Debug');
+                refresh();
+            }
+        });
+        const syncSection = el('section', {
+            className: 'aethermoor-ui-section',
+            dataset: { accent: 'quest' }
+        },
+            el('div', { className: 'aethermoor-ui-heading', text: 'SYNC LOCATION (FICTION DESYNC)' }),
+            syncNote,
+            syncSelect,
+            syncButton
+        );
+
         const panel = el('section', {
             id: 'aethermoor_narration_debug',
             className: 'aethermoor-panel',
@@ -5774,15 +5816,103 @@ export function createAethermoorUi(api) {
             header,
             el('main', { className: 'aethermoor-panel-content' },
                 status,
+                syncSection,
                 el('div', { className: 'aethermoor-ui-actions' }, toggle, refreshButton, clear, createTestRumor, resetCampaign),
                 output
             )
         );
 
+        function refreshSyncLocation() {
+            const state = metadata[AETHERMOOR_METADATA_KEY]?.state;
+            syncSelect.replaceChildren();
+
+            if (!state) {
+                syncNote.textContent = 'No active campaign in this chat.';
+                syncSelect.disabled = true;
+                syncButton.disabled = true;
+                return;
+            }
+
+            const blockedReason = state.activeInstanceId
+                ? 'Leave the current instance before syncing location.'
+                : ['active', 'spotted'].includes(state.encounter?.status)
+                    ? 'Resolve or avoid the current encounter before syncing location.'
+                    : null;
+
+            const currentPlace = state.places?.[state.currentLocationId];
+            const currentLabel = currentPlace?.label || state.currentLocationId || 'Unknown';
+            const options = [];
+            const seen = new Set();
+
+            const addOption = (id, label) => {
+                if (!id || seen.has(id)) return;
+                const alreadyHere =
+                    state.currentLocationId === id &&
+                    !state.currentJourney &&
+                    state.currentPosition?.nodeId === id;
+                if (alreadyHere) return;
+                seen.add(id);
+                options.push({ id, label });
+            };
+
+            for (const settlement of Object.values(state.world?.settlements || {})) {
+                if (settlement?.zone === state.zone && settlement.locationId) {
+                    addOption(settlement.locationId, `${settlement.label} · Settlement`);
+                }
+            }
+
+            for (const quest of ensureQuestJournal(clone(state)).accepted) {
+                if (quest?.status !== 'in_progress' || !quest.destinationId) continue;
+                const place = state.places?.[quest.destinationId];
+                if (place?.zone === state.zone) {
+                    addOption(quest.destinationId, `${place.label} · Quest (${quest.title})`);
+                }
+            }
+
+            for (const lead of Object.values(state.leads || {})) {
+                if (lead?.kind !== 'rumor' || lead.status !== 'known' || lead.targetType !== 'place') continue;
+                const place = state.places?.[lead.targetId];
+                if (place?.zone === state.zone) {
+                    addOption(lead.targetId, `${place.label} · Rumor`);
+                }
+            }
+
+            for (const site of Object.values(state.instances || {})) {
+                if (site?.zone === state.zone && site.entranceId) {
+                    addOption(site.entranceId, `${site.label} · Instance Entrance`);
+                }
+            }
+
+            for (const place of Object.values(state.places || {})) {
+                if (place?.id && place.zone === state.zone && place.testOnly !== true) {
+                    addOption(place.id, place.label || place.id);
+                }
+            }
+
+            for (const opt of options) {
+                syncSelect.appendChild(el('option', { value: opt.id, text: opt.label }));
+            }
+
+            const journeyNote = state.currentJourney
+                ? ` (mid-journey to ${state.currentJourney.destinationLabel})`
+                : '';
+            syncNote.textContent = blockedReason
+                ? `Current: ${currentLabel}${journeyNote}\n${blockedReason}`
+                : options.length === 0
+                    ? `Current: ${currentLabel}${journeyNote}\nNo other known places in this zone.`
+                    : `Current: ${currentLabel}${journeyNote}\nSnaps to a known place and runs arrival quest checks without rolling travel.`;
+
+            const disabled = Boolean(blockedReason) || options.length === 0;
+            syncSelect.disabled = disabled;
+            syncButton.disabled = disabled;
+        }
+
         function refresh() {
             const debug = metadata[AETHERMOOR_DEBUG_KEY];
             const entries = debug?.entries || [];
             const errors = debug?.errors || [];
+
+            refreshSyncLocation();
 
             status.textContent =
                 `Recording: ${debug?.enabled ? 'ON' : 'OFF'} · ` +
@@ -5791,7 +5921,6 @@ export function createAethermoorUi(api) {
                 'Errors are saved even when narration recording is OFF.\n' +
                 'Private diagnostic context may contain hidden quest information.';
             toggle.textContent = debug?.enabled ? 'Disable recording' : 'Enable recording';
-
             output.replaceChildren(
                 el('div', { className: 'aethermoor-ui-heading', text: `SAVED ERRORS · ${errors.length}` }),
                 ...[...errors].reverse().map(entry => el('section', { className: 'aethermoor-debug-record' },

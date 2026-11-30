@@ -710,6 +710,37 @@ export function instanceNarrationPacket(result) {
     return lines.join('\n');
 }
 
+const RUMOR_DELIVERY_GUIDANCE = {
+    overheard_pair:
+        'Delivery: OVERHEARD IN PASSING. Stage two locals, carters, or Immortals talking to each other as the crew passes—nobody stops Q’tik and Tansy or pitches them anything.',
+    overheard_chatter:
+        'Delivery: OVERHEARD CHATTER. Let the crew catch this from nearby tavern, market, or bench talk between locals or Immortals—nobody walks up to address them.',
+    offhand_warning:
+        'Delivery: OFFHAND WARNING. Mention it only as a practical detour grumble or heads-up affecting the speaker’s own route—not a hook pitched to strangers.',
+    roadside_notice:
+        'Delivery: ROADSIDE NOTICE. Present it as a chalked warning on a milepost, a pinned scrap on a stile, or a scrawled Immortal marker along the track (the seeded traveler may simply be passing or glancing at it).',
+    posted_notice:
+        'Delivery: POSTED NOTICE. Present it as a chalked slate line, gatehouse scribble, or pinned note in town rather than an NPC walking up to explain it.',
+    offhand_complaint:
+        'Delivery: OFFHAND COMPLAINT. Let an NPC mutter or gripe about it while tending their own work, without stopping the crew to make a pitch.',
+    casual_remark:
+        'Delivery: INCIDENTAL REMARK. Only weave it in naturally if it fits the speaker’s own errand or if the crew exchanges words—never have a stranger jog up to unknown travelers just to dump a rumor.'
+};
+
+function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
+    const guidance =
+        RUMOR_DELIVERY_GUIDANCE[rumor.delivery] ||
+        RUMOR_DELIVERY_GUIDANCE[fallbackDelivery];
+
+    return [
+        `RUMOR LEAD: ${rumor.claim}`,
+        `Destination mentioned: ${rumor.targetLabel || rumor.placeLabel}.`,
+        guidance,
+        'Do NOT have a stranger beeline to Q’tik and Tansy or interrupt them just to recite a rumor.',
+        'Whether the claim is true has NOT been established. The crew has not visited that place or received a quest.'
+    ];
+}
+
 export function travelNarrationPacket(result) {
     const regionLabel = zoneDisplayName(result.state, result.zone);
     const lines = [
@@ -766,8 +797,8 @@ export function travelNarrationPacket(result) {
         );
     } else if (result.event === 'social_opportunity') {
         lines.push(
-            'The crew has encountered a traveler.',
-            `First-meeting manner: ${result.social.demeanor}.`,
+            'The crew crosses paths with a traveler or small passing group.',
+            `First-meeting manner (for the notable figure, if they interact): ${result.social.demeanor}.`,
             `Private inclination: ${
                 result.social.inclination ||
                 result.social.sincerity ||
@@ -778,14 +809,10 @@ export function travelNarrationPacket(result) {
         );
 
         if (result.rumor) {
-            lines.push(
-                `The traveler shares this claim: ${result.rumor.claim}`,
-                `The claim points to ${result.rumor.targetLabel}.`,
-                'Whether the claim is true has not been established. The crew has not visited that place or received a quest.'
-            );
+            lines.push(...rumorDeliveryLines(result.rumor, 'overheard_pair'));
         } else {
             lines.push(
-                'The traveler offers no rumor or quest lead.'
+                'No rumor or quest lead surfaces here—keep it a grounded passing encounter.'
             );
         }
     }
@@ -932,19 +959,17 @@ export function trailSignInvestigationNarrationPacket(result) {
         );
     } else if (result.event === 'social_opportunity' && result.social) {
         lines.push(
-            'INVESTIGATION RESULT: Following the sign led to a traveler or local nearby.',
-            `First-meeting manner: ${result.social.demeanor}.`,
+            'INVESTIGATION RESULT: Following the sign led to a traveler, local, or small pair nearby.',
+            `First-meeting manner (for the notable figure, if they interact): ${result.social.demeanor}.`,
             `Private inclination: ${result.social.inclination || 'not recorded'}.`,
             'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, scene-specific one-line <template> precommit. Do not report this traveler with INTRODUCE_NPC.',
             ...(result.rumor
-                ? [
-                    `The traveler shares this claim: ${result.rumor.claim}`,
-                    `The claim points to ${result.rumor.targetLabel}.`,
-                    'Whether the claim is true has not been established.'
-                ]
-                : ['The traveler offers no rumor or quest lead.'])
+                ? rumorDeliveryLines(result.rumor, 'overheard_pair')
+                : ['No rumor or quest lead surfaces here.'])
         );
-    } else if (result.event === 'point_of_interest' && result.discovery) {
+    }
+        
+ else if (result.event === 'point_of_interest' && result.discovery) {
         const { xp, levelUps = [] } = result.discovery;
         lines.push(
             '* **INVESTIGATION RESULT: LANDMARK DISCOVERED!** Following the sign revealed a memorable local landmark or Pre-Calamity curiosity.',
@@ -1948,12 +1973,8 @@ export function settlementWorkContextPacket(state, settlement) {
         const rumor = pendingRumorContact.pendingRumor;
         return [
             `LOCAL RUMOR HEARD — ${settlement.label}.`,
-            `Rumor: ${rumor.claim}`,
-            `Destination mentioned: ${rumor.placeLabel}.`,
-            'Weave this local rumor naturally into tavern chatter, overheard ' +
-                'gossip, or an NPC remark in this reply, dressed to fit the ' +
-                'settlement and regional flavor.',
-            'Whether the claim is true has NOT been established. Do not ' +
+            ...rumorDeliveryLines(rumor, 'overheard_chatter'),
+            'Dress it to fit the settlement and regional flavor. Do not ' +
                 'invent a quest, encounter, or reward—no paid job offer is ' +
                 'saved for this reply.'
         ].join('\n');

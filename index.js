@@ -5547,13 +5547,9 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
 
     if (lootRoll <= 6) {
         const rare = lootRoll >= 5;
-        const slotCount = rare ? 3 : 4;
-        const nameSlot = roll(state, slotCount);
-        const stockKey = `curio:${rare ? 'rare' : 'common'}:${nameSlot}`;
-        const fallback = rare
-            ? `Zone ${zone} Rare Curio`
-            : `Zone ${zone} Curio`;
-        const name = cosmeticStockName(state, stockKey, fallback);
+        const name = rare
+            ? 'Unidentified Rare Curio'
+            : 'Unidentified Curio';
         const value = rare
             ? (roll(state, 6) + 9) * zone
             : (roll(state, 5) + 3) * zone;
@@ -5657,7 +5653,7 @@ function resolveCurioAction(test) {
         'Curio action requires saved state'
     );
     assert(
-        ['sell', 'remove'].includes(test.action),
+        ['sell', 'remove', 'rename'].includes(test.action),
         `Unsupported curio action: ${test.action}`
     );
     assert(
@@ -5674,6 +5670,44 @@ function resolveCurioAction(test) {
     );
 
     assert(index >= 0, `Curio not found: ${test.curioId}`);
+
+    if (test.action === 'rename') {
+        const curio = state.inventory.curios[index];
+        const cleaned = String(test.name ?? '')
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/[<>]/g, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+            .slice(0, 60);
+
+        assert(
+            cleaned.length >= 3,
+            'Curio name must be at least 3 characters'
+        );
+
+        if (curio.nameEstablished === true || curio.name === cleaned) {
+            return {
+                ok: true,
+                created: false,
+                action: 'rename',
+                curio,
+                silverGained: 0,
+                state
+            };
+        }
+
+        curio.name = cleaned;
+        curio.nameEstablished = true;
+
+        return {
+            ok: true,
+            created: true,
+            action: 'rename',
+            curio,
+            silverGained: 0,
+            state
+        };
+    }
 
     const [curio] = state.inventory.curios.splice(index, 1);
     let silverGained = 0;
@@ -10015,23 +10049,13 @@ function stockNamingEntries(state, targetZone = state.zone) {
                     ? 'basic'
                     : 'mid-tier'} healing potion`
         }));
-
     const innServices = INN_SERVICES.map(service => ({
         key: `inn:${service.id}`,
         description: service.label
     }));
 
-    const curios = [
-        { key: 'curio:common:1', description: 'ordinary local curio or trinket' },
-        { key: 'curio:common:2', description: 'ordinary local curio or craft oddity' },
-        { key: 'curio:common:3', description: 'ordinary local curio or old keepsake' },
-        { key: 'curio:common:4', description: 'ordinary local curio or minor relic' },
-        { key: 'curio:rare:1', description: 'rare local curio or Pre-Calamity relic' },
-        { key: 'curio:rare:2', description: 'rare local curio or collector piece' },
-        { key: 'curio:rare:3', description: 'rare local curio or fine antique' }
-    ];
+    return [...worldEntries, ...gear, ...potions, ...innServices];
 
-    return [...worldEntries, ...gear, ...potions, ...innServices, ...curios];
 }
 
 function resolveStockNames(test) {
@@ -12259,6 +12283,7 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'instance' ||
                 oneCase.kind === 'encounter_request' ||
                 oneCase.kind === 'supplies' ||
+                (oneCase.kind === 'curio' && oneCase.action === 'rename') ||
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
                 oneCase.kind === 'msq' ||
@@ -13301,7 +13326,6 @@ function extractAethermoorQuestEvents(text) {
                 breadcrumbId: match[1]
             });
         }
-
         const suppliesPattern =
             /<AETHERMOOR:SUPPLIES>([\s\S]*?)<\/AETHERMOOR:SUPPLIES>/g;
 
@@ -13309,6 +13333,17 @@ function extractAethermoorQuestEvents(text) {
             events.push({
                 event: 'supplies',
                 supplies: match[1].trim()
+            });
+        }
+
+        const curioNamePattern =
+            /<AETHERMOOR:CURIO_NAME\s+id=["']?([A-Za-z0-9._:-]+)["']?\s*>([\s\S]*?)<\/AETHERMOOR:CURIO_NAME>/g;
+
+        for (const match of plan[1].matchAll(curioNamePattern)) {
+            events.push({
+                event: 'curio_name',
+                curioId: match[1],
+                name: match[2].trim()
             });
         }
     }
@@ -13421,6 +13456,16 @@ async function processAethermoorAssistantEvents(data) {
                         name: 'assistant_supplies_update',
                         kind: 'supplies',
                         supplies: event.supplies
+                    }]
+                });
+            } else if (event.event === 'curio_name') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_curio_name',
+                        kind: 'curio',
+                        action: 'rename',
+                        curioId: event.curioId,
+                        name: event.name
                     }]
                 });
             } else if (event.event === 'instance_theme') {

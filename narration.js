@@ -727,6 +727,21 @@ const RUMOR_DELIVERY_GUIDANCE = {
         'Delivery: INCIDENTAL REMARK. Only weave it in naturally if it fits the speaker’s own errand or if the crew exchanges words—never have a stranger jog up to unknown travelers just to dump a rumor.'
 };
 
+export function rumorLoggedCardHtml(rumor) {
+    const destination = rumor?.targetLabel || rumor?.placeLabel || 'Local site';
+    const claim = rumor?.claim || 'Unverified local lead.';
+
+    return systemLogCardHtml({
+        accent: '#4da6ff',
+        heading: 'System Log // Rumor Logged',
+        rightHtml: '<span style="color:#9caab8;">Unverified</span>',
+        bodyHtml:
+            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(destination)}</b> — ${escapeSystemLogHtml(claim)}</div>` +
+            `<div style="margin-top:4px; color:#9caab8;">Added to <b>World</b> destinations.</div>`,
+        buttons: ['close']
+    });
+}
+
 function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
     const guidance =
         RUMOR_DELIVERY_GUIDANCE[rumor.delivery] ||
@@ -737,7 +752,9 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
         `Destination mentioned: ${rumor.targetLabel || rumor.placeLabel}.`,
         guidance,
         'Do NOT have a stranger beeline to Q’tik and Tansy or interrupt them just to recite a rumor.',
-        'Whether the claim is true has NOT been established. The crew has not visited that place or received a quest.'
+        'Whether the claim is true has NOT been established. The crew has not visited that place or received a quest.',
+        'After portraying the rumor in-world, display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+        rumorLoggedCardHtml(rumor)
     ];
 }
 

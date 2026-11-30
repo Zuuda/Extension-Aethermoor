@@ -4069,29 +4069,83 @@ function spawnEncounter(test) {
  * claim through the locked rumor inquiry; this catalog grants no quest,
  * encounter, loot, or guaranteed point of interest.
  */
-const TRAVELER_RUMORS = [
+const ZONE_RUMOR_TEMPLATES = [
     {
         id: 'unused-site',
         place: 'Disused site',
-        claim:
-            'A traveler says there have been signs of activity at a ' +
-            'disused local site.'
+        claim: 'Signs of recent activity have been noticed around a disused local site.'
     },
     {
         id: 'route-marker',
         place: 'Isolated route marker',
-        claim:
-            'A traveler says supplies have appeared beside an isolated ' +
-            'route marker.'
+        claim: 'Unclaimed supplies or drag-marks were spotted near an isolated route marker.'
     },
     {
         id: 'old-structure',
         place: 'Old structure',
-        claim:
-            'A traveler says lights have been seen at an old local ' +
-            'structure after dark.'
+        claim: 'Lights or smoke have been seen around an old local structure after dark.'
+    },
+    {
+        id: 'disturbed-ground',
+        place: 'Exposed stonework',
+        claim: 'Runoff or digging has exposed old stonework and fresh tracks off the main path.'
+    },
+    {
+        id: 'abandoned-gear',
+        place: 'Side hollow',
+        claim: 'An overturned cart, dropped pack, or stray beast was seen tucked into a side hollow.'
+    },
+    {
+        id: 'wildlife-shift',
+        place: 'Overgrown bend',
+        claim: 'Local wildlife or livestock have been spooking away from an overgrown stretch nearby.'
+    },
+    {
+        id: 'conduit-hum',
+        place: 'Old Imperial fixture',
+        claim: 'A dead Pre-Calamity pipe, marker, or cellar grate has started humming or leaking.'
     }
 ];
+
+const RUMOR_DELIVERIES = {
+    overland: [
+        'overheard_pair',
+        'overheard_pair',
+        'offhand_warning',
+        'roadside_notice',
+        'casual_remark'
+    ],
+    settlement: [
+        'overheard_chatter',
+        'overheard_chatter',
+        'posted_notice',
+        'offhand_complaint'
+    ]
+};
+
+function openZoneRumors(state, zone = state.zone) {
+    return Object.values(state.leads || {}).filter(lead =>
+        lead?.kind === 'rumor' &&
+        lead.status === 'known' &&
+        lead.testOnly !== true &&
+        Number(state.places?.[lead.targetId]?.zone) === zone
+    );
+}
+
+function pickZoneRumor(state, channel = 'overland') {
+    const open = openZoneRumors(state, state.zone);
+    if (open.length >= 2) return null;
+
+    const usedIds = new Set(open.map(lead => lead.templateId).filter(Boolean));
+    const fresh = ZONE_RUMOR_TEMPLATES.filter(entry => !usedIds.has(entry.id));
+    const pool = fresh.length > 0 ? fresh : ZONE_RUMOR_TEMPLATES;
+    const template = pool[roll(state, pool.length) - 1];
+
+    const deliveryPool = RUMOR_DELIVERIES[channel] || RUMOR_DELIVERIES.overland;
+    const delivery = deliveryPool[roll(state, deliveryPool.length) - 1];
+
+    return { template, delivery };
+}
 
 function ensureWorldLocation(state) {
     state.places ||= {};
@@ -5885,13 +5939,14 @@ function resolveTravelStep(test) {
         outcome.encounterId = state.encounter.id;
         outcome.encounter = clone(state.encounter);
     } else if (event === 'social_opportunity') {
-        const socialId = `traveler-${test.stepId}`;
+        const socialId = `sign-traveler-${test.stepId}`;
         const social = resolveSocialSeed({ state, socialId });
         state = social.state;
         outcome.social = clone(social.seed);
 
-        if (roll(state, 4) <= 3) {
-            const template = TRAVELER_RUMORS[roll(state, TRAVELER_RUMORS.length) - 1];
+        const picked = roll(state, 2) === 1 ? pickZoneRumor(state, 'overland') : null;
+        if (picked) {
+            const { template, delivery } = picked;
             const leadId = `rumor-${test.stepId}`;
             const placeId = `place-z${state.zone}-${template.id}-${test.stepId}`;
 
@@ -5905,6 +5960,8 @@ function resolveTravelStep(test) {
             state.leads[leadId] = {
                 id: leadId,
                 kind: 'rumor',
+                templateId: template.id,
+                delivery,
                 claim: template.claim,
                 sourceId: socialId,
                 targetType: 'place',
@@ -5923,7 +5980,13 @@ function resolveTravelStep(test) {
                 learnedAtLocationId: state.currentLocationId,
                 learnedAtZone: state.zone
             });
-            outcome.rumor = { id: leadId, claim: template.claim, targetId: placeId, targetLabel: template.place };
+            outcome.rumor = {
+                id: leadId,
+                claim: template.claim,
+                targetId: placeId,
+                targetLabel: template.place,
+                delivery
+            };
         }
     }
 
@@ -6041,13 +6104,14 @@ function resolveTrailSignInvestigation(test) {
     } else if (event === 'hidden_cache') {
         outcome.cache = rollChestLoot(state, state.zone, test.stepId, 'trail_sign');
     } else if (event === 'social_opportunity') {
-        const socialId = `sign-traveler-${test.stepId}`;
+        const socialId = `traveler-${test.stepId}`;
         const social = resolveSocialSeed({ state, socialId });
         state = social.state;
         outcome.social = clone(social.seed);
 
-        if (roll(state, 4) <= 3) {
-            const template = TRAVELER_RUMORS[roll(state, TRAVELER_RUMORS.length) - 1];
+        const picked = roll(state, 2) === 1 ? pickZoneRumor(state, 'overland') : null;
+        if (picked) {
+            const { template, delivery } = picked;
             const leadId = `rumor-${test.stepId}`;
             const placeId = `place-z${state.zone}-${template.id}-${test.stepId}`;
 
@@ -6061,6 +6125,8 @@ function resolveTrailSignInvestigation(test) {
             state.leads[leadId] = {
                 id: leadId,
                 kind: 'rumor',
+                templateId: template.id,
+                delivery,
                 claim: template.claim,
                 sourceId: socialId,
                 targetType: 'place',
@@ -6079,8 +6145,16 @@ function resolveTrailSignInvestigation(test) {
                 learnedAtLocationId: state.currentLocationId,
                 learnedAtZone: state.zone
             });
-            outcome.rumor = { id: leadId, claim: template.claim, targetId: placeId, targetLabel: template.place };
+            outcome.rumor = {
+                id: leadId,
+                claim: template.claim,
+                targetId: placeId,
+                targetLabel: template.place,
+                delivery
+            };
         }
+    }
+
     } else if (event === 'point_of_interest') {
         const percent = roll(state, 4) + 1;
         const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));
@@ -10624,6 +10698,8 @@ function resolveSocialWorkReveal(test) {
         state.leads[rumor.id] = {
             id: rumor.id,
             kind: 'rumor',
+            templateId: rumor.templateId || null,
+            delivery: rumor.delivery || null,
             label: `Local rumor · ${settlement.label}`,
             claim: rumor.claim,
             sourceId: contact.id,
@@ -10836,38 +10912,18 @@ function resolveSocialWorkOpportunity(test) {
     counter.checks++;
 
     if (!hasWork) {
-        const openZoneRumors = Object.values(state.leads || {}).filter(lead =>
-            lead?.kind === 'rumor' &&
-            lead.status === 'known' &&
-            lead.testOnly !== true &&
-            Number(state.places?.[lead.targetId]?.zone) === state.zone
-        ).length;
+        const picked = roll(state, 4) === 1 ? pickZoneRumor(state, 'settlement') : null;
 
-        if (openZoneRumors < 2 && roll(state, 4) === 1) {
-            const settlementRumors = [
-                {
-                    id: 'unused-site',
-                    place: 'Disused site',
-                    claim: 'Locals say there have been signs of activity at a disused local site.'
-                },
-                {
-                    id: 'route-marker',
-                    place: 'Isolated route marker',
-                    claim: 'Word around town says supplies or tracks have turned up beside an isolated route marker.'
-                },
-                {
-                    id: 'old-structure',
-                    place: 'Old structure',
-                    claim: 'Tavern talk mentions lights or movement seen around an old local structure after dark.'
-                }
-            ];
-            const template = settlementRumors[roll(state, settlementRumors.length) - 1];
+        if (picked) {
+            const { template, delivery } = picked;
             const leadId = `rumor-${settlement.id}-${contact.id}`;
             const placeId = `place-z${state.zone}-${template.id}-${contact.id}`;
 
             contact.result = 'rumor';
             contact.pendingRumor = {
                 id: leadId,
+                templateId: template.id,
+                delivery,
                 placeId,
                 placeLabel: template.place,
                 claim: template.claim,
@@ -12794,7 +12850,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
 
     const hasQuestOrRumorOffer = entries.some(entry =>
         Boolean(entry.pendingWorkReveal) ||
-        /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|The traveler shares this claim:)/.test(
+        /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|RUMOR LEAD:)/.test(
             entry.packet || ''
         )
     );

@@ -303,6 +303,7 @@ export function achievementUnlockedCardHtml(unlocked) {
                 `<b style="color:#ffd166;">${escapeSystemLogHtml(ach.title)}</b>` +
                 `<span style="color:#4ade80; white-space:nowrap;">${escapeSystemLogHtml(formatAchievementBonus(ach.bonus))}</span>` +
             `</div>` +
+            `<div style="color:#d0d7de;">${escapeSystemLogHtml(ach.requirement)}</div>` +
             `<div style="color:#9caab8; font-style:italic;">${escapeSystemLogHtml(ach.blurb)}</div>` +
         `</div>`;
     }).join('');

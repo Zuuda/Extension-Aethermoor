@@ -1,4 +1,5 @@
-import { getContext } from '../../../extensions.js';
+// This is the start of index.js
+    import { getContext } from '../../../extensions.js';
 import {
     WORLD_SCHEMA_VERSION,
     WORLD_FLAVOR_COOLDOWN,
@@ -2521,19 +2522,20 @@ function combatNarrativeTurn(
 
                 if (bodyguardSplitMatch) {
                     describedBacklineHit = true;
-                    events.push(`Q'tik absorbed half of a ranged attack from ${foeLabelOrFallback(bodyguardSplitMatch[1])}, with the remainder grazing Tansy's Shadow-Veil.`);
+                if (bodyguardSplitMatch) {
+                    describedBacklineHit = true;
+                    events.push(`Q'tik absorbed half of ${foeLabelOrFallback(bodyguardSplitMatch[1])}'s strike on Tansy, with the remainder grazing Tansy's Shadow-Veil.`);
                 } else if (bodyguardMatch) {
-                    events.push(`Q'tik intercepted a ranged attack from ${foeLabelOrFallback(bodyguardMatch[1])} aimed at Tansy.`);
+                    events.push(`Q'tik intercepted an attack from ${foeLabelOrFallback(bodyguardMatch[1])} aimed at Tansy.`);
                 } else if (effect.startsWith('Bodyguard blocked Sweeping Cleave')) {
                     events.push("Q'tik shielded Tansy from the sweeping shockwave.");
                 } else if (rangedHitMatch) {
                     describedBacklineHit = true;
-                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} struck Tansy's Shadow-Veil from range.`);
+                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} struck Tansy's Shadow-Veil.`);
                 } else if (healedMatch) {
-
-                    events.push(`${foeLabelOrFallback(healedMatch[1])} healed ${foeLabelOrFallback(healedMatch[2])}.`);
+                    events.push(`${foeLabelOrFallback(healedMatch[1])} restored ${foeLabelOrFallback(healedMatch[2])}.`);
                 } else if (hexMatch) {
-                    events.push(`${foeLabelOrFallback(hexMatch[1])} afflicted the crew with a hex.`);
+                    events.push(`${foeLabelOrFallback(hexMatch[1])} weakened the crew with a lingering affliction.`);
                 } else if (bufferMatch) {
                     events.push(`${foeLabelOrFallback(bufferMatch[1])} bolstered the pack's defenses.`);
                 } else if (menderDrainHealMatch) {
@@ -10588,7 +10590,7 @@ function resolveShadowDeckAction(test) {
     if (shadow.type !== 'archer') {
         assert(
             requestedCount === 1,
-            'Only Shadow-Ranged may have multiple active copies'
+            'Only Shadow-Skirmisher may have multiple active copies'
         );
 
         assert(
@@ -14967,3 +14969,4 @@ jQuery(function () {
     }
 });
 
+// This is the end of index.js

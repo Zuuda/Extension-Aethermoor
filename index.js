@@ -4071,39 +4071,39 @@ function spawnEncounter(test) {
  */
 const ZONE_RUMOR_TEMPLATES = [
     {
-        id: 'unused-site',
-        place: 'Disused site',
-        claim: 'Signs of recent activity have been noticed around a disused local site.'
+        id: 'night-activity',
+        place: 'Outlying spot',
+        claim: 'Strange lights, smoke, or voices were noticed out beyond the usual paths after dark.'
     },
     {
-        id: 'route-marker',
-        place: 'Isolated route marker',
-        claim: 'Unclaimed supplies or drag-marks were spotted near an isolated route marker.'
-    },
-    {
-        id: 'old-structure',
-        place: 'Old structure',
-        claim: 'Lights or smoke have been seen around an old local structure after dark.'
-    },
-    {
-        id: 'disturbed-ground',
-        place: 'Exposed stonework',
-        claim: 'Runoff or digging has exposed old stonework and fresh tracks off the main path.'
-    },
-    {
-        id: 'abandoned-gear',
-        place: 'Side hollow',
-        claim: 'An overturned cart, dropped pack, or stray beast was seen tucked into a side hollow.'
+        id: 'dropped-goods',
+        place: 'Side track',
+        claim: 'Unclaimed supplies, a ditched pack, or drag-marks were spotted off a side track.'
     },
     {
         id: 'wildlife-shift',
-        place: 'Overgrown bend',
-        claim: 'Local wildlife or livestock have been spooking away from an overgrown stretch nearby.'
+        place: 'Quiet stretch',
+        claim: 'Local animals, birds, or livestock have been spooking away from a nearby stretch of country.'
     },
     {
-        id: 'conduit-hum',
-        place: 'Old Imperial fixture',
-        claim: 'A dead Pre-Calamity pipe, marker, or cellar grate has started humming or leaking.'
+        id: 'recent-trespass',
+        place: 'Outskirts',
+        claim: 'Someone—or something—has been cutting across local ground where nobody usually goes.'
+    },
+    {
+        id: 'exposed-find',
+        place: 'Washed-out ground',
+        claim: 'Weather, runoff, or digging recently uncovered something unusual off the main route.'
+    },
+    {
+        id: 'odd-noise',
+        place: 'Back-country',
+        claim: 'Locals have been hearing an odd hum, rattle, or metallic noise carrying from nearby.'
+    },
+    {
+        id: 'stray-trail',
+        place: 'Overgrown shortcut',
+        claim: 'Freshly cleared brush or makeshift markers have appeared along a forgotten shortcut.'
     }
 ];
 
@@ -14498,12 +14498,11 @@ globalThis.aethermoorMechanicsInterceptor =
                             settlement
                         )
                     });
-                }
-
-                if (
+                } else if (
                     (contextState.inventory?.curios || []).length > 0 &&
                     !contextState.curioBriefedForVisit
                 ) {
+
                     entries.push({
                         id: 'curio-briefing-visit',
                         type: 'shop_briefing',
@@ -14664,14 +14663,6 @@ async function consumeAethermoorHandoff(injected) {
             }
             if (id === 'curio-briefing-visit' && stored.state) {
                 stored.state.curioBriefedForVisit = true;
-            }
-        }
-
-        if (stored.state) {
-            if (consumedIds.has('curio-briefing-visit')) {
-                stored.state.curioBriefedForVisit = true;
-            } else if (!currentZoneSettlement(stored.state)) {
-                delete stored.state.curioBriefedForVisit;
             }
         }
 

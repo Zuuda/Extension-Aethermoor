@@ -5554,21 +5554,12 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
             ? (roll(state, 6) + 9) * zone
             : (roll(state, 5) + 3) * zone;
 
-        const interestRoll = roll(state, 6);
-        const buyerInterest =
-            interestRoll <= 3
-                ? 'uninterested'
-                : interestRoll <= 5
-                    ? 'practical'
-                    : 'collector';
-
         const curio = {
             id: `curio-${sourceId}`,
             name,
             rarity: rare ? 'Rare' : 'Common',
             zone,
             value,
-            buyerInterest,
             sourceId
         };
 
@@ -14505,6 +14496,21 @@ globalThis.aethermoorMechanicsInterceptor =
                         )
                     });
                 }
+
+                if (
+                    (contextState.inventory?.curios || []).length > 0 &&
+                    !contextState.curioBriefedForVisit
+                ) {
+                    entries.push({
+                        id: 'curio-briefing-visit',
+                        type: 'shop_briefing',
+                        packet:
+                            'PRIVATE CURIO BUYER RULE — do not recite.\n' +
+                            'The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; if offered one, they decline and wave it off.\n' +
+                            'Only a pawnbroker, scrap-dealer, or niche collector will buy curios.\n' +
+                            'Record this rule in a 1-line <template> note so it stays active during this visit.'
+                    });
+                }
             }
         }
 
@@ -14651,6 +14657,14 @@ async function consumeAethermoorHandoff(injected) {
             if (match && stored.state) {
                 stored.state.shopBriefedZones ||= {};
                 stored.state.shopBriefedZones[Number(match[1])] = true;
+            }
+        }
+
+        if (stored.state) {
+            if (consumedIds.has('curio-briefing-visit')) {
+                stored.state.curioBriefedForVisit = true;
+            } else if (!currentZoneSettlement(stored.state)) {
+                delete stored.state.curioBriefedForVisit;
             }
         }
 

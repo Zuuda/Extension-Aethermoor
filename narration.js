@@ -755,6 +755,33 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
     ];
 }
 
+function socialSeedNarrationLines(social) {
+    if (!social) return [];
+
+    if (social.stance && social.temperament) {
+        return [
+            `Stance (for the notable figure, if they interact): ${social.stance}.`,
+            `Temperament: ${social.temperament}.`,
+            ...(social.wrinkle
+                ? [
+                    `Optional wrinkle: ${social.wrinkle}.`,
+                    'If this wrinkle comes up and matters later, lock it in a 1-line <template>.'
+                ]
+                : []),
+            'Play these with everyday restraint—characterization only, no invented quests or combat.'
+        ];
+    }
+
+    // Legacy fallback for older saved travel steps
+    return [
+        `First-meeting manner (for the notable figure, if they interact): ${social.demeanor || 'grounded'}.`,
+        ...(social.inclination && social.inclination !== 'no_hidden_complication'
+            ? [`Private inclination: ${social.inclination.replaceAll('_', ' ')}.`]
+            : []),
+        'Play with everyday restraint—characterization only, no invented quests or combat.'
+    ];
+}
+
 export function travelNarrationPacket(result) {
     const regionLabel = zoneDisplayName(result.state, result.zone);
     const lines = [
@@ -812,14 +839,7 @@ export function travelNarrationPacket(result) {
     } else if (result.event === 'social_opportunity') {
         lines.push(
             'The crew crosses paths with a traveler or small passing group.',
-            `First-meeting manner (for the notable figure, if they interact): ${result.social.demeanor}.`,
-            `Private inclination: ${
-                result.social.inclination ||
-                result.social.sincerity ||
-                'not recorded'
-            }.`,
-            'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, scene-specific one-line <template> precommit. If the inclination is no_hidden_complication, do not invent a secret or create a <template> merely to fill the profile.',
-            'This traveler has already been seeded. Do not report them again with INTRODUCE_NPC if they acquire a name.'
+            ...socialSeedNarrationLines(result.social)
         );
 
         if (result.rumor) {
@@ -974,9 +994,7 @@ export function trailSignInvestigationNarrationPacket(result) {
     } else if (result.event === 'social_opportunity' && result.social) {
         lines.push(
             'INVESTIGATION RESULT: Following the sign led to a traveler, local, or small pair nearby.',
-            `First-meeting manner (for the notable figure, if they interact): ${result.social.demeanor}.`,
-            `Private inclination: ${result.social.inclination || 'not recorded'}.`,
-            'The manner is observable; the inclination is not. Give any consequential hidden truth a plausible, scene-specific one-line <template> precommit. Do not report this traveler with INTRODUCE_NPC.',
+            ...socialSeedNarrationLines(result.social),
             ...(result.rumor
                 ? rumorDeliveryLines(result.rumor, 'overheard_pair')
                 : ['No rumor or quest lead surfaces here.'])

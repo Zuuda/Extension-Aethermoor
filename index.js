@@ -11020,9 +11020,102 @@ function resolveSocialWorkOpportunity(test) {
 }
 
 /*
- * Surface manner and private inclination are independent. This seeds
- * characterization, not an NPC's actions, a quest, or a guaranteed
- * betrayal. Older traveler seeds retain their original locked results.
+ * Grounded Aethermoor NPC characterization pools.
+ * Stance describes how the person handles Immortals/strangers; temperament
+ * describes ordinary conversational rhythm; wrinkles surface rarely (~18%)
+ * and stay strictly conversational (no hidden plots or forced quests).
+ */
+const NPC_STANCES = [
+    'transactional — polite enough, treats Immortals as paying customers with no interest in small talk',
+    'opportunistic — sees solvent outsiders; subtly steers talk toward upsells, tips, or useful connections',
+    'guarded — stiffly civil; expects weird behavior from Immortals and keeps answers narrow until they act normal',
+    'casually neighborly — decent and chatty on everyday topics without becoming an instant best friend',
+    'deferential — visibly cautious around armed or imposing Immortals; agrees easily and avoids contradicting them',
+    'mildly resentful — irritated by Immortal wealth or antics; curt, dry, and slow to do extra favors',
+    'observant — quietly sizes them up; notices practical details and asks pointed questions',
+    'preoccupied — focused on their own chore or schedule; answers briskly while multitasking',
+    'professional — takes quiet pride in their trade; respects competence, mildly condescending toward amateurs',
+    'easygoing — hard to rattle; takes strange visitors in stride with dry, understated humor'
+];
+
+const NPC_TEMPERAMENTS = [
+    'blunt and unsentimental; says what they mean without cushion',
+    'penny-pinching and literal; counts coins twice and dislikes vague requests',
+    'gossipy; volunteers local opinions while fishing for news from outside',
+    'cynical about local authorities or rivals; assumes self-interest when things go wrong',
+    'impatient with chatter; prefers short, concrete exchanges',
+    'quietly self-important; subtly talks up their standing or craft without turning theatrical',
+    'cautious and non-committal; hedges answers and avoids taking sides',
+    'matter-of-fact and practical; focuses on weather, prices, repairs, and logistics',
+    'nitpicky about etiquette or proper procedure; notices sloppy manners',
+    'warm in an ordinary way; remembers small courtesies without over-investing'
+];
+
+function socialWrinkleFromRoll(wrinkleRoll) {
+    if (wrinkleRoll <= 82) return { id: 'none', text: null };
+    if (wrinkleRoll <= 89) {
+        return {
+            id: 'unreliable_assumption',
+            text: 'holds a plausible wrong assumption about a local detail or incident (surface only if relevant; do not correct them in narration or footnotes)'
+        };
+    }
+    if (wrinkleRoll <= 95) {
+        return {
+            id: 'minor_bias',
+            text: 'nursing a petty grudge or bias toward a local faction, rival trade, or Immortal habit that colors their account'
+        };
+    }
+    return {
+        id: 'mild_pressure',
+        text: 'quietly stressed by an ordinary personal or workplace squeeze (debt, late shipment, strict boss) that makes them defensive or evasive if pressed'
+    };
+}
+
+function buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll) {
+    const wrinkle = socialWrinkleFromRoll(wrinkleRoll);
+    return {
+        stanceRoll: stanceIndex + 1,
+        stance: NPC_STANCES[stanceIndex],
+        temperamentRoll: temperamentIndex + 1,
+        temperament: NPC_TEMPERAMENTS[temperamentIndex],
+        wrinkleRoll,
+        wrinkleId: wrinkle.id,
+        wrinkle: wrinkle.text
+    };
+}
+
+/*
+ * Stateless, deterministic per-turn profiles for newly named NPCs.
+ * Keyed to world.seed and saved user-message position so swiping or
+ * regenerating the same turn locks the same 2 profiles without advancing
+ * campaign RNG or requiring GM-to-extension claim tags.
+ */
+function statelessTurnNpcProfiles(state, userPosition) {
+    const worldSeed = state?.world?.seed || state?.rngState || 1;
+    const baseKey = `${worldSeed}:npc-profiles:${userPosition}`;
+
+    const stance1 = worldHash(`${baseKey}:1:stance`) % NPC_STANCES.length;
+    const temp1 = worldHash(`${baseKey}:1:temp`) % NPC_TEMPERAMENTS.length;
+    const wrinkle1 = 1 + (worldHash(`${baseKey}:1:wrinkle`) % 100);
+
+    let stance2 = worldHash(`${baseKey}:2:stance`) % NPC_STANCES.length;
+    if (stance2 === stance1) stance2 = (stance2 + 1) % NPC_STANCES.length;
+
+    let temp2 = worldHash(`${baseKey}:2:temp`) % NPC_TEMPERAMENTS.length;
+    if (temp2 === temp1) temp2 = (temp2 + 1) % NPC_TEMPERAMENTS.length;
+
+    const wrinkle2 = 1 + (worldHash(`${baseKey}:2:wrinkle`) % 100);
+
+    return [
+        buildSocialProfile(stance1, temp1, wrinkle1),
+        buildSocialProfile(stance2, temp2, wrinkle2)
+    ];
+}
+
+/*
+ * Used by overland travel and trail-sign social_opportunity rolls so a
+ * road traveler's locked profile persists on the saved travel step.
+ * Older saved seeds retain their original locked results.
  */
 function resolveSocialSeed(test) {
     assert(
@@ -11049,16 +11142,6 @@ function resolveSocialSeed(test) {
     const existing = state.socialSeeds[id];
 
     if (existing) {
-        assert(
-            Number.isInteger(existing.surfaceRoll) &&
-            existing.surfaceRoll >= 1 && existing.surfaceRoll <= 10 &&
-            Number.isInteger(existing.inclinationRoll) &&
-            existing.inclinationRoll >= 1 && existing.inclinationRoll <= 100 &&
-            typeof existing.demeanor === 'string' &&
-            typeof existing.inclination === 'string',
-            `Invalid locked social seed: ${id}`
-        );
-
         return {
             ok: true,
             created: false,
@@ -11068,41 +11151,13 @@ function resolveSocialSeed(test) {
         };
     }
 
-    const surfaces = [
-        'curt',
-        'nosy',
-        'distracted',
-        'boastful',
-        'nervous',
-        'weary',
-        'theatrical',
-        'competitive',
-        'dry-witted',
-        'pompous'
-    ];
-
-    const surfaceRoll = roll(state, surfaces.length);
-    const inclinationRoll = roll(state, 100);
-
-    const inclination =
-        inclinationRoll <= 55
-            ? 'no_hidden_complication'
-            : inclinationRoll <= 72
-                ? 'self_interested'
-                : inclinationRoll <= 84
-                    ? 'mistaken_about_something_consequential'
-                    : inclinationRoll <= 93
-                        ? 'under_pressure_or_divided_loyalty'
-                        : inclinationRoll <= 98
-                            ? 'limited_deliberate_deception'
-                            : 'concealing_serious_harmful_agenda';
+    const stanceIndex = roll(state, NPC_STANCES.length) - 1;
+    const temperamentIndex = roll(state, NPC_TEMPERAMENTS.length) - 1;
+    const wrinkleRoll = roll(state, 100);
 
     const seed = {
         socialId: id,
-        surfaceRoll,
-        demeanor: surfaces[surfaceRoll - 1],
-        inclinationRoll,
-        inclination
+        ...buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll)
     };
 
     state.socialSeeds[id] = seed;
@@ -11112,93 +11167,6 @@ function resolveSocialSeed(test) {
         created: true,
         socialId: id,
         seed: clone(seed),
-        state
-    };
-}
-
-/*
- * Reserve personality seeds before narration. Reporting an introduction
- * consumes the first reserved seed; replaying the same assistant message
- * returns its original claim. Names and fictional continuity belong in
- * the GM's <template>, while these rolls remain saved mechanics state.
- */
-function resolvePreparedNpcSeeds(test) {
-    assert(
-        test.state && typeof test.state === 'object',
-        'NPC seed buffer requires saved state'
-    );
-
-    let state = clone(test.state);
-    state.pendingNpcSeeds ||= [];
-    state.npcSeedClaims ||= {};
-    state.nextNpcSeedNumber ||= 1;
-
-    assert(
-        Array.isArray(state.pendingNpcSeeds),
-        'NPC seed buffer must be an array'
-    );
-
-    if (test.action === 'prepare_npc_seeds') {
-        let created = false;
-
-        while (state.pendingNpcSeeds.length < 2) {
-            const id = `prepared-npc-${state.nextNpcSeedNumber++}`;
-            const rolled = resolveSocialSeed({
-                state,
-                socialId: id
-            });
-
-            state = rolled.state;
-            state.pendingNpcSeeds.push({
-                id,
-                seed: rolled.seed
-            });
-            created = true;
-        }
-
-        return {
-            ok: true,
-            created,
-            action: test.action,
-            state
-        };
-    }
-
-    assert(
-        test.action === 'claim_npc_seed',
-        `Unsupported NPC buffer action: ${test.action}`
-    );
-    assert(
-        typeof test.socialId === 'string' &&
-        test.socialId.length > 0,
-        'NPC seed claim requires an assistant-message ID'
-    );
-
-    const previous = state.npcSeedClaims[test.socialId];
-
-    if (previous) {
-        return {
-            ok: true,
-            created: false,
-            action: test.action,
-            socialId: test.socialId,
-            seed: clone(previous.seed),
-            state
-        };
-    }
-
-    const reserved = state.pendingNpcSeeds.shift();
-
-    assert(reserved, 'No pre-rolled NPC seed remains');
-
-    state.npcSeedClaims[test.socialId] = clone(reserved);
-
-    return {
-        ok: true,
-        created: true,
-        action: test.action,
-        socialId: test.socialId,
-        seed: clone(reserved.seed),
         state
     };
 }
@@ -11634,13 +11602,11 @@ function resolveBatch(args) {
                     result = resolveTurn({ state: test.state, actions: test.actions, rolls: test.rolls });
                     break;
                 case 'social':
-                    result = ['prepare_npc_seeds', 'claim_npc_seed'].includes(test.action)
-                        ? resolvePreparedNpcSeeds(test)
-                        : test.action === 'check_work'
-                            ? resolveSocialWorkOpportunity(test)
-                            : test.action === 'reveal_work'
-                                ? resolveSocialWorkReveal(test)
-                                : resolveSocialSeed(test);
+                    result = test.action === 'check_work'
+                        ? resolveSocialWorkOpportunity(test)
+                        : test.action === 'reveal_work'
+                            ? resolveSocialWorkReveal(test)
+                            : resolveSocialSeed(test);
                     break;
                 case 'follow_breadcrumb': {
                     const state = test.state;
@@ -12283,13 +12249,10 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'quest_event' ||
                 oneCase.kind === 'quest_delivery' ||
                 (
-
                     oneCase.kind === 'social' &&
                     [
                         'check_work',
-                        'reveal_work',
-                        'prepare_npc_seeds',
-                        'claim_npc_seed'
+                        'reveal_work'
                     ].includes(oneCase.action)
                 )
             )
@@ -13228,18 +13191,7 @@ function extractAethermoorQuestEvents(text) {
      * A work check is a report of an already narrated interaction.
      * Require it inside the disposable plan block, not in story prose.
      */
-    let npcIntroductionNumber = 0;
-
     for (const plan of text.matchAll(/<plan\b[^>]*>([\s\S]*?)<\/plan>/gi)) {
-        for (const _match of plan[1].matchAll(
-            /<AETHERMOOR:INTRODUCE_NPC\s*\/?>/g
-        )) {
-            events.push({
-                event: 'introduce_npc',
-                introductionNumber: ++npcIntroductionNumber
-            });
-        }
-
         const themePattern =
             /<AETHERMOOR:INSTANCE_THEME\s+instance=["']?([A-Za-z0-9._:-]+)["']?\s*>([\s\S]*?)<\/AETHERMOOR:INSTANCE_THEME>/g;
 
@@ -13395,26 +13347,7 @@ async function processAethermoorAssistantEvents(data) {
         for (const event of events) {
         try {
             let result;
-            if (event.event === 'introduce_npc') {
-                const messageId =
-                    socialWorkIdForAssistantMessage(message);
-
-                assert(
-                    messageId,
-                    'NPC introduction awaits a saved assistant message'
-                );
-
-                result = await runStoredMechanic({
-                    cases: [{
-                        name: 'assistant_npc_seed_claim',
-                        kind: 'social',
-                        action: 'claim_npc_seed',
-                        socialId:
-                            `${messageId}-npc-` +
-                            `${event.introductionNumber}`
-                    }]
-                });
-            } else if (event.event === 'request_encounter') {
+            if (event.event === 'request_encounter') {
                 const messageId =
                     socialWorkIdForAssistantMessage(message);
 
@@ -13942,27 +13875,6 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        /*
-         * Give this reply four usable NPC profiles before the narrator
-         * invents any new named people. The operation is a saved no-op
-         * when the buffer is already full.
-         */
-        if (getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]?.state) {
-            try {
-                await runStoredMechanic({
-                    cases: [{
-                        name: 'prepare_named_npc_profiles',
-                        kind: 'social',
-                        action: 'prepare_npc_seeds'
-                    }]
-                });
-            } catch (error) {
-                reportAethermoorError(
-                    error,
-                    'NPC seed preparation failed'
-                );
-            }
-        }
 
         /*
          * Resolve one NPC-agnostic local opportunity check BEFORE the
@@ -14305,20 +14217,22 @@ globalThis.aethermoorMechanicsInterceptor =
                     '<AETHERMOOR:REQUEST_ENCOUNTER type="elite">. The extension rolls the foes and leaves them spotted, not engaged.'
             });
         }
-
         if (contextState && contextState.encounter?.status !== 'active') {
-            const seeds = (contextState.pendingNpcSeeds || []).slice(0, 2);
+            const savedUserPosition = lastUserIndex >= 0
+                ? chat.slice(0, lastUserIndex).filter(item => item?.is_system !== true).length
+                : chat.filter(item => item?.is_system !== true).length;
+            const profiles = statelessTurnNpcProfiles(contextState, savedUserPosition);
 
             entries.push({
                 id: 'npc-introduction-context',
                 type: 'npc_introduction_context',
                 packet: [
-                    'Seeds for NEWLY NAMED NPCs interacting with the crew (use in order; skip passersby, prior NPCs, or seeded travelers):',
-                    ...seeds.map((entry, index) =>
-                        `  ${index + 1}. Manner: ${entry.seed.demeanor} | ` +
-                        `Inclination: ${entry.seed.inclination.replaceAll('_', ' ')}.`
+                    'Profiles for NEWLY NAMED NPCs interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
+                    ...profiles.map((profile, index) =>
+                        `  ${index + 1}. Stance: ${profile.stance} | Temperament: ${profile.temperament}.` +
+                        (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
                     ),
-                    'For each used seed: write a concise <template> (name, identity, manner, inclination, and "INTRODUCE_NPC already reported; do not report this NPC again.") and emit <AETHERMOOR:INTRODUCE_NPC> in <plan>. Seeds are for characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.'
+                    'Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.'
                 ].join('\n')
             });
         }

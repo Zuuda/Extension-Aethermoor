@@ -428,11 +428,13 @@ export function createAethermoorUi(api) {
 .aethermoor-vendor-detail { color:#9caab8; }
 .aethermoor-inventory-item { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-top:1px solid #1f2730; }
 .aethermoor-inventory-item:first-child { border-top:0; }
+.aethermoor-inventory-item-stacked { flex-direction:column; align-items:stretch; }
 .aethermoor-inventory-item-main { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .aethermoor-inventory-item-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; }
+.aethermoor-inventory-ring-rows { display:grid; gap:5px; }
+.aethermoor-inventory-ring-row { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
 .aethermoor-inventory-item-actions button { padding:4px 7px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; font:inherit; white-space:nowrap; }
 .aethermoor-inventory-item-actions button:hover, .aethermoor-inventory-item-actions button:focus-visible { border-color:#4da6ff; color:#ffffff; }
-.aethermoor-rarity-common { color:#ffffff; }
 .aethermoor-rarity-uncommon, .aethermoor-inventory-gain, .aethermoor-trade-gain { color:#4ade80; }
 .aethermoor-rarity-rare { color:#38bdf8; }
 .aethermoor-rarity-epic { color:#c084fc; }
@@ -2374,86 +2376,86 @@ export function createAethermoorUi(api) {
             };
         }
 
-        function itemComparison(item) {
-            if (!item.owner || !item.slot || !['tansy', 'qtik'].includes(item.owner)) return [];
+        for (const [index, item] of bag.entries()) {
+            const equippable = Boolean(
+                item.owner && item.slot && item.classRestricted !== true &&
+                ['tansy', 'qtik'].includes(item.owner)
+            );
             const isRing = item.slot === 'ring1' || item.slot === 'ring2';
-            if (!isRing) return [slotDiff(item, item.slot)];
+            const r1Filled = equippable && isRing && Number(gear[item.owner]?.ring1?.stat) > 0;
+            const r2Filled = equippable && isRing && Number(gear[item.owner]?.ring2?.stat) > 0;
+            const dualRing = r1Filled && r2Filled;
 
-            const r1Filled = Number(gear[item.owner]?.ring1?.stat) > 0;
-            const r2Filled = Number(gear[item.owner]?.ring2?.stat) > 0;
-            if (r1Filled && r2Filled) {
+            const makeEquipButton = (label, targetSlot = null, title = null) => {
+                const btn = el('button', {
+                    type: 'button',
+                    text: label,
+                    title,
+                    onClick: async () => {
+                        btn.disabled = true;
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'inventory',
+                                {
+                                    name: `equip_inventory_item_${index}`,
+                                    kind: 'gear',
+                                    action: 'equip',
+                                    itemIndex: index,
+                                    ...(targetSlot ? { targetSlot } : {})
+                                },
+                                'Gear equipped.'
+                            );
+                        } finally {
+                            btn.disabled = false;
+                        }
+                    }
+                });
+                return btn;
+            };
+
+            let singleComparison = null;
+            let actionsNode = el('div', { className: 'aethermoor-inventory-item-actions' });
+
+            if (dualRing) {
                 const d1 = slotDiff(item, 'ring1');
                 const d2 = slotDiff(item, 'ring2');
-                return [
-                    { text: `vs Ring 1: ${d1.text}`, className: d1.className },
-                    { text: `vs Ring 2: ${d2.text}`, className: d2.className }
-                ];
-            }
-            const emptySlot = !r1Filled ? 'ring1' : 'ring2';
-            return [slotDiff(item, emptySlot)];
-        }
+                const r1Name = gear[item.owner].ring1?.name || 'Ring 1';
+                const r2Name = gear[item.owner].ring2?.name || 'Ring 2';
 
-        for (const [index, item] of bag.entries()) {
-            const comparisons = itemComparison(item);
-            const equipButtons = [];
-            if (item.owner && item.slot && item.classRestricted !== true) {
-                const isRing = item.slot === 'ring1' || item.slot === 'ring2';
-                const r1Filled = isRing && Number(gear[item.owner]?.ring1?.stat) > 0;
-                const r2Filled = isRing && Number(gear[item.owner]?.ring2?.stat) > 0;
-
-                const makeEquipButton = (label, targetSlot = null, title = null) => {
-                    const btn = el('button', {
-                        type: 'button',
-                        text: label,
-                        title,
-                        onClick: async () => {
-                            btn.disabled = true;
-                            try {
-                                await runAethermoorPanelCase(
-                                    host,
-                                    'inventory',
-                                    {
-                                        name: `equip_inventory_item_${index}`,
-                                        kind: 'gear',
-                                        action: 'equip',
-                                        itemIndex: index,
-                                        ...(targetSlot ? { targetSlot } : {})
-                                    },
-                                    'Gear equipped.'
-                                );
-                            } finally {
-                                btn.disabled = false;
-                            }
-                        }
-                    });
-                    return btn;
-                };
-
-                if (isRing && r1Filled && r2Filled) {
-                    const r1Name = gear[item.owner].ring1?.name || 'Ring 1';
-                    const r2Name = gear[item.owner].ring2?.name || 'Ring 2';
-                    equipButtons.push(
-                        makeEquipButton('Equip R1', 'ring1', `Replace Ring 1 (${r1Name})`),
+                actionsNode = el('div', { className: 'aethermoor-inventory-item-actions aethermoor-inventory-ring-rows' },
+                    el('div', { className: 'aethermoor-inventory-ring-row' },
+                        el('span', { className: d1.className, text: d1.text }),
+                        makeEquipButton('Equip R1', 'ring1', `Replace Ring 1 (${r1Name})`)
+                    ),
+                    el('div', { className: 'aethermoor-inventory-ring-row' },
+                        el('span', { className: d2.className, text: d2.text }),
                         makeEquipButton('Equip R2', 'ring2', `Replace Ring 2 (${r2Name})`)
-                    );
-                } else if (isRing) {
-                    const emptySlot = !r1Filled ? 'ring1' : 'ring2';
-                    equipButtons.push(
-                        makeEquipButton('Equip', emptySlot, `Equip in empty ${emptySlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
-                    );
-                } else {
-                    equipButtons.push(makeEquipButton('Equip'));
-                }
+                    )
+                );
+            } else if (equippable) {
+                const targetSlot = isRing ? (!r1Filled ? 'ring1' : 'ring2') : item.slot;
+                singleComparison = slotDiff(item, targetSlot);
+                actionsNode.appendChild(
+                    isRing
+                        ? makeEquipButton('Equip', targetSlot, `Equip in empty ${targetSlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
+                        : makeEquipButton('Equip')
+                );
             }
 
-            bagSection.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+            bagSection.appendChild(el('div', {
+                className: `aethermoor-inventory-item${dualRing ? ' aethermoor-inventory-item-stacked' : ''}`
+            },
                 el('div', { className: 'aethermoor-inventory-item-main' },
                     el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
-                    el('div', { className: 'aethermoor-vendor-detail', text: [gearSlotLabel(item), item.bound ? 'Bound' : 'Unbound'].filter(Boolean).join(' · ') }),
+                    el('div', {
+                        className: 'aethermoor-vendor-detail',
+                        text: [isRing ? 'Ring' : gearSlotLabel(item), item.bound ? 'Bound' : 'Unbound'].filter(Boolean).join(' · ')
+                    }),
                     item.trinket?.name ? el('div', { style: { color: '#ffd166', fontSize: '11px' }, text: `★ ${item.trinket.name} — ${item.trinket.summary}` }) : null,
-                    ...comparisons.map(c => el('div', { className: c.className, text: c.text }))
+                    singleComparison ? el('div', { className: singleComparison.className, text: singleComparison.text }) : null
                 ),
-                el('div', { className: 'aethermoor-inventory-item-actions' }, equipButtons)
+                actionsNode
             ));
         }
 

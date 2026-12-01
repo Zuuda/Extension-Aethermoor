@@ -5801,6 +5801,7 @@ function resolveTravelStep(test) {
     if (journey?.status === 'paused') journey.status = 'traveling';
 
     state.trailSign = null;
+    delete state.curioBriefedForVisit;
 
     // Last route segment: destination content supplies the arrival scene without a random travel roll.
     if (journey && journey.completedSegments >= journey.totalSegments - 1) {
@@ -11378,6 +11379,7 @@ function resolveSyncLocation(test) {
 
     state.currentJourney = null;
     state.trailSign = null;
+    delete state.curioBriefedForVisit;
 
     const outcome = {
         ok: true,
@@ -13711,7 +13713,8 @@ function settlementShopBriefingPacket(state, settlement) {
             gearNames.join('; ') + '.',
         `Herbalist: ${potions.join('; ')}.`,
         `Inn Services: ${inn.join('; ')}.`,
-        'Write a compact <template> note recording these exact shop menus, item names, and prices so they stay in chat memory.'
+        'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
+        'Write a compact <template> note recording these exact shop menus, item names, prices, and the curio buyer rule so they stay in chat memory.'
     ].join('\n');
 }
 
@@ -14657,6 +14660,10 @@ async function consumeAethermoorHandoff(injected) {
             if (match && stored.state) {
                 stored.state.shopBriefedZones ||= {};
                 stored.state.shopBriefedZones[Number(match[1])] = true;
+                stored.state.curioBriefedForVisit = true;
+            }
+            if (id === 'curio-briefing-visit' && stored.state) {
+                stored.state.curioBriefedForVisit = true;
             }
         }
 

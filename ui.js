@@ -506,9 +506,27 @@ export function createAethermoorUi(api) {
 .aethermoor-doll-slot-name { font-size:11px; font-weight:700; line-height:1.3; margin:4px 0; overflow-wrap:anywhere; }
 .aethermoor-doll-slot-bonus { color:#4ade80; font-size:10px; }
 .aethermoor-doll-spacer { display:flex; align-items:center; justify-content:center; min-height:68px; opacity:0.22; pointer-events:none; }
-.aethermoor-charsheet-bag { margin-top:12px; padding-top:10px; border-top:1px solid #2b3542; }
-.aethermoor-charsheet-bag > h3 { margin:0 0 6px; color:#ffffff; font-size:12px; }
-.aethermoor-charsheet-bag-empty { min-height:36px; }.aethermoor-combat-window { border-left-color:#ef4444; width:min(680px,calc(100vw - 24px)); height:min(82vh,780px); }
+.aethermoor-charsheet-window { display:flex; flex-direction:column; overflow:hidden; height:min(85vh,800px); }
+.aethermoor-charsheet-window .aethermoor-shop-header { position:static; flex:0 0 auto; }
+.aethermoor-charsheet-body { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; overflow-y:auto; padding-top:4px; }
+.aethermoor-charsheet-top { flex:0 0 auto; }
+.aethermoor-charsheet-bag { display:flex; flex-direction:column; flex:1 1 auto; min-height:180px; margin-top:12px; padding-top:10px; border-top:1px solid #2b3542; }
+.aethermoor-charsheet-bag > h3 { flex:0 0 auto; margin:0 0 8px; color:#ffffff; font-size:12px; }
+.aethermoor-charsheet-bag-scroll { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
+.aethermoor-bag-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.aethermoor-bag-card { display:flex; flex-direction:column; gap:5px; min-width:0; padding:7px 8px; background:#181d23; border:1px solid #2b3542; border-radius:2px; box-sizing:border-box; }
+.aethermoor-bag-card:hover { border-color:#4da6ff; }
+.aethermoor-bag-card-head { display:flex; align-items:baseline; justify-content:space-between; gap:6px; color:#9caab8; font-size:10px; text-transform:uppercase; letter-spacing:0.4px; }
+.aethermoor-bag-card-meta { flex-shrink:0; white-space:nowrap; color:#6e7f91; }
+.aethermoor-bag-card-name { font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.aethermoor-bag-card-trinket { color:#ffd166; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.aethermoor-bag-card-foot { display:grid; gap:4px; margin-top:auto; padding-top:5px; border-top:1px solid #1f2730; }
+.aethermoor-bag-card-row { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; }
+.aethermoor-bag-card-diff { min-width:0; overflow-wrap:anywhere; }
+.aethermoor-bag-card-row button { flex-shrink:0; padding:3px 7px; color:#d0d7de; background:#12161c; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; font-size:10px; white-space:nowrap; }
+.aethermoor-bag-card-row button:hover, .aethermoor-bag-card-row button:focus-visible { border-color:#4da6ff; color:#ffffff; }
+.aethermoor-charsheet-bag-empty { color:#6e7f91; font-size:11px; padding:8px 0; }
+.aethermoor-combat-window { border-left-color:#ef4444; width:min(680px,calc(100vw - 24px)); height:min(82vh,780px); }
 .aethermoor-combat-window-body { display:grid; gap:10px; margin-top:8px; }
 .aethermoor-combat-surface .aethermoor-combat-choice-group[hidden] { display:none; }
 .aethermoor-combat-surface .aethermoor-combat-choice-group { min-width:0; margin:8px 0; }
@@ -536,7 +554,7 @@ export function createAethermoorUi(api) {
 .aethermoor-shadow-popup-actions button[data-primary="true"] { background:#1c1330; border-color:#7c3aed; color:#e9d5ff; }
 .aethermoor-shadow-popup-actions button:hover:not(:disabled), .aethermoor-shadow-popup-actions button:focus-visible:not(:disabled) { border-color:#a855f7; color:#ffffff; }
 .aethermoor-shadow-popup-actions button:disabled { opacity:0.45; cursor:not-allowed; }
-@media (max-width:600px) {.aethermoor-panel { right:8px; bottom:72px; width:calc(100vw - 16px); height:min(70vh,560px); min-width:0; resize:both; } .aethermoor-tab { padding-inline:4px; } .aethermoor-trade-columns { grid-template-columns:1fr; } .aethermoor-charsheet-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) {.aethermoor-panel { right:8px; bottom:72px; width:calc(100vw - 16px); height:min(70vh,560px); min-width:0; resize:both; } .aethermoor-tab { padding-inline:4px; } .aethermoor-trade-columns, .aethermoor-bag-grid { grid-template-columns:1fr; } .aethermoor-charsheet-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 `;
         document.head.appendChild(style);
     }
@@ -2515,11 +2533,10 @@ export function createAethermoorUi(api) {
         const fleeBonus = Math.min(3, Math.floor(stats.luk / 5));
         const vitalsPierce = Math.floor((crew.weasels.active + shadows.slots) / 2);
         const momentumQuota = 1 + Math.floor(Math.max(0, maxSlots - shadows.slots) / 4);
-
         const existingPanel = inPlace ? document.getElementById('aethermoor_charsheet_window') : null;
         if (!inPlace) document.getElementById('aethermoor_charsheet_window')?.remove();
-        const savedScrollTop = existingPanel ? existingPanel.scrollTop : 0;
-
+        const savedBodyScrollTop = existingPanel?.querySelector('.aethermoor-charsheet-body')?.scrollTop || 0;
+        const savedBagScrollTop = existingPanel?.querySelector('.aethermoor-charsheet-bag-scroll')?.scrollTop || 0;
         const statCards = [
             {
                 label: 'Crew ATK', value: String(stats.atk), sub: `Fire Melee: +${fireBonus}/exch`, accent: '#ef4444',
@@ -2630,6 +2647,7 @@ export function createAethermoorUi(api) {
         let close;
 
         if (panel) {
+            panel.classList.add('aethermoor-charsheet-window');
             const titleNode = panel.querySelector('.aethermoor-shop-title');
             if (titleNode) titleNode.textContent = titleText;
             body = panel.querySelector('.aethermoor-charsheet-body');
@@ -2652,7 +2670,7 @@ export function createAethermoorUi(api) {
             body = el('div', { className: 'aethermoor-charsheet-body' });
             panel = el('section', {
                 id: 'aethermoor_charsheet_window',
-                className: 'aethermoor-shop',
+                className: 'aethermoor-shop aethermoor-charsheet-window',
                 attrs: { role: 'dialog', 'aria-label': 'Character Sheet, Paper Doll, and Bag Reserves' }
             }, header, body);
             document.body.appendChild(panel);
@@ -2665,13 +2683,17 @@ export function createAethermoorUi(api) {
             if (node) node.classList.toggle('aethermoor-doll-highlight', active);
         };
 
+        const bagScroll = el('div', { className: 'aethermoor-charsheet-bag-scroll' });
         const bagSection = el('section', { className: 'aethermoor-charsheet-bag' },
-            el('h3', { text: `BAG RESERVES · ${bag.length}` })
+            el('h3', { text: `BAG RESERVES · ${bag.length}` }),
+            bagScroll
         );
 
         if (bag.length === 0) {
-            bagSection.appendChild(el('div', { className: 'aethermoor-charsheet-bag-empty' }));
+            bagScroll.appendChild(el('div', { className: 'aethermoor-charsheet-bag-empty', text: 'Bag Reserves is empty.' }));
         } else {
+            const bagGrid = el('div', { className: 'aethermoor-bag-grid' });
+
             for (const [index, item] of bag.entries()) {
                 const equippable = Boolean(
                     item.owner && item.slot && item.classRestricted !== true &&
@@ -2681,6 +2703,24 @@ export function createAethermoorUi(api) {
                 const r1Filled = equippable && isRing && Number(gear[item.owner]?.ring1?.stat) > 0;
                 const r2Filled = equippable && isRing && Number(gear[item.owner]?.ring2?.stat) > 0;
                 const dualRing = r1Filled && r2Filled;
+                const rawStat = Number(item.rawStat ?? item.stat ?? 0);
+                const rarityKey = String(item.rarity || 'common').toLowerCase();
+                const rarityColor = item.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#ffffff';
+                const pawnValue = item.sellValue ?? rawStat * 2;
+
+                const headerLeft = equippable
+                    ? `${item.owner === 'qtik' ? "Q'tik" : 'Tansy'} · ${isRing ? 'Ring' : (GEAR_SLOT_LABELS[item.slot] || item.slot)}`
+                    : item.slot === 'skill_tome'
+                        ? 'Skill Tome'
+                        : (gearSlotLabel(item) || 'Gear');
+                const headerRight = `${rawStat > 0 ? `S${rawStat} · ` : ''}${item.bound ? 'Bound' : 'Unbound'}`;
+
+                const tooltipLines = [
+                    formatGearLabel(item),
+                    `${headerLeft} (${item.rarity || 'Common'}) · ${item.bound ? 'Bound' : 'Unbound'}`,
+                    ...(item.trinket?.name ? [`★ ${item.trinket.name} — ${item.trinket.summary}`] : []),
+                    `Pawn Value: ${pawnValue}s${item.bound !== true && item.tradeStreamEligible !== false ? ' · Aether-Net eligible' : ''}`
+                ];
 
                 const makeEquipButton = (label, targetSlot, title = null) => {
                     const btn = el('button', {
@@ -2724,8 +2764,8 @@ export function createAethermoorUi(api) {
                     return btn;
                 };
 
-                let singleComparison = null;
-                let actionsNode = el('div', { className: 'aethermoor-inventory-item-actions' });
+                const footer = el('div', { className: 'aethermoor-bag-card-foot' });
+                let cardHoverSlot = null;
 
                 if (dualRing) {
                     const d1 = inventorySlotDiff(gear, item, 'ring1');
@@ -2733,46 +2773,78 @@ export function createAethermoorUi(api) {
                     const r1Name = gear[item.owner].ring1?.name || 'Ring 1';
                     const r2Name = gear[item.owner].ring2?.name || 'Ring 2';
 
-                    actionsNode = el('div', { className: 'aethermoor-inventory-item-actions aethermoor-inventory-ring-rows' },
-                        el('div', { className: 'aethermoor-inventory-ring-row' },
-                            el('span', { className: d1.className, text: d1.text }),
+                    footer.append(
+                        el('div', {
+                            className: 'aethermoor-bag-card-row',
+                            onMouseenter: () => setSlotHighlight(item.owner, 'ring1', true),
+                            onMouseleave: () => setSlotHighlight(item.owner, 'ring1', false)
+                        },
+                            el('span', { className: `aethermoor-bag-card-diff ${d1.className}`, text: `R1: ${d1.text}` }),
                             makeEquipButton('Equip R1', 'ring1', `Replace Ring 1 (${r1Name})`)
                         ),
-                        el('div', { className: 'aethermoor-inventory-ring-row' },
-                            el('span', { className: d2.className, text: d2.text }),
+                        el('div', {
+                            className: 'aethermoor-bag-card-row',
+                            onMouseenter: () => setSlotHighlight(item.owner, 'ring2', true),
+                            onMouseleave: () => setSlotHighlight(item.owner, 'ring2', false)
+                        },
+                            el('span', { className: `aethermoor-bag-card-diff ${d2.className}`, text: `R2: ${d2.text}` }),
                             makeEquipButton('Equip R2', 'ring2', `Replace Ring 2 (${r2Name})`)
                         )
                     );
                 } else if (equippable) {
                     const targetSlot = isRing ? (!r1Filled ? 'ring1' : 'ring2') : item.slot;
-                    singleComparison = inventorySlotDiff(gear, item, targetSlot);
-                    actionsNode.appendChild(
-                        isRing
-                            ? makeEquipButton('Equip', targetSlot, `Equip in empty ${targetSlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
-                            : makeEquipButton('Equip', targetSlot)
+                    const diff = inventorySlotDiff(gear, item, targetSlot);
+                    cardHoverSlot = targetSlot;
+
+                    footer.appendChild(
+                        el('div', { className: 'aethermoor-bag-card-row' },
+                            el('span', { className: `aethermoor-bag-card-diff ${diff.className}`, text: diff.text }),
+                            isRing
+                                ? makeEquipButton('Equip', targetSlot, `Equip in empty ${targetSlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
+                                : makeEquipButton('Equip', targetSlot)
+                        )
+                    );
+                } else {
+                    footer.appendChild(
+                        el('div', { className: 'aethermoor-bag-card-row' },
+                            el('span', {
+                                className: 'aethermoor-bag-card-diff aethermoor-inventory-neutral',
+                                text: `Pawn ${pawnValue}s${item.bound !== true && item.tradeStreamEligible !== false ? ' · Aether-Net' : ''}`
+                            })
+                        )
                     );
                 }
 
-                bagSection.appendChild(el('div', {
-                    className: `aethermoor-inventory-item${dualRing ? ' aethermoor-inventory-item-stacked' : ''}`
+                bagGrid.appendChild(el('div', {
+                    className: 'aethermoor-bag-card',
+                    style: { borderLeft: `3px solid ${rarityColor}` },
+                    title: tooltipLines.join('\n'),
+                    ...(cardHoverSlot
+                        ? {
+                            onMouseenter: () => setSlotHighlight(item.owner, cardHoverSlot, true),
+                            onMouseleave: () => setSlotHighlight(item.owner, cardHoverSlot, false)
+                        }
+                        : {})
                 },
-                    el('div', { className: 'aethermoor-inventory-item-main' },
-                        el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
-                        el('div', {
-                            className: 'aethermoor-vendor-detail',
-                            text: [isRing ? 'Ring' : gearSlotLabel(item), item.bound ? 'Bound' : 'Unbound'].filter(Boolean).join(' · ')
-                        }),
-                        item.trinket?.name
-                            ? el('div', { style: { color: '#ffd166', fontSize: '11px' }, text: `★ ${item.trinket.name} — ${item.trinket.summary}` })
-                            : null,
-                        singleComparison ? el('div', { className: singleComparison.className, text: singleComparison.text }) : null
+                    el('div', { className: 'aethermoor-bag-card-head' },
+                        el('span', { text: headerLeft }),
+                        el('span', { className: 'aethermoor-bag-card-meta', text: headerRight })
                     ),
-                    actionsNode
+                    el('div', {
+                        className: `aethermoor-bag-card-name ${rarityClass(item)}`,
+                        text: item.name || formatGearLabel(item)
+                    }),
+                    item.trinket?.name
+                        ? el('div', { className: 'aethermoor-bag-card-trinket', text: `★ ${item.trinket.name}` })
+                        : null,
+                    footer
                 ));
             }
+
+            bagScroll.appendChild(bagGrid);
         }
 
-        body.append(
+        const topSection = el('div', { className: 'aethermoor-charsheet-top' },
             el('div', { className: 'aethermoor-charsheet-stats' },
                 statCards.map(c => el('div', {
                     className: 'aethermoor-charsheet-stat',
@@ -2805,12 +2877,14 @@ export function createAethermoorUi(api) {
                         )
                     )
                 )
-            ),
-            bagSection
+            )
         );
 
+        body.append(topSection, bagSection);
+
         if (inPlace) {
-            panel.scrollTop = savedScrollTop;
+            body.scrollTop = savedBodyScrollTop;
+            bagScroll.scrollTop = savedBagScrollTop;
         } else if (close) {
             close.focus();
         }

@@ -547,22 +547,19 @@ export function tradeListingNarrationPacket(result) {
 export function chestLootNarrationLines(cache) {
     if (cache.kind === 'curio' || cache.kind === 'rare_curio') {
         const curio = cache.curio;
-        const buyerNote = curio.buyerInterest === 'collector'
-            ? 'BUYER RULE (PRIVATE): The Blacksmith, Herbalist, and Innkeeper will NOT buy curios—they wave them off. Only a niche collector, antiquarian, or specialist enthusiast will buy this piece; include a visible historical or Pre-Calamity detail.'
-            : 'BUYER RULE (PRIVATE): The Blacksmith, Herbalist, and Innkeeper will NOT buy curios—they have no use for trinkets and will wave them off. Only a pawnbroker, scrap-dealer, or niche collector will buy it.';
 
         return [
             `Found (${curio.rarity} Curio) — locked resale value ${curio.value} silver.`,
             'Invent a short, distinct, locally grounded name (3–60 chars, no numbers or stats) and a brief physical description fitting the current region and exact spot where it was found.',
-            buyerNote,
+            ...(curio.rarity === 'Rare'
+                ? ['Include a visible historical or Pre-Calamity detail that would catch a collector’s eye.']
+                : []),
             'Display this exact System HTML card verbatim (visible to Q’tik and Tansy), replacing ONLY [Curio Name] with your invented name:',
             acquiredItemsCardHtml([{ kind: 'curio', curio: { ...curio, name: '[Curio Name]' } }]),
             `In <plan>, register the exact same name with: <AETHERMOOR:CURIO_NAME id="${curio.id}">Curio Name</AETHERMOOR:CURIO_NAME>`,
             'Write a concise <template> note recording this curio’s name, physical details, and locked value.'
         ];
     }
-
-
 
     if (cache.kind === 'consumable') {
         return [

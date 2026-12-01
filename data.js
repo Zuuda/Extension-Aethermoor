@@ -442,15 +442,16 @@ export const QUEST_ARCHETYPES = [
                     'A damaged Imperial survey log points to a sister-vault ' +
                     'whose outer seal collapsed, letting something move inside.',
                 truth:
-                    'Hostile squatters have claimed the breached vault as ' +
-                    'their den.',
+                    'A hostile monster pack or aether-warped threat has ' +
+                    'claimed the breached vault as its den.',
                 facts: {
                     site: 'the breached sister-vault',
-                    threat: 'the vault occupants',
+                    threat: 'the hostile den-dwellers',
                     evidence: 'recent tracks passing through the cracked seal',
                     obstacle: 'a narrow approach watched from inside the breach'
                 }
             },
+
             {
                 variantId: 'leyline_anomaly',
                 ranks: ['D', 'C', 'B'],

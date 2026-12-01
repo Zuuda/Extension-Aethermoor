@@ -1,3 +1,4 @@
+// This is the start of ui.js
 import { getContext } from '../../../extensions.js';
 import {
     WORLD_GEOGRAPHY,
@@ -2483,7 +2484,7 @@ export function createAethermoorUi(api) {
             },
             {
                 label: 'Tansy Vitality', value: `${crew.tansy.hp} / ${stats.tansyMaxHp}`, sub: 'Backline Commander', accent: '#f9a8d4',
-                tooltip: `TANSY VITALITY (${crew.tansy.hp}/${stats.tansyMaxHp} HP)\n• Base (35 + 15 × Lv ${level}): ${35 + 15 * level} HP\n• Tansy Vitality Gear: +${gearTansyHp} HP\n• Achievements: +${ach.tansyHp} HP\n\nEFFECTS:\n• Backline HP pool against enemy Archers and Sweeping Cleave splash (10% of MaxHP = ${Math.ceil(stats.tansyMaxHp * 0.1)} dmg).`
+                tooltip: `TANSY VITALITY (${crew.tansy.hp}/${stats.tansyMaxHp} HP)\n• Base (35 + 15 × Lv ${level}): ${35 + 15 * level} HP\n• Tansy Vitality Gear: +${gearTansyHp} HP\n• Achievements: +${ach.tansyHp} HP\n\nEFFECTS:\n• Backline HP pool against enemy Skirmishers and Sweeping Cleave splash (10% of MaxHP = ${Math.ceil(stats.tansyMaxHp * 0.1)} dmg).`
             },
             {
                 label: 'Summon Pack', value: `${crew.weasels.active + shadows.slots} / ${maxSlots} Slots`, sub: `Weasels: ${crew.weasels.active} · Pierce: ${vitalsPierce}`, accent: '#c084fc',
@@ -4978,7 +4979,7 @@ export function createAethermoorUi(api) {
                     'and shreds target DEF by max(2, 2 × Target Tier) for the turn. ' +
                     'Carapace can reflect Q’tik’s personal damage.',
                 bodyguard:
-                    `Hunkers down to protect Tansy: redirects 50% of all Archer damage ` +
+                    `Hunkers down to protect Tansy: redirects 50% of all Skirmisher damage ` +
                     `onto Q’tik, completely blocks Sweeping Cleave splash to Tansy, ` +
                     `adds +${Math.max(2, Math.floor(stats.def / 3))} frontline DEF, ` +
                     'and reduces Base Bleed by 1 (min 1). Forfeits Q’tik’s personal attack ' +
@@ -5011,7 +5012,7 @@ export function createAethermoorUi(api) {
                     'rolls 2–4 on remaining exchanges. Does not cancel telegraphs. ' +
                     `Enemy roll 1 grants Exposed (+${stats.luk} damage).`,
                 vitals:
-                    'Doubles loose-weasel and Shadow-Archer attack contributions. ' +
+                    'Doubles loose-weasel and Shadow-Skirmisher attack contributions. ' +
                     'Boosts Tansy’s equipped Keystone Trinket by 1.5×. On rolls 2–6, ' +
                     `pierces up to ${vitalsPierce} target DEF based on current summons.`,
                 overrun:
@@ -5023,7 +5024,7 @@ export function createAethermoorUi(api) {
                     'Removes loose-weasel attack participation and protects ' +
                     'loose weasels from Carapace/Cleave destruction (does NOT ' +
                     'block Sweeping Cleave splash to Tansy; use Bodyguard for that). ' +
-                    'Shadow-Archer attack remains; Q’tik can still take Carapace reflection.',
+                    'Shadow-Skirmisher attack remains; Q’tik can still take Carapace reflection.',
                 surge:
                     'Once per encounter. Immediately refills all available ' +
                     'loose-weasel slots before exchanges, preserving Shadows. ' +
@@ -5040,9 +5041,9 @@ export function createAethermoorUi(api) {
                 raise_shadow:
                     'Fuses 3 summon slots (consuming loose weasels if needed) to ' +
                     'summon a bound Shadow from your deck before this turn’s exchanges. ' +
-                    'Shadow-Ranged can stack; Mender, Hexer, and Warder are 1 active each.',
+                    'Shadow-Skirmisher can stack; Mender, Hexer, and Warder are 1 active each.',
                 unfuse_shadow:
-                    'Unfuses an active Shadow (1 copy at a time for Shadow-Ranged) ' +
+                    'Unfuses an active Shadow (1 copy at a time for Shadow-Skirmisher) ' +
                     'before this turn’s exchanges, immediately restoring 3 loose ' +
                     'Shadow-Weasels for maximum swarm damage.'
             }
@@ -5222,7 +5223,7 @@ export function createAethermoorUi(api) {
         if (deck.length === 0) {
             section.appendChild(el('div', {
                 className: 'aethermoor-ui-text',
-                text: 'No shadow imprints bound yet. Defeat Ranged, Mender, Hexer, or Brute foes to bind imprints.'
+                text: 'No shadow imprints bound yet. Defeat Skirmisher, Mender, Hexer, or Brute foes to bind imprints.'
             }));
             inlineHost.appendChild(section);
             return;
@@ -5264,7 +5265,7 @@ export function createAethermoorUi(api) {
                     type: 'button',
                     text: '+1 Fuse',
                     disabled: looseCapacity < 3,
-                    title: looseCapacity < 3 ? 'Need 3 free/weasel slots to fuse another copy.' : 'Fuse 1 more Shadow-Ranged (3 slots)',
+                    title: looseCapacity < 3 ? 'Need 3 free/weasel slots to fuse another copy.' : 'Fuse 1 more Shadow-Skirmisher (3 slots)',
                     onClick: () => runFormationAction(
                         addBtn,
                         {
@@ -5977,3 +5978,4 @@ export function createAethermoorUi(api) {
         takeQueuedInn
     };
 }
+// This is the end of ui.js

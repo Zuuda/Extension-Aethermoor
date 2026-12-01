@@ -8429,7 +8429,7 @@ function resolveQuestAction(test) {
     return result;
 }
 
-function equipBagItem(stateInput, itemIndex) {
+function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
     assert(stateInput && typeof stateInput === 'object', 'gear equip requires state');
     const state = clone(stateInput);
 
@@ -8449,18 +8449,40 @@ function equipBagItem(stateInput, itemIndex) {
     const ownerSlots = item.owner === 'tansy' ? TANSY_SLOTS : QTIK_SLOTS;
     assert(ownerSlots.includes(item.slot), `Invalid ${item.owner} equipment slot: ${item.slot}`);
 
-    if (item.owner === 'tansy' && MODULAR_TANSY.has(item.slot)) {
-        assert(['vitality', 'luck'].includes(item.variant), `Tansy ${item.slot} requires vitality or luck variant`);
+    const isRing = item.slot === 'ring1' || item.slot === 'ring2';
+    let targetSlot = item.slot;
+    if (isRing) {
+        if (requestedSlot !== null && requestedSlot !== undefined) {
+            assert(
+                requestedSlot === 'ring1' || requestedSlot === 'ring2',
+                `Invalid ring target slot: ${requestedSlot}`
+            );
+            targetSlot = requestedSlot;
+        } else {
+            const otherRing = item.slot === 'ring1' ? 'ring2' : 'ring1';
+            const currentOccupied = Number(state.crew.gear[item.owner]?.[item.slot]?.stat) > 0;
+            const otherEmpty = !(Number(state.crew.gear[item.owner]?.[otherRing]?.stat) > 0);
+            if (currentOccupied && otherEmpty) {
+                targetSlot = otherRing;
+            }
+        }
+    } else if (requestedSlot !== null && requestedSlot !== undefined) {
+        assert(requestedSlot === item.slot, `Item cannot be equipped in ${requestedSlot}`);
+    }
+
+    if (item.owner === 'tansy' && MODULAR_TANSY.has(targetSlot)) {
+        assert(['vitality', 'luck'].includes(item.variant), `Tansy ${targetSlot} requires vitality or luck variant`);
     }
     if (item.owner === 'qtik') {
-        assert(['vitality', 'bulwark'].includes(item.variant), `Q'tik ${item.slot} requires vitality or bulwark variant`);
+        assert(['vitality', 'bulwark'].includes(item.variant), `Q'tik ${targetSlot} requires vitality or bulwark variant`);
     }
 
     const oldDerived = derived(state.crew);
     const character = state.crew[item.owner];
-    const oldItem = state.crew.gear[item.owner][item.slot] || null;
+    const oldItem = state.crew.gear[item.owner][targetSlot] || null;
     const equippedItem = {
         ...item,
+        slot: targetSlot,
         stat: item.rawStat,
         bound: true,
         classRestricted: false,
@@ -8475,17 +8497,18 @@ function equipBagItem(stateInput, itemIndex) {
             ...oldItem,
             name: oldItem.name || 'Replaced gear',
             owner: item.owner,
-            slot: item.slot,
+            slot: targetSlot,
             rawStat: oldItem.stat,
             bound: Boolean(oldItem.bound),
             classRestricted: false,
             tradeStreamEligible: oldItem.bound !== true,
             sellValue: oldItem.sellValue ?? 2 * oldItem.stat,
-            bonus: lootBonus(item.owner, item.slot, oldItem.variant || null, oldItem.stat)
+            bonus: lootBonus(item.owner, targetSlot, oldItem.variant || null, oldItem.stat)
         });
     }
 
-    state.crew.gear[item.owner][item.slot] = equippedItem;
+    state.crew.gear[item.owner][targetSlot] = equippedItem;
+
     const newDerived = derived(state.crew);
 
     // Adjust current HP by the MaxHP delta and clamp to the new maximum.
@@ -11394,8 +11417,9 @@ function resolveBatch(args) {
                         test.action === 'equip',
                         `${name}: unsupported gear action '${test.action}'`
                     );
-                    result = equipBagItem(test.state, test.itemIndex);
+                    result = equipBagItem(test.state, test.itemIndex, test.targetSlot ?? null);
                     break;
+
                 case 'currency':
                     result = resolveCurrencyAction(test);
                     break;

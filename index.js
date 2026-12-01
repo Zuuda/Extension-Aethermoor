@@ -2519,9 +2519,6 @@ function combatNarrativeTurn(
                 const menderDrainOnlyMatch = /^Shadow-Mender drained \d+ HP from (\S+)$/.exec(effect);
 
                 const bodyguardSplitMatch = /^Bodyguard split (\S+)'s shot/.exec(effect);
-
-                if (bodyguardSplitMatch) {
-                    describedBacklineHit = true;
                 if (bodyguardSplitMatch) {
                     describedBacklineHit = true;
                     events.push(`Q'tik absorbed half of ${foeLabelOrFallback(bodyguardSplitMatch[1])}'s strike on Tansy, with the remainder grazing Tansy's Shadow-Veil.`);

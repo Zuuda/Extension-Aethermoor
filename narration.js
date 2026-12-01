@@ -1,3 +1,4 @@
+// This is the start of narration.js
 import {
     nextXp,
     zoneDisplayName,
@@ -999,10 +1000,10 @@ export function trailSignInvestigationNarrationPacket(result) {
 
 const NARRATIVE_ROLE_CUES = {
     brute: 'frontline bruiser',
-    archer: 'ranged attacker (weapons like bow, sling, or spell, or natural like spit or thrown hazard)',
-    mender: 'healer / support',
-    hexer: 'debuffer / hexer',
-    buffer: 'pack protector / buffer',
+    archer: 'backline threat (ranged attacker OR fast flanker/ambusher that slips past the frontline)',
+    mender: 'sustainer / support (healer, repair-unit, symbiotic sap, or rallying leader)',
+    hexer: 'disruptor / debuffer (venom, spore cloud, aether-static, maddening howl, or hex)',
+    buffer: 'pack protector / bolsterer (aura, ward, pack-rally, or defensive plating)',
     elite: 'elite threat',
     boss: 'regional boss threat'
 };
@@ -1021,7 +1022,8 @@ export function discoveryNarrationPacket(encounter, state = null) {
         'A new encounter has been discovered.',
         `Region: ${regionLabel}.`,
         `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
-        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location so their role makes fictional sense (e.g., if a beast pack has a ranged attacker or healer, explain how—such as a rider, spitting variant, or shamanic leader). Keep the opponent count consistent.',
+        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a beast pack’s backline threat can be a fast flanker rather than a spitter; a construct’s sustainer can be a repair unit). Keep the opponent count consistent.',
+        'Threat ecology: For wilderness and ruin/dungeon encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local faction tension explicitly calls for humanoids. Never frame combat encounters as peaceful wildlife protecting young or ordinary bystanders going about their lives.',
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id !== 'none'
             ? [
@@ -2093,3 +2095,4 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
             'ordinary scene to discuss naming.'
     ].join('\n');
 }
+// This is the end of narration.js

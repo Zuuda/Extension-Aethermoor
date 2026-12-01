@@ -342,6 +342,13 @@ export function createAethermoorUi(api) {
     }
 
     function openAethermoorTab(tab) {
+        if (tab === 'combat') {
+            void openAethermoorCombatWindow().catch(error => {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            });
+            return;
+        }
+
         aethermoorActiveTab = tab;
 
         if (aethermoorPanelOpen && aethermoorPanelElement?.hidden === false) {
@@ -501,20 +508,24 @@ export function createAethermoorUi(api) {
 .aethermoor-doll-spacer { display:flex; align-items:center; justify-content:center; min-height:68px; opacity:0.22; pointer-events:none; }
 .aethermoor-charsheet-bag { margin-top:12px; padding-top:10px; border-top:1px solid #2b3542; }
 .aethermoor-charsheet-bag > h3 { margin:0 0 6px; color:#ffffff; font-size:12px; }
-.aethermoor-charsheet-bag-empty { min-height:36px; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-group { min-width:0; margin:10px 0; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choices { display:flex; flex-direction:row; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice { display:inline-flex; flex:0 0 auto; flex-direction:column; align-items:center; justify-content:center; min-width:82px; max-width:100%; min-height:42px; padding:7px 10px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; text-align:center; line-height:1.25; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice:hover, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice:focus-visible { color:#ffffff; border-color:#4da6ff; background:#202b36; transform:none; animation:none; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice[aria-pressed="true"] { border-color:#4ade80; outline:2px solid #4ade80; outline-offset:1px; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice:disabled, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice[aria-disabled="true"] { opacity:0.35; cursor:not-allowed; transform:none; animation:none; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-controls { width:100%; max-width:100%; min-width:0; box-sizing:border-box; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-status, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-result { width:100%; max-width:100%; min-width:0; box-sizing:border-box; white-space:pre-wrap !important; overflow-wrap:anywhere; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-result { max-height:260px; overflow-y:auto; margin:8px 0 0; padding:8px 10px; background:#101419; border:1px solid #2b3542; border-left:3px solid #ef4444; border-radius:2px; font:11px/1.45 Consolas,monospace; color:#d0d7de; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-forecast { margin:8px 0; padding:7px 10px; background:#101419; border:1px solid #2b3542; border-left:3px solid #ffd166; border-radius:2px; font:11px/1.45 Consolas,monospace; color:#ffd166; white-space:pre-wrap; overflow-wrap:anywhere; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-title, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-detail, .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-telegraph { display:block; width:100%; text-align:center; overflow-wrap:anywhere; }
-.aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-telegraph { color:#ffd166; font-size:11px; }
-.aethermoor-tab-view[data-tab="combat"] button, .aethermoor-tab-view[data-tab="combat"] button:hover, .aethermoor-tab-view[data-tab="combat"] button:focus, .aethermoor-tab-view[data-tab="combat"] button:active { animation:none !important; transition:none !important; transform:none !important; }
+.aethermoor-charsheet-bag-empty { min-height:36px; }.aethermoor-combat-window { border-left-color:#ef4444; width:min(680px,calc(100vw - 24px)); height:min(82vh,780px); }
+.aethermoor-combat-window-body { display:grid; gap:10px; margin-top:8px; }
+.aethermoor-combat-surface .aethermoor-combat-choice-group[hidden] { display:none; }
+.aethermoor-combat-surface .aethermoor-combat-choice-group { min-width:0; margin:8px 0; }
+.aethermoor-combat-surface .aethermoor-combat-choices { display:flex; flex-direction:row; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; }
+.aethermoor-combat-surface .aethermoor-combat-choice { display:inline-flex; flex:0 0 auto; flex-direction:column; align-items:center; justify-content:center; min-width:82px; max-width:100%; min-height:40px; padding:6px 10px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; text-align:center; line-height:1.25; }
+.aethermoor-combat-surface .aethermoor-combat-choice:hover, .aethermoor-combat-surface .aethermoor-combat-choice:focus-visible { color:#ffffff; border-color:#4da6ff; background:#202b36; transform:none; animation:none; }
+.aethermoor-combat-surface .aethermoor-combat-choice[aria-pressed="true"] { border-color:#4ade80; outline:2px solid #4ade80; outline-offset:1px; }
+.aethermoor-combat-surface .aethermoor-combat-choice:disabled, .aethermoor-combat-surface .aethermoor-combat-choice[aria-disabled="true"] { opacity:0.35; cursor:not-allowed; transform:none; animation:none; }
+.aethermoor-combat-surface .aethermoor-combat-controls { width:100%; max-width:100%; min-width:0; box-sizing:border-box; }
+.aethermoor-combat-surface .aethermoor-combat-actions { display:grid; grid-template-columns:2fr 1fr; gap:6px; margin-top:6px; }
+.aethermoor-combat-surface .aethermoor-combat-actions .aethermoor-ui-action { text-align:center; font-weight:700; }
+.aethermoor-combat-surface .aethermoor-combat-status, .aethermoor-combat-surface .aethermoor-combat-result { width:100%; max-width:100%; min-width:0; box-sizing:border-box; white-space:pre-wrap !important; overflow-wrap:anywhere; }
+.aethermoor-combat-surface .aethermoor-combat-result { min-height:140px; max-height:420px; resize:vertical; overflow-y:auto; margin:8px 0 0; padding:8px 10px; background:#101419; border:1px solid #2b3542; border-left:3px solid #ef4444; border-radius:2px; font:11px/1.45 Consolas,monospace; color:#d0d7de; }
+.aethermoor-combat-surface .aethermoor-combat-forecast { margin:8px 0; padding:7px 10px; background:#101419; border:1px solid #2b3542; border-left:3px solid #ffd166; border-radius:2px; font:11px/1.45 Consolas,monospace; color:#ffd166; white-space:pre-wrap; overflow-wrap:anywhere; }
+.aethermoor-combat-surface .aethermoor-combat-choice-title, .aethermoor-combat-surface .aethermoor-combat-choice-detail, .aethermoor-combat-surface .aethermoor-combat-choice-telegraph { display:block; width:100%; text-align:center; overflow-wrap:anywhere; }
+.aethermoor-combat-surface .aethermoor-combat-choice-telegraph { color:#ffd166; font-size:11px; }
+.aethermoor-combat-surface button, .aethermoor-combat-surface button:hover, .aethermoor-combat-surface button:focus, .aethermoor-combat-surface button:active { animation:none !important; transition:none !important; transform:none !important; }
 .aethermoor-shadow-popup { position:fixed; z-index:10003; top:50%; left:50%; transform:translate(-50%,-50%); width:min(450px,calc(100vw - 24px)); box-sizing:border-box; padding:12px; color:#d0d7de; background:#100c18; border:1px solid #2e1f47; border-left:3px solid #7c3aed; border-radius:2px; box-shadow:0 12px 36px rgba(0,0,0,0.72); font:11px/1.45 'Segoe UI',Tahoma,sans-serif; }
 .aethermoor-shadow-popup-header { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:6px; margin-bottom:8px; border-bottom:1px solid #241838; }
 .aethermoor-shadow-row { display:flex; align-items:flex-start; gap:8px; padding:7px 8px; margin-top:6px; background:#161024; border:1px solid #2e1f47; border-radius:2px; cursor:pointer; }
@@ -4302,6 +4313,7 @@ export function createAethermoorUi(api) {
     const AETHERMOOR_HERBALIST_GEOMETRY_KEY = 'aethermoorHerbalistWindowGeometry';
     const AETHERMOOR_INN_GEOMETRY_KEY = 'aethermoorInnWindowGeometry';
     const AETHERMOOR_CHARSHEET_GEOMETRY_KEY = 'aethermoorCharSheetWindowGeometry';
+    const AETHERMOOR_COMBAT_GEOMETRY_KEY = 'aethermoorCombatWindowGeometry';
 
     function restoreAethermoorPanelGeometry(panel, storageKey = AETHERMOOR_PANEL_GEOMETRY_KEY) {
         try {
@@ -4562,11 +4574,27 @@ export function createAethermoorUi(api) {
     let aethermoorCampaignRefreshBusy = false;
     let aethermoorCampaignViewKey = null;
     let aethermoorCombatViewKey = null;
-    let aethermoorLastCombatLog = '';
-    let aethermoorLastCombatLogKey = null;
+    let aethermoorCombatLogEntries = [];
+    let aethermoorCombatLogEncounterId = null;
 
-    function combatLogKey(state) {
-        return `${state.encounter?.id || 'none'}:${state.encounter?.turn || 0}`;
+    function appendCombatLogRound(encounterId, roundText) {
+        if (!encounterId) return;
+        if (aethermoorCombatLogEncounterId !== encounterId) {
+            aethermoorCombatLogEncounterId = encounterId;
+            aethermoorCombatLogEntries = [];
+        }
+        aethermoorCombatLogEntries.unshift(roundText);
+    }
+
+    function getCombatLogText(encounterId) {
+        if (
+            !encounterId ||
+            encounterId !== aethermoorCombatLogEncounterId ||
+            aethermoorCombatLogEntries.length === 0
+        ) {
+            return '';
+        }
+        return aethermoorCombatLogEntries.join('\n────────────────────────────────────────\n');
     }
 
     async function copyAethermoorStatus() {
@@ -4836,15 +4864,16 @@ export function createAethermoorUi(api) {
         if (aethermoorCombatRefreshTimer !== null) return;
 
         aethermoorCombatRefreshTimer = setInterval(() => {
-            if (
-                !aethermoorPanelOpen ||
-                aethermoorPanelElement?.hidden ||
-                aethermoorActiveTab !== 'combat' ||
-                aethermoorCombatBusy ||
-                !aethermoorTabViews?.combat
-            ) {
-                return;
-            }
+            if (aethermoorCombatBusy) return;
+
+            const tabVisible = Boolean(
+                aethermoorPanelOpen &&
+                !aethermoorPanelElement?.hidden &&
+                aethermoorActiveTab === 'combat' &&
+                aethermoorTabViews?.combat
+            );
+            const windowVisible = Boolean(document.getElementById('aethermoor_combat_window'));
+            if (!tabVisible && !windowVisible) return;
 
             const metadata = getContext().chatMetadata;
             const stored = metadata?.[AETHERMOOR_METADATA_KEY];
@@ -4860,9 +4889,13 @@ export function createAethermoorUi(api) {
 
             aethermoorCombatBusy = true;
 
-            Promise.resolve(openCombatPanel(aethermoorTabViews.combat))
+            const tasks = [];
+            if (windowVisible) tasks.push(openAethermoorCombatWindow(true));
+            if (tabVisible) tasks.push(openCombatPanel(aethermoorTabViews.combat));
+
+            Promise.all(tasks)
                 .catch(error => {
-                    reportAethermoorError(error, 'Combat tab refresh failed');
+                    reportAethermoorError(error, 'Combat view refresh failed');
                 })
                 .finally(() => {
                     aethermoorCombatBusy = false;
@@ -5412,7 +5445,16 @@ export function createAethermoorUi(api) {
                     output?.results?.[0]?.error || 'Shadow formation update failed'
                 );
                 toastr.info(successText, 'Aethermoor');
-                await openCombatPanel(inlineHost);
+                if (document.getElementById('aethermoor_combat_window')) {
+                    await openAethermoorCombatWindow(true);
+                }
+                if (
+                    aethermoorPanelOpen &&
+                    aethermoorActiveTab === 'combat' &&
+                    aethermoorTabViews?.combat
+                ) {
+                    await openCombatPanel(aethermoorTabViews.combat);
+                }
             } catch (error) {
                 button.disabled = false;
                 toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
@@ -5547,16 +5589,23 @@ export function createAethermoorUi(api) {
         }
     }
 
-    async function openCombatPanel(inlineHost) {
-        addAethermoorPanelStyles();
-        assert(inlineHost instanceof HTMLElement, 'Combat must render inside the Aethermoor Combat tab');
-        const snapshot = await loadTabSnapshot(inlineHost, 'COMBAT', 'combat');
-        if (!snapshot) return;
-        const state = snapshot.state;
+    function renderCombatInterface(host, state, { inWindow = false } = {}) {
         const encounter = state.encounter;
+        host.classList.add('aethermoor-combat-surface');
+        host.replaceChildren();
 
-        markCombatViewRendered(snapshot);
-        inlineHost.replaceChildren();
+        const refreshCombatViews = async () => {
+            if (document.getElementById('aethermoor_combat_window')) {
+                await openAethermoorCombatWindow(true);
+            }
+            if (
+                aethermoorPanelOpen &&
+                aethermoorActiveTab === 'combat' &&
+                aethermoorTabViews?.combat
+            ) {
+                await openCombatPanel(aethermoorTabViews.combat);
+            }
+        };
 
         const attemptFlee = async button => {
             if (aethermoorCombatBusy) return;
@@ -5566,9 +5615,16 @@ export function createAethermoorUi(api) {
                 const result = await runStoredMechanic({ actions: { flee: true } });
                 assert(result?.ok === true, result?.error || 'Flee failed to resolve');
                 if (result.flee?.success || result.death?.totalDefeat) {
+                    document.getElementById('aethermoor_combat_window')?.remove();
+                    toastr.info(
+                        result.flee?.success
+                            ? 'Escaped from combat.'
+                            : 'Both crew members fell and returned to the settlement.',
+                        'Aethermoor'
+                    );
                     openAethermoorTab(state.activeInstanceId && !result.death?.totalDefeat ? 'instances' : 'world');
                 } else {
-                    await openCombatPanel(inlineHost);
+                    await refreshCombatViews();
                 }
             } catch (error) {
                 button.disabled = false;
@@ -5595,17 +5651,24 @@ export function createAethermoorUi(api) {
                 'combat'
             );
 
-            const actions = el('div', { className: 'aethermoor-ui-actions' });
+            const actions = el('div', { className: 'aethermoor-action-row' });
             const decide = async disposition => {
                 const buttons = actions.querySelectorAll('button');
                 buttons.forEach(b => { b.disabled = true; });
                 try {
-                    const output = await runStoredMechanic({ cases: [{ name: `${disposition}_spotted_encounter`, kind: disposition }] });
+                    const output = await runStoredMechanic({
+                        cases: [{ name: `${disposition}_spotted_encounter`, kind: disposition }]
+                    });
                     assert(
                         output?.ok === true && output.results?.[0]?.ok !== false,
                         output?.results?.[0]?.error || `Could not ${disposition} encounter`
                     );
-                    await renderAethermoorTab('combat');
+                    if (disposition === 'engage') {
+                        await openAethermoorCombatWindow(inWindow);
+                    } else if (inWindow) {
+                        document.getElementById('aethermoor_combat_window')?.remove();
+                    }
+                    if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
                 } catch (error) {
                     toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
                     buttons.forEach(b => { b.disabled = false; });
@@ -5617,9 +5680,9 @@ export function createAethermoorUi(api) {
                 makeAethermoorAction('Avoid', 'world', () => decide('avoid'))
             );
             section.appendChild(actions);
-            inlineHost.appendChild(section);
-            appendOutOfCombatShadowFormation(inlineHost, state);
-            appendCombatCommandPreview(inlineHost, state);
+            host.appendChild(section);
+            appendOutOfCombatShadowFormation(host, state);
+            appendCombatCommandPreview(host, state);
             return;
         }
 
@@ -5632,20 +5695,27 @@ export function createAethermoorUi(api) {
                     ? 'Both crew members have fallen. Resolve death or respawn before continuing.'
                     : encounter?.status === 'cleared'
                         ? 'This encounter is cleared.'
-                        : encounter?.status === 'spotted'
-                            ? 'Encounter spotted. Engage or avoid it first.'
-                            : 'There is no active encounter.';
+                        : 'There is no active encounter.';
 
-            inlineHost.appendChild(makeAethermoorSection('COMBAT', `${combatStatusText(state)}\n\n${message}`, 'combat'));
+            host.appendChild(makeAethermoorSection('COMBAT', `${combatStatusText(state)}\n\n${message}`, 'combat'));
 
             const receipt = encounter?.status === 'cleared' ? encounter.victoryReceipt : null;
-            if (receipt && receipt.encounterId === encounter.id) appendVictoryReceipt(inlineHost, receipt);
+            if (receipt && receipt.encounterId === encounter.id) appendVictoryReceipt(host, receipt);
 
-            if (aethermoorLastCombatLog && aethermoorLastCombatLogKey === combatLogKey(state)) {
-                inlineHost.appendChild(makeAethermoorSection('FINAL TURN LOG', aethermoorLastCombatLog, 'combat'));
+            const savedLog = getCombatLogText(encounter?.id);
+            if (savedLog) {
+                const roundCount = aethermoorCombatLogEntries.length;
+                const logSection = makeAethermoorSection(
+                    `COMBAT LOG · ${roundCount} ROUND${roundCount === 1 ? '' : 'S'} (NEWEST FIRST)`,
+                    '',
+                    'combat'
+                );
+                logSection.appendChild(el('pre', { className: 'aethermoor-combat-result', text: savedLog }));
+                host.appendChild(logSection);
             }
-            appendOutOfCombatShadowFormation(inlineHost, state);
-            appendCombatCommandPreview(inlineHost, state);
+
+            appendOutOfCombatShadowFormation(host, state);
+            appendCombatCommandPreview(host, state);
             return;
         }
 
@@ -5706,11 +5776,11 @@ export function createAethermoorUi(api) {
             value => { combatSelections.target = value; refreshComboForecast(); }
         );
 
-        const hasSavedLog = Boolean(aethermoorLastCombatLog && aethermoorLastCombatLogKey === combatLogKey(state));
+        const savedLog = getCombatLogText(encounter.id);
         const resultBox = el('pre', {
             className: 'aethermoor-combat-result',
-            text: hasSavedLog ? aethermoorLastCombatLog : '',
-            hidden: !hasSavedLog
+            text: savedLog,
+            hidden: !savedLog
         });
 
         const resolveButton = makeAethermoorAction('Resolve Turn', 'combat', async () => {
@@ -5719,7 +5789,7 @@ export function createAethermoorUi(api) {
             resolveButton.disabled = true;
             resolveButton.textContent = 'Resolving...';
             resultBox.hidden = false;
-            resultBox.textContent = 'Resolving combat turn...';
+            if (!resultBox.textContent) resultBox.textContent = 'Resolving combat turn...';
 
             try {
                 let shadowArgs = {};
@@ -5762,7 +5832,7 @@ export function createAethermoorUi(api) {
                     return cleaned;
                 };
 
-                aethermoorLastCombatLog = [
+                const roundLog = [
                     `Turn ${result.turn} · ${actionsInput.qtik ? combatActionLabel('qtik', actionsInput.qtik) : "Q'tik Down"} / ${actionsInput.tansy ? combatActionLabel('tansy', actionsInput.tansy) : 'Tansy Down'}`,
                     ...(result.exchanges || []).map(exchange => {
                         const hits = (exchange.hits || [])
@@ -5799,17 +5869,18 @@ export function createAethermoorUi(api) {
                     result.rewards?.applied ? `Rewards: +${result.rewards.xp} XP, +${result.rewards.silver} silver` : 'No victory rewards yet.'
                 ].join('\n');
 
-                aethermoorLastCombatLogKey = `${result.summary.encounter.id}:${result.turn}`;
-                resultBox.textContent = aethermoorLastCombatLog;
+                appendCombatLogRound(result.summary?.encounter?.id, roundLog);
+                resultBox.textContent = getCombatLogText(result.summary?.encounter?.id);
                 resultBox.scrollTop = 0;
 
                 const statusAfter = result.summary?.encounter?.status;
                 if (statusAfter === 'fled' || statusAfter === 'dead') {
+                    document.getElementById('aethermoor_combat_window')?.remove();
                     const destination = state.activeInstanceId && !result.death?.totalDefeat ? 'instances' : 'world';
                     aethermoorActiveTab = destination;
-                    renderAethermoorTab(destination);
+                    if (aethermoorPanelOpen) renderAethermoorTab(destination);
                 } else {
-                    renderAethermoorTab('combat');
+                    await refreshCombatViews();
                 }
             } catch (error) {
                 resultBox.hidden = false;
@@ -5833,7 +5904,7 @@ export function createAethermoorUi(api) {
             : null;
 
         const fleeButton = makeAethermoorAction('Attempt Flee', 'combat', () => attemptFlee(fleeButton));
-        inlineHost.appendChild(el('div', { className: 'aethermoor-combat-controls' },
+        host.appendChild(el('div', { className: 'aethermoor-combat-controls' },
             survivorBanner,
             el('pre', { className: 'aethermoor-combat-status', text: combatStatusText(state) }),
             qtikDown ? null : qtikGroup,
@@ -5848,14 +5919,163 @@ export function createAethermoorUi(api) {
             resultBox
         ));
 
-        updateCombatAbilityButtons(inlineHost, state);
+        updateCombatAbilityButtons(host, state);
         showSelectedSubGroups();
         refreshComboForecast();
 
         try {
-            decorateAethermoorCombatControls(inlineHost, state);
+            decorateAethermoorCombatControls(host, state);
         } catch (error) {
             console.warn('[Aethermoor] Combat tooltip decoration failed', error);
+        }
+    }
+
+    async function openAethermoorCombatWindow(inPlace = false) {
+        addAethermoorPanelStyles();
+        const metadata = getContext().chatMetadata;
+        const snapshot = await readStoredCombatState();
+        assert(getContext().chatMetadata === metadata, 'Chat changed before the combat window could open');
+
+        const state = snapshot.state;
+        markCombatViewRendered(snapshot);
+
+        const existingPanel = inPlace ? document.getElementById('aethermoor_combat_window') : null;
+        if (!inPlace) document.getElementById('aethermoor_combat_window')?.remove();
+        const savedScrollTop = existingPanel ? existingPanel.scrollTop : 0;
+
+        const encounter = state.encounter;
+        const titleSuffix = encounter?.status === 'active'
+            ? `Turn ${encounter.turn} · Active`
+            : encounter?.status === 'spotted'
+                ? 'Encounter Spotted'
+                : encounter?.status === 'cleared'
+                    ? 'Victory'
+                    : 'Standby';
+        const titleText = `System Log // Combat · ${titleSuffix}`;
+
+        let panel = existingPanel;
+        let body;
+        let close;
+
+        if (panel) {
+            const titleNode = panel.querySelector('.aethermoor-shop-title');
+            if (titleNode) titleNode.textContent = titleText;
+            body = panel.querySelector('.aethermoor-combat-window-body');
+            if (!body) {
+                body = el('div', { className: 'aethermoor-combat-window-body' });
+                panel.appendChild(body);
+            }
+        } else {
+            close = el('button', {
+                type: 'button',
+                className: 'aethermoor-panel-close',
+                text: 'Close',
+                onClick: () => panel.remove()
+            });
+            const header = el('div', { className: 'aethermoor-shop-header' },
+                el('b', { className: 'aethermoor-shop-title', text: titleText }),
+                close
+            );
+            body = el('div', { className: 'aethermoor-combat-window-body' });
+            panel = el('section', {
+                id: 'aethermoor_combat_window',
+                className: 'aethermoor-shop aethermoor-combat-window',
+                attrs: { role: 'dialog', 'aria-label': 'Combat' }
+            }, header, body);
+            document.body.appendChild(panel);
+            attachAethermoorWindowGeometry(panel, header, AETHERMOOR_COMBAT_GEOMETRY_KEY);
+        }
+
+        renderCombatInterface(body, state, { inWindow: true });
+
+        if (inPlace) {
+            panel.scrollTop = savedScrollTop;
+        } else if (close) {
+            close.focus();
+        }
+    }
+
+    async function openCombatPanel(inlineHost) {
+        addAethermoorPanelStyles();
+        assert(inlineHost instanceof HTMLElement, 'Combat must render inside the Aethermoor Combat tab');
+        const snapshot = await loadTabSnapshot(inlineHost, 'COMBAT', 'combat');
+        if (!snapshot) return;
+        const state = snapshot.state;
+        const encounter = state.encounter;
+
+        markCombatViewRendered(snapshot);
+        inlineHost.replaceChildren();
+
+        const livingFoes = (encounter?.foes || [])
+            .map((foe, index) => ({ foe, index }))
+            .filter(({ foe }) => foe.hp > 0);
+        const roster = livingFoes
+            .map(({ foe, index }) => `${combatFoeLabel(foe, index)} · ${foe.hp}/${foe.maxHp} HP`)
+            .join('\n');
+
+        const summaryText = encounter?.status === 'active'
+            ? `${combatStatusText(state)}\n${roster || 'No living foes.'}`
+            : encounter?.status === 'spotted'
+                ? `Encounter spotted:\n${roster || 'No living foes.'}\n\nCombat has not begun.`
+                : encounter?.status === 'cleared'
+                    ? `${combatStatusText(state)}\n\nEncounter cleared.`
+                    : `${combatStatusText(state)}\n\nNo active encounter.`;
+
+        const hub = makeAethermoorSection('COMBAT WINDOW', summaryText, 'combat');
+        const openBtn = makeAethermoorAction(
+            encounter?.status === 'active' ? 'Open Combat Window (Fight!)' : 'Open Combat Window',
+            'combat',
+            async () => {
+                const existing = document.getElementById('aethermoor_combat_window');
+                if (existing) {
+                    existing.remove();
+                    return;
+                }
+                try {
+                    await openAethermoorCombatWindow();
+                } catch (error) {
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                }
+            }
+        );
+        hub.appendChild(openBtn);
+
+        if (encounter?.status === 'spotted') {
+            const quickRow = el('div', { className: 'aethermoor-action-row' });
+            const decide = async disposition => {
+                quickRow.querySelectorAll('button').forEach(b => { b.disabled = true; });
+                try {
+                    const output = await runStoredMechanic({
+                        cases: [{ name: `${disposition}_spotted_encounter`, kind: disposition }]
+                    });
+                    assert(
+                        output?.ok === true && output.results?.[0]?.ok !== false,
+                        output?.results?.[0]?.error || `Could not ${disposition} encounter`
+                    );
+                    if (disposition === 'engage') {
+                        await openAethermoorCombatWindow();
+                    }
+                    await openCombatPanel(inlineHost);
+                } catch (error) {
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                    quickRow.querySelectorAll('button').forEach(b => { b.disabled = false; });
+                }
+            };
+            quickRow.append(
+                makeAethermoorAction('Engage', 'combat', () => decide('engage')),
+                makeAethermoorAction('Avoid', 'world', () => decide('avoid'))
+            );
+            hub.appendChild(quickRow);
+        }
+
+        inlineHost.appendChild(hub);
+
+        if (encounter?.status !== 'active') {
+            const receipt = encounter?.status === 'cleared' ? encounter.victoryReceipt : null;
+            if (receipt && receipt.encounterId === encounter.id) {
+                appendVictoryReceipt(inlineHost, receipt);
+            }
+            appendOutOfCombatShadowFormation(inlineHost, state);
         }
     }
 
@@ -5919,14 +6139,15 @@ export function createAethermoorUi(api) {
                 clearAethermoorContractNotifications();
                 for (const id of [
                     'aethermoor_shop_window', 'aethermoor_herbalist_window',
-                    'aethermoor_inn_window', 'aethermoor_charsheet_window'
+                    'aethermoor_inn_window', 'aethermoor_charsheet_window',
+                    'aethermoor_combat_window'
                 ]) {
                     document.getElementById(id)?.remove();
                 }
                 clearAethermoorQueuedMove();
                 clearAethermoorQueuedInn();
-                aethermoorLastCombatLog = '';
-                aethermoorLastCombatLogKey = null;
+                aethermoorCombatLogEntries = [];
+                aethermoorCombatLogEncounterId = null;
                 combatSelections.target = null;
                 aethermoorActiveTab = 'world';
                 if (aethermoorPanelOpen) renderAethermoorTab('world');

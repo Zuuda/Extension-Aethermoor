@@ -12967,16 +12967,16 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
         entries: queue
     };
 }
-
 function makeAethermoorHandoffMessage(entries, state = null) {
     const hasCombatHandoff = entries.some(entry => entry.type === 'combat');
 
     const hasQuestOrRumorOffer = entries.some(entry =>
         Boolean(entry.pendingWorkReveal) ||
-        /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|RUMOR LEAD:)/.test(
+        /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|RUMOR HOOK)/.test(
             entry.packet || ''
         )
     );
+
 
     const activeTypes = new Set([
         'combat',

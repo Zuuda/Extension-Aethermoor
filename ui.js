@@ -476,20 +476,32 @@ export function createAethermoorUi(api) {
 .aethermoor-debug-record { display:grid; gap:6px; padding:8px; background:#181d23; border:1px solid #2b3542; border-left:3px solid #c084fc; }
 .aethermoor-map-node-clickable { cursor:pointer; }
 .aethermoor-map-node-clickable:hover .aethermoor-map-node-main { filter:brightness(1.35); stroke-width:2.5; }
-.aethermoor-charsheet-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:10px 0 12px; }
-.aethermoor-charsheet-stat { padding:8px 10px; background:#181d23; border:1px solid #2b3542; border-left:3px solid #4da6ff; cursor:help; }
+.aethermoor-inv-drawer { padding:8px 10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #4da6ff; }
+.aethermoor-inv-drawer[data-empty="true"] { border-left-color:#2b3542; }
+.aethermoor-inv-drawer[data-empty="true"] > summary { color:#6e7f91; }
+.aethermoor-inv-drawer[data-highlight="gold"] { border-left-color:#ffd166; }
+.aethermoor-inv-drawer[data-highlight="gold"] > summary { color:#ffd166; }
+.aethermoor-inv-drawer > summary { cursor:pointer; padding:2px 0; }
+.aethermoor-inv-drawer-body { display:grid; gap:7px; margin-top:8px; }
+.aethermoor-charsheet-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0 10px; }
+.aethermoor-charsheet-stat { padding:5px 8px; background:#181d23; border:1px solid #2b3542; border-left:3px solid #4da6ff; cursor:help; }
 .aethermoor-charsheet-stat:hover { border-color:#4da6ff; background:#1d242c; }
-.aethermoor-charsheet-stat-label { color:#9caab8; font-size:10px; text-transform:uppercase; letter-spacing:0.6px; }
-.aethermoor-charsheet-stat-value { color:#ffffff; font-size:14px; font-weight:700; margin-top:2px; }
-.aethermoor-charsheet-stat-sub { color:#6e7f91; font-size:10px; margin-top:2px; }
+.aethermoor-charsheet-stat-top { display:flex; align-items:baseline; justify-content:space-between; gap:6px; }
+.aethermoor-charsheet-stat-label { color:#9caab8; font-size:10px; text-transform:uppercase; letter-spacing:0.5px; }
+.aethermoor-charsheet-stat-value { color:#ffffff; font-size:13px; font-weight:700; white-space:nowrap; }
+.aethermoor-charsheet-stat-sub { color:#6e7f91; font-size:10px; margin-top:1px; }
 .aethermoor-doll-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:stretch; margin-top:8px; }
 .aethermoor-doll-slot { display:flex; flex-direction:column; justify-content:space-between; min-height:68px; padding:7px 8px; background:#12161c; border:1px solid #2b3542; border-radius:2px; box-sizing:border-box; }
 .aethermoor-doll-slot[data-empty="true"] { background:#0e1217; border:1px dashed #2b3542; opacity:0.72; }
 .aethermoor-doll-slot[data-passive="true"] { background:#141920; border:1px solid #2b3542; border-left:2px solid #38bdf8; }
+.aethermoor-doll-slot.aethermoor-doll-highlight { border-color:#ffd166 !important; opacity:1; box-shadow:0 0 0 1px #ffd166, 0 0 12px rgba(255,209,102,0.28); }
 .aethermoor-doll-slot-header { display:flex; justify-content:space-between; gap:4px; color:#6e7f91; font-size:10px; text-transform:uppercase; letter-spacing:0.5px; }
 .aethermoor-doll-slot-name { font-size:11px; font-weight:700; line-height:1.3; margin:4px 0; overflow-wrap:anywhere; }
 .aethermoor-doll-slot-bonus { color:#4ade80; font-size:10px; }
 .aethermoor-doll-spacer { display:flex; align-items:center; justify-content:center; min-height:68px; opacity:0.22; pointer-events:none; }
+.aethermoor-charsheet-bag { margin-top:12px; padding-top:10px; border-top:1px solid #2b3542; }
+.aethermoor-charsheet-bag > h3 { margin:0 0 6px; color:#ffffff; font-size:12px; }
+.aethermoor-charsheet-bag-empty { min-height:36px; }
 .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice-group { min-width:0; margin:10px 0; }
 .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choices { display:flex; flex-direction:row; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; }
 .aethermoor-tab-view[data-tab="combat"] .aethermoor-combat-choice { display:inline-flex; flex:0 0 auto; flex-direction:column; align-items:center; justify-content:center; min-width:82px; max-width:100%; min-height:42px; padding:7px 10px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; text-align:center; line-height:1.25; }
@@ -2156,6 +2168,49 @@ export function createAethermoorUi(api) {
         close.focus();
     }
 
+    const AETHERMOOR_INV_DRAWERS_KEY = 'aethermoorInventoryDrawers';
+
+    function readInventoryDrawerStates() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(AETHERMOOR_INV_DRAWERS_KEY) || '{}');
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (_error) {
+            return {};
+        }
+    }
+
+    function saveInventoryDrawerState(key, isOpen) {
+        try {
+            const current = readInventoryDrawerStates();
+            current[key] = Boolean(isOpen);
+            localStorage.setItem(AETHERMOOR_INV_DRAWERS_KEY, JSON.stringify(current));
+        } catch (_error) {
+            // Ignore storage errors in restricted contexts.
+        }
+    }
+
+    function inventorySlotDiff(gear, item, compareSlot) {
+        const candidateBonus = gearBonus(item.owner, compareSlot, { stat: item.rawStat, variant: item.variant });
+        const wornBonus = gearBonus(item.owner, compareSlot, gear[item.owner]?.[compareSlot] || null);
+        const diffs = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['luk', 'LUK']]
+            .map(([key, label]) => ({ diff: Number(candidateBonus[key] || 0) - Number(wornBonus[key] || 0), label }))
+            .filter(entry => entry.diff !== 0);
+
+        if (diffs.length === 0) {
+            return { text: 'Equal to worn gear', className: 'aethermoor-inventory-neutral', isUpgrade: false };
+        }
+        const isUpgrade = diffs.every(e => e.diff >= 0) && diffs.some(e => e.diff > 0);
+        return {
+            text: diffs.map(e => `${e.diff > 0 ? '+' : ''}${e.diff} ${e.label}`).join(' · '),
+            className: isUpgrade
+                ? 'aethermoor-inventory-gain'
+                : diffs.every(e => e.diff <= 0)
+                    ? 'aethermoor-inventory-loss'
+                    : 'aethermoor-inventory-neutral',
+            isUpgrade
+        };
+    }
+
     async function renderInventoryTab(host) {
         const snapshot = await loadTabSnapshot(host, 'INVENTORY', 'world');
         if (!snapshot) return;
@@ -2163,148 +2218,135 @@ export function createAethermoorUi(api) {
         const inventory = state.inventory || {};
         const gear = state.crew?.gear || {};
         const rarityClass = item => `aethermoor-rarity-${String(item?.rarity || 'common').toLowerCase()}`;
+        const drawerStates = readInventoryDrawerStates();
 
         host.replaceChildren();
         markCampaignViewRendered(snapshot);
 
-        const purseAmount = el('input', {
-            type: 'number',
-            min: '1',
-            placeholder: 'Silver amount',
-            className: 'text_pole'
-        });
-
-        async function adjustPurse(action, button) {
-            const amount = Number(purseAmount.value);
-            if (!Number.isInteger(amount) || amount < 1) {
-                toastr.warning('Enter a whole silver amount of at least 1.', 'Aethermoor');
-                return;
-            }
-            button.disabled = true;
-            try {
-                await runAethermoorPanelCase(
-                    host,
-                    'inventory',
-                    { name: `manual_purse_${action}`, kind: 'currency', action, amount },
-                    action === 'spend' ? `Deducted ${amount}s.` : `Added ${amount}s.`
-                );
-            } finally {
-                button.disabled = false;
-            }
+        function makeInventoryDrawer(key, summaryText, { empty = false, highlight = null } = {}, ...children) {
+            return el('details', {
+                className: 'aethermoor-inv-drawer',
+                open: Boolean(drawerStates[key]),
+                dataset: {
+                    ...(empty ? { empty: 'true' } : {}),
+                    ...(highlight ? { highlight } : {})
+                },
+                onToggle: event => saveInventoryDrawerState(key, event.currentTarget.open)
+            },
+                el('summary', { className: 'aethermoor-ui-heading', text: summaryText }),
+                el('div', { className: 'aethermoor-inv-drawer-body' }, ...children)
+            );
         }
 
-        const spendButton = makeAethermoorAction('− Spend', 'world', () => adjustPurse('spend', spendButton));
-        spendButton.style.textAlign = 'center';
-        const earnButton = makeAethermoorAction('+ Earn', 'world', () => adjustPurse('earn', earnButton));
-        earnButton.style.textAlign = 'center';
+        // 1. Top Launcher: Character Sheet, Paper Doll & Bag Reserves
+        const bag = inventory.bagReserves || [];
+        const tansyFilled = TANSY_SLOTS.filter(s => Number(gear.tansy?.[s]?.stat ?? gear.tansy?.[s]?.rawStat) > 0).length;
+        const qtikFilled = QTIK_SLOTS.filter(s => Number(gear.qtik?.[s]?.stat ?? gear.qtik?.[s]?.rawStat) > 0).length;
 
-        const purseSection = makeAethermoorSection(
-            'PURSE',
-            'Add or deduct silver from fictional sales, meals, tips, or sundries.',
-            'world'
-        );
-        purseSection.append(
-            purseAmount,
-            el('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' } }, spendButton, earnButton)
-        );
-        host.appendChild(purseSection);
-
-        const suppliesInput = el('textarea', {
-            rows: 2,
-            className: 'text_pole',
-            value: typeof inventory.supplies === 'string' ? inventory.supplies : '',
-            placeholder: 'e.g. 2 bedrolls, 50ft rope, 2 canteens, 9 lbs cured meat'
-        });
-        const saveSuppliesButton = makeAethermoorAction('Save Supplies', 'world', async () => {
-            saveSuppliesButton.disabled = true;
-            try {
-                await runAethermoorPanelCase(
-                    host,
-                    'inventory',
-                    { name: 'manual_supplies_update', kind: 'supplies', supplies: suppliesInput.value },
-                    'Supplies saved.'
-                );
-            } finally {
-                saveSuppliesButton.disabled = false;
+        const upgradeCount = bag.filter(item => {
+            if (!item?.owner || !item.slot || item.classRestricted === true) return false;
+            if (!['tansy', 'qtik'].includes(item.owner)) return false;
+            const isRing = item.slot === 'ring1' || item.slot === 'ring2';
+            if (isRing) {
+                return inventorySlotDiff(gear, item, 'ring1').isUpgrade ||
+                    inventorySlotDiff(gear, item, 'ring2').isUpgrade;
             }
-        });
-        const suppliesSection = makeAethermoorSection(
-            'CAMPING GEAR & SUPPLIES',
-            'Diegetic supplies shared with the GM in every handoff.',
-            'world'
-        );
-        suppliesSection.append(suppliesInput, saveSuppliesButton);
-        host.appendChild(suppliesSection);
+            return inventorySlotDiff(gear, item, item.slot).isUpgrade;
+        }).length;
 
-        const potionSection = makeAethermoorSection(
-            'POTIONS & TONICS',
-            'Saved consumables available outside combat.',
-            'world'
-        );
+        const sheetSummary =
+            `Tansy: ${tansyFilled}/${TANSY_SLOTS.length} · ` +
+            `Q'tik: ${qtikFilled}/${QTIK_SLOTS.length} · ` +
+            `Bag: ${bag.length}` +
+            (upgradeCount > 0 ? ` (${upgradeCount} upgrade${upgradeCount === 1 ? '' : 's'})` : '');
+
+        const sheetSection = makeAethermoorSection('CHARACTER SHEET & GEAR', sheetSummary, 'world');
+        sheetSection.appendChild(makeAethermoorAction('Open Character Sheet & Gear', 'world', async () => {
+            const existing = document.getElementById('aethermoor_charsheet_window');
+            if (existing) {
+                existing.remove();
+                return;
+            }
+            try {
+                await openAethermoorCharacterSheetWindow();
+            } catch (error) {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            }
+        }));
+        host.appendChild(sheetSection);
+
+        // 2. Potions & Tonics Drawer
         const consumableEntries = (inventory.consumables || []).filter(item => item?.quantity > 0);
-
-        if (consumableEntries.length === 0) {
-            potionSection.appendChild(el('div', { className: 'aethermoor-ui-text', text: 'None in shared stock.' }));
+        let potionCount = 0;
+        let tonicCount = 0;
+        for (const entry of consumableEntries) {
+            const def = consumableDefinition(entry.id);
+            if (def?.type === 'tonic') tonicCount += entry.quantity;
+            else potionCount += entry.quantity;
         }
 
         const inActiveCombat = state.encounter?.status === 'active';
         const crewStats = consumableEntries.length > 0 ? derived(state.crew) : null;
-
-        for (const item of consumableEntries) {
-            const definition = consumableDefinition(item.id);
-            const actionNodes = definition?.type === 'potion'
-                ? [['qtik', "Use on Q'tik"], ['tansy', 'Use on Tansy']].map(([recipient, label]) => {
-                    const currentHp = state.crew?.[recipient]?.hp ?? 0;
-                    const maxHp = recipient === 'qtik' ? crewStats.qtikMaxHp : crewStats.tansyMaxHp;
-                    const fullHp = currentHp >= maxHp;
-                    const use = el('button', {
-                        type: 'button',
-                        text: label,
-                        disabled: inActiveCombat || fullHp,
-                        title: inActiveCombat
-                            ? 'Use potions from the Combat tab during an active fight.'
-                            : fullHp
-                                ? `${recipient === 'qtik' ? "Q'tik" : 'Tansy'} is already at full HP.`
-                                : null,
-                        onClick: async () => {
-                            use.disabled = true;
-                            try {
-                                await runAethermoorPanelCase(
-                                    host,
-                                    'inventory',
-                                    { name: `use_${item.id}_${recipient}`, kind: 'consumable', action: 'use', item: item.id, quantity: 1, recipient },
-                                    `${consumableDisplayName(item)} used on ${recipient === 'qtik' ? "Q'tik" : 'Tansy'}.`
-                                );
-                            } finally {
-                                use.disabled = false;
+        const potionNodes = consumableEntries.length === 0
+            ? [el('div', { className: 'aethermoor-ui-text', text: 'None in shared stock.' })]
+            : consumableEntries.map(item => {
+                const definition = consumableDefinition(item.id);
+                const actionNodes = definition?.type === 'potion'
+                    ? [['qtik', "Use on Q'tik"], ['tansy', 'Use on Tansy']].map(([recipient, label]) => {
+                        const currentHp = state.crew?.[recipient]?.hp ?? 0;
+                        const maxHp = recipient === 'qtik' ? crewStats.qtikMaxHp : crewStats.tansyMaxHp;
+                        const fullHp = currentHp >= maxHp;
+                        const use = el('button', {
+                            type: 'button',
+                            text: label,
+                            disabled: inActiveCombat || fullHp,
+                            title: inActiveCombat
+                                ? 'Use potions from the Combat tab during an active fight.'
+                                : fullHp
+                                    ? `${recipient === 'qtik' ? "Q'tik" : 'Tansy'} is already at full HP.`
+                                    : null,
+                            onClick: async () => {
+                                use.disabled = true;
+                                try {
+                                    await runAethermoorPanelCase(
+                                        host,
+                                        'inventory',
+                                        { name: `use_${item.id}_${recipient}`, kind: 'consumable', action: 'use', item: item.id, quantity: 1, recipient },
+                                        `${consumableDisplayName(item)} used on ${recipient === 'qtik' ? "Q'tik" : 'Tansy'}.`
+                                    );
+                                } finally {
+                                    use.disabled = false;
+                                }
                             }
-                        }
-                    });
-                    return use;
-                })
-                : [el('div', { className: 'aethermoor-inventory-neutral', text: 'No outside-combat use yet.' })];
+                        });
+                        return use;
+                    })
+                    : [el('div', { className: 'aethermoor-inventory-neutral', text: 'Combat use only.' })];
 
-            potionSection.appendChild(el('div', { className: 'aethermoor-inventory-item' },
-                el('div', { className: 'aethermoor-inventory-item-main' },
-                    el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: `${consumableDisplayName(item)} ×${item.quantity}` }),
-                    definition?.type === 'tonic'
-                        ? el('div', { className: 'aethermoor-vendor-detail', text: 'Cleansing tonic · combat use' })
-                        : null
-                ),
-                el('div', { className: 'aethermoor-inventory-item-actions' }, actionNodes)
-            ));
-        }
-        host.appendChild(potionSection);
+                return el('div', { className: 'aethermoor-inventory-item' },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: `${consumableDisplayName(item)} ×${item.quantity}` }),
+                        definition?.type === 'tonic'
+                            ? el('div', { className: 'aethermoor-vendor-detail', text: 'Cleansing tonic · combat use' })
+                            : null
+                    ),
+                    el('div', { className: 'aethermoor-inventory-item-actions' }, actionNodes)
+                );
+            });
 
+        host.appendChild(makeInventoryDrawer(
+            'potions',
+            `POTIONS (${potionCount}) · TONICS (${tonicCount})`,
+            { empty: consumableEntries.length === 0 },
+            ...potionNodes
+        ));
+
+        // 3. Curios Drawer
         const curios = inventory.curios || [];
-        if (curios.length > 0) {
-            const curioSection = makeAethermoorSection(
-                `VALUABLES & CURIOS · ${curios.length}`,
-                'Sell for locked value or remove after gifting/custom trades.',
-                'world'
-            );
-
-            for (const curio of curios) {
+        const curioTotalSilver = curios.reduce((sum, entry) => sum + Number(entry?.value || 0), 0);
+        const curioNodes = curios.length === 0
+            ? [el('div', { className: 'aethermoor-ui-text', text: 'No curios in inventory.' })]
+            : curios.map(curio => {
                 const sell = el('button', {
                     type: 'button',
                     text: `Sell (+${curio.value}s)`,
@@ -2340,148 +2382,95 @@ export function createAethermoorUi(api) {
                     }
                 });
 
-                curioSection.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+                return el('div', { className: 'aethermoor-inventory-item' },
                     el('div', { className: 'aethermoor-inventory-item-main' },
                         el('div', { className: `aethermoor-vendor-name ${rarityClass(curio)}`, text: curio.name || 'Unnamed curio' }),
                         el('div', { className: 'aethermoor-vendor-detail', text: `${zoneDisplayName(state, curio.zone)} (z${curio.zone}) · Value ${curio.value}s` })
                     ),
                     el('div', { className: 'aethermoor-inventory-item-actions' }, sell, remove)
-                ));
-            }
-            host.appendChild(curioSection);
-        }
-
-        const bag = inventory.bagReserves || [];
-        const bagSection = makeAethermoorSection(
-            `BAG RESERVES · ${bag.length}`,
-            bag.length ? 'Unbound gear available to equip or trade.' : 'No gear in Bag Reserves.',
-            'world'
-        );
-
-        function slotDiff(item, compareSlot) {
-            const candidateBonus = gearBonus(item.owner, compareSlot, { stat: item.rawStat, variant: item.variant });
-            const wornBonus = gearBonus(item.owner, compareSlot, gear[item.owner]?.[compareSlot] || null);
-            const diffs = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['luk', 'LUK']]
-                .map(([key, label]) => ({ diff: Number(candidateBonus[key] || 0) - Number(wornBonus[key] || 0), label }))
-                .filter(entry => entry.diff !== 0);
-
-            if (diffs.length === 0) return { text: 'Equal to worn gear', className: 'aethermoor-inventory-neutral' };
-            return {
-                text: diffs.map(e => `${e.diff > 0 ? '+' : ''}${e.diff} ${e.label}`).join(' · '),
-                className: diffs.every(e => e.diff >= 0)
-                    ? 'aethermoor-inventory-gain'
-                    : diffs.every(e => e.diff <= 0)
-                        ? 'aethermoor-inventory-loss'
-                        : 'aethermoor-inventory-neutral'
-            };
-        }
-
-        for (const [index, item] of bag.entries()) {
-            const equippable = Boolean(
-                item.owner && item.slot && item.classRestricted !== true &&
-                ['tansy', 'qtik'].includes(item.owner)
-            );
-            const isRing = item.slot === 'ring1' || item.slot === 'ring2';
-            const r1Filled = equippable && isRing && Number(gear[item.owner]?.ring1?.stat) > 0;
-            const r2Filled = equippable && isRing && Number(gear[item.owner]?.ring2?.stat) > 0;
-            const dualRing = r1Filled && r2Filled;
-
-            const makeEquipButton = (label, targetSlot = null, title = null) => {
-                const btn = el('button', {
-                    type: 'button',
-                    text: label,
-                    title,
-                    onClick: async () => {
-                        btn.disabled = true;
-                        try {
-                            await runAethermoorPanelCase(
-                                host,
-                                'inventory',
-                                {
-                                    name: `equip_inventory_item_${index}`,
-                                    kind: 'gear',
-                                    action: 'equip',
-                                    itemIndex: index,
-                                    ...(targetSlot ? { targetSlot } : {})
-                                },
-                                'Gear equipped.'
-                            );
-                        } finally {
-                            btn.disabled = false;
-                        }
-                    }
-                });
-                return btn;
-            };
-
-            let singleComparison = null;
-            let actionsNode = el('div', { className: 'aethermoor-inventory-item-actions' });
-
-            if (dualRing) {
-                const d1 = slotDiff(item, 'ring1');
-                const d2 = slotDiff(item, 'ring2');
-                const r1Name = gear[item.owner].ring1?.name || 'Ring 1';
-                const r2Name = gear[item.owner].ring2?.name || 'Ring 2';
-
-                actionsNode = el('div', { className: 'aethermoor-inventory-item-actions aethermoor-inventory-ring-rows' },
-                    el('div', { className: 'aethermoor-inventory-ring-row' },
-                        el('span', { className: d1.className, text: d1.text }),
-                        makeEquipButton('Equip R1', 'ring1', `Replace Ring 1 (${r1Name})`)
-                    ),
-                    el('div', { className: 'aethermoor-inventory-ring-row' },
-                        el('span', { className: d2.className, text: d2.text }),
-                        makeEquipButton('Equip R2', 'ring2', `Replace Ring 2 (${r2Name})`)
-                    )
                 );
-            } else if (equippable) {
-                const targetSlot = isRing ? (!r1Filled ? 'ring1' : 'ring2') : item.slot;
-                singleComparison = slotDiff(item, targetSlot);
-                actionsNode.appendChild(
-                    isRing
-                        ? makeEquipButton('Equip', targetSlot, `Equip in empty ${targetSlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
-                        : makeEquipButton('Equip')
-                );
+            });
+
+        host.appendChild(makeInventoryDrawer(
+            'curios',
+            curios.length > 0 ? `CURIOS (${curios.length} · ${curioTotalSilver}s)` : 'CURIOS (0)',
+            { empty: curios.length === 0, highlight: curios.length > 0 ? 'gold' : null },
+            ...curioNodes
+        ));
+
+        // 4. Purse Drawer
+        const purseAmount = el('input', {
+            type: 'number',
+            min: '1',
+            placeholder: 'Silver amount',
+            className: 'text_pole'
+        });
+
+        async function adjustPurse(action, button) {
+            const amount = Number(purseAmount.value);
+            if (!Number.isInteger(amount) || amount < 1) {
+                toastr.warning('Enter a whole silver amount of at least 1.', 'Aethermoor');
+                return;
             }
-
-            bagSection.appendChild(el('div', {
-                className: `aethermoor-inventory-item${dualRing ? ' aethermoor-inventory-item-stacked' : ''}`
-            },
-                el('div', { className: 'aethermoor-inventory-item-main' },
-                    el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
-                    el('div', {
-                        className: 'aethermoor-vendor-detail',
-                        text: [isRing ? 'Ring' : gearSlotLabel(item), item.bound ? 'Bound' : 'Unbound'].filter(Boolean).join(' · ')
-                    }),
-                    item.trinket?.name ? el('div', { style: { color: '#ffd166', fontSize: '11px' }, text: `★ ${item.trinket.name} — ${item.trinket.summary}` }) : null,
-                    singleComparison ? el('div', { className: singleComparison.className, text: singleComparison.text }) : null
-                ),
-                actionsNode
-            ));
-        }
-
-        host.appendChild(bagSection);
-
-        const tansyFilled = TANSY_SLOTS.filter(s => Number(gear.tansy?.[s]?.stat ?? gear.tansy?.[s]?.rawStat) > 0).length;
-        const qtikFilled = QTIK_SLOTS.filter(s => Number(gear.qtik?.[s]?.stat ?? gear.qtik?.[s]?.rawStat) > 0).length;
-
-        const sheetSection = makeAethermoorSection(
-            'CHARACTER SHEET & PAPER DOLL',
-            `Tansy: ${tansyFilled}/${TANSY_SLOTS.length} slots equipped · ` +
-                `Q'tik: ${qtikFilled}/${QTIK_SLOTS.length} slots equipped\n` +
-                'Inspect worn gear slots, empty slots, and full stat breakdowns.',
-            'world'
-        );
-        sheetSection.appendChild(makeAethermoorAction('Open Character Sheet & Paper Doll', 'world', async () => {
+            button.disabled = true;
             try {
-                await openAethermoorCharacterSheetWindow();
-            } catch (error) {
-                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                await runAethermoorPanelCase(
+                    host,
+                    'inventory',
+                    { name: `manual_purse_${action}`, kind: 'currency', action, amount },
+                    action === 'spend' ? `Deducted ${amount}s.` : `Added ${amount}s.`
+                );
+            } finally {
+                button.disabled = false;
             }
-        }));
-        host.appendChild(sheetSection);
-    }
+        }
 
-    async function openAethermoorCharacterSheetWindow() {
+        const spendButton = makeAethermoorAction('− Spend', 'world', () => adjustPurse('spend', spendButton));
+        spendButton.style.textAlign = 'center';
+        const earnButton = makeAethermoorAction('+ Earn', 'world', () => adjustPurse('earn', earnButton));
+        earnButton.style.textAlign = 'center';
+
+        host.appendChild(makeInventoryDrawer(
+            'purse',
+            `PURSE · ${state.crew.purse}s`,
+            {},
+            el('div', { className: 'aethermoor-ui-text', text: 'Add or deduct silver from fictional sales, meals, tips, or sundries.' }),
+            purseAmount,
+            el('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' } }, spendButton, earnButton)
+        ));
+
+        // 5. Supplies Drawer
+        const suppliesText = typeof inventory.supplies === 'string' ? inventory.supplies : '';
+        const suppliesInput = el('textarea', {
+            rows: 2,
+            className: 'text_pole',
+            value: suppliesText,
+            placeholder: 'e.g. 2 bedrolls, 50ft rope, 2 canteens, 9 lbs cured meat'
+        });
+        const saveSuppliesButton = makeAethermoorAction('Save Supplies', 'world', async () => {
+            saveSuppliesButton.disabled = true;
+            try {
+                await runAethermoorPanelCase(
+                    host,
+                    'inventory',
+                    { name: 'manual_supplies_update', kind: 'supplies', supplies: suppliesInput.value },
+                    'Supplies saved.'
+                );
+            } finally {
+                saveSuppliesButton.disabled = false;
+            }
+        });
+
+        host.appendChild(makeInventoryDrawer(
+            'supplies',
+            'SUPPLIES',
+            { empty: suppliesText.trim().length === 0 },
+            el('div', { className: 'aethermoor-ui-text', text: 'Diegetic supplies shared with the GM in every handoff.' }),
+            suppliesInput,
+            saveSuppliesButton
+        ));
+    }
+    async function openAethermoorCharacterSheetWindow(inPlace = false) {
         addAethermoorPanelStyles();
         const metadata = getContext().chatMetadata;
         const snapshot = await readStoredCombatState();
@@ -2493,8 +2482,10 @@ export function createAethermoorUi(api) {
         const shadows = shadowMechanics(crew);
         const ach = achievementBonuses(crew);
         const gear = crew.gear || {};
+        const bag = state.inventory?.bagReserves || [];
         const level = crew.level;
         const maxSlots = 3 + Math.floor(level / 2);
+        const rarityClass = item => `aethermoor-rarity-${String(item?.rarity || 'common').toLowerCase()}`;
 
         let gearAtk = 0, gearLuk = 0, gearTansyHp = 0, gearDef = 0, gearQtikHp = 0;
         for (const slot of TANSY_SLOTS) {
@@ -2514,7 +2505,9 @@ export function createAethermoorUi(api) {
         const vitalsPierce = Math.floor((crew.weasels.active + shadows.slots) / 2);
         const momentumQuota = 1 + Math.floor(Math.max(0, maxSlots - shadows.slots) / 4);
 
-        document.getElementById('aethermoor_charsheet_window')?.remove();
+        const existingPanel = inPlace ? document.getElementById('aethermoor_charsheet_window') : null;
+        if (!inPlace) document.getElementById('aethermoor_charsheet_window')?.remove();
+        const savedScrollTop = existingPanel ? existingPanel.scrollTop : 0;
 
         const statCards = [
             {
@@ -2530,15 +2523,15 @@ export function createAethermoorUi(api) {
                 tooltip: `CREW LUCK (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + LUK / (LUK + 10 + 2 × Lv ${level})).\n• Visor Exposed: When an enemy rolls 1 while Tansy uses Visor, the next hit deals +${stats.luk} bonus damage.\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(LUK / 5), max +3; need 6+ to flee).`
             },
             {
-                label: "Q'tik Vitality", value: `${crew.qtik.hp} / ${stats.qtikMaxHp}`, sub: `Regen: +${stats.regen} HP/exch`, accent: '#38bdf8',
+                label: "Q'tik HP", value: `${crew.qtik.hp}/${stats.qtikMaxHp}`, sub: `Regen: +${stats.regen}/exch`, accent: '#38bdf8',
                 tooltip: `Q'TIK VITALITY (${crew.qtik.hp}/${stats.qtikMaxHp} HP)\n• Base (125 + 25 × Lv ${level}): ${125 + 25 * level} HP\n• Q'tik Vitality Gear: +${gearQtikHp} HP\n• Achievements: +${ach.qtikHp} HP\n\nEFFECTS:\n• Combat Regeneration: Restores +${stats.regen} HP at the end of every exchange (round(MaxHP / 100)).\n• Out-of-Combat Recovery: Automatically restores Q'tik to full HP on your next travel or room move.`
             },
             {
-                label: 'Tansy Vitality', value: `${crew.tansy.hp} / ${stats.tansyMaxHp}`, sub: 'Backline Commander', accent: '#f9a8d4',
+                label: 'Tansy Veil', value: `${crew.tansy.hp}/${stats.tansyMaxHp}`, sub: 'Backline Commander', accent: '#f9a8d4',
                 tooltip: `TANSY VITALITY (${crew.tansy.hp}/${stats.tansyMaxHp} HP)\n• Base (35 + 15 × Lv ${level}): ${35 + 15 * level} HP\n• Tansy Vitality Gear: +${gearTansyHp} HP\n• Achievements: +${ach.tansyHp} HP\n\nEFFECTS:\n• Backline HP pool against enemy Skirmishers and Sweeping Cleave splash (10% of MaxHP = ${Math.ceil(stats.tansyMaxHp * 0.1)} dmg).`
             },
             {
-                label: 'Summon Pack', value: `${crew.weasels.active + shadows.slots} / ${maxSlots} Slots`, sub: `Weasels: ${crew.weasels.active} · Pierce: ${vitalsPierce}`, accent: '#c084fc',
+                label: 'Summons', value: `${crew.weasels.active + shadows.slots}/${maxSlots}`, sub: `Weasels: ${crew.weasels.active} · Pierce: ${vitalsPierce}`, accent: '#c084fc',
                 tooltip: `SHADOW SUMMONS (${crew.weasels.active + shadows.slots}/${maxSlots} Slots)\n• Max Slots (3 + floor(Lv ${level} / 2)): ${maxSlots}\n• Loose Shadow-Weasels: ${crew.weasels.active} (+${weaselAtk} ATK; doubled to +${weaselAtk * 2} with Vitals)\n• Active Fused Shadows: ${shadows.slots} slots used\n\nEFFECTS:\n• Vitals Armor Pierce: Pierces up to ${vitalsPierce} enemy DEF on rolls 2–6 (floor(active slots / 2)).\n• Swarm Momentum: Reforms up to ${momentumQuota} missing loose weasel(s) after every full 3-exchange turn.`
             }
         ];
@@ -2565,7 +2558,7 @@ export function createAethermoorUi(api) {
 
                 return el('div', {
                     className: 'aethermoor-doll-slot',
-                    dataset: { empty: 'true' },
+                    dataset: { empty: 'true', owner, slot },
                     title: `Empty ${slotLabel} Slot\n${slotHint}`
                 },
                     el('div', { className: 'aethermoor-doll-slot-header' }, el('span', { text: slotLabel })),
@@ -2584,7 +2577,7 @@ export function createAethermoorUi(api) {
             const trinketTip = raw.trinket?.name ? `\nKeystone: ★ ${raw.trinket.name} — ${raw.trinket.summary}` : '';
             return el('div', {
                 className: 'aethermoor-doll-slot',
-                dataset: { empty: 'false' },
+                dataset: { empty: 'false', owner, slot },
                 style: { borderLeft: `3px solid ${rarityColor}` },
                 title: `${formatGearLabel({ ...raw, stat })}\nSlot: ${slotLabel} (${raw.rarity || 'Common'})\nBonus: ${parts.join(', ') || 'None'}${trinketTip}\nPawn Value: ${raw.sellValue ?? stat * 2}s`
             },
@@ -2620,38 +2613,165 @@ export function createAethermoorUi(api) {
             ['ring1', null, 'ring2']
         ];
 
-        const close = el('button', {
-            type: 'button',
-            className: 'aethermoor-panel-close',
-            text: 'Close',
-            onClick: () => panel.remove()
-        });
-        const header = el('div', { className: 'aethermoor-shop-header' },
-            el('b', {
-                className: 'aethermoor-shop-title',
-                text: `System Log // Character Sheet · Level ${level} (${crew.xp}/${nextXp(level)} XP)`
-            }),
-            close
+        const titleText = `System Log // Character Sheet · Level ${level} (${crew.xp}/${nextXp(level)} XP)`;
+        let panel = existingPanel;
+        let body;
+        let close;
+
+        if (panel) {
+            const titleNode = panel.querySelector('.aethermoor-shop-title');
+            if (titleNode) titleNode.textContent = titleText;
+            body = panel.querySelector('.aethermoor-charsheet-body');
+            if (!body) {
+                body = el('div', { className: 'aethermoor-charsheet-body' });
+                panel.appendChild(body);
+            }
+            body.replaceChildren();
+        } else {
+            close = el('button', {
+                type: 'button',
+                className: 'aethermoor-panel-close',
+                text: 'Close',
+                onClick: () => panel.remove()
+            });
+            const header = el('div', { className: 'aethermoor-shop-header' },
+                el('b', { className: 'aethermoor-shop-title', text: titleText }),
+                close
+            );
+            body = el('div', { className: 'aethermoor-charsheet-body' });
+            panel = el('section', {
+                id: 'aethermoor_charsheet_window',
+                className: 'aethermoor-shop',
+                attrs: { role: 'dialog', 'aria-label': 'Character Sheet, Paper Doll, and Bag Reserves' }
+            }, header, body);
+            document.body.appendChild(panel);
+            attachAethermoorWindowGeometry(panel, header, AETHERMOOR_CHARSHEET_GEOMETRY_KEY);
+        }
+
+        const setSlotHighlight = (owner, slot, active) => {
+            if (!owner || !slot) return;
+            const node = panel.querySelector(`.aethermoor-doll-slot[data-owner="${owner}"][data-slot="${slot}"]`);
+            if (node) node.classList.toggle('aethermoor-doll-highlight', active);
+        };
+
+        const bagSection = el('section', { className: 'aethermoor-charsheet-bag' },
+            el('h3', { text: `BAG RESERVES · ${bag.length}` })
         );
 
-        const panel = el('section', {
-            id: 'aethermoor_charsheet_window',
-            className: 'aethermoor-shop',
-            attrs: { role: 'dialog', 'aria-label': 'Character Sheet and Paper Doll' }
-        },
-            header,
-            el('div', {
-                className: 'aethermoor-shop-summary',
-                text: 'Hover over any stat or equipment slot to inspect its exact formula and active bonuses.'
-            }),
+        if (bag.length === 0) {
+            bagSection.appendChild(el('div', { className: 'aethermoor-charsheet-bag-empty' }));
+        } else {
+            for (const [index, item] of bag.entries()) {
+                const equippable = Boolean(
+                    item.owner && item.slot && item.classRestricted !== true &&
+                    ['tansy', 'qtik'].includes(item.owner)
+                );
+                const isRing = item.slot === 'ring1' || item.slot === 'ring2';
+                const r1Filled = equippable && isRing && Number(gear[item.owner]?.ring1?.stat) > 0;
+                const r2Filled = equippable && isRing && Number(gear[item.owner]?.ring2?.stat) > 0;
+                const dualRing = r1Filled && r2Filled;
+
+                const makeEquipButton = (label, targetSlot, title = null) => {
+                    const btn = el('button', {
+                        type: 'button',
+                        text: label,
+                        title,
+                        onMouseenter: () => setSlotHighlight(item.owner, targetSlot, true),
+                        onMouseleave: () => setSlotHighlight(item.owner, targetSlot, false),
+                        onFocus: () => setSlotHighlight(item.owner, targetSlot, true),
+                        onBlur: () => setSlotHighlight(item.owner, targetSlot, false),
+                        onClick: async () => {
+                            setSlotHighlight(item.owner, targetSlot, false);
+                            btn.disabled = true;
+                            try {
+                                const output = await runStoredMechanic({
+                                    cases: [{
+                                        name: `equip_inventory_item_${index}`,
+                                        kind: 'gear',
+                                        action: 'equip',
+                                        itemIndex: index,
+                                        ...(targetSlot ? { targetSlot } : {})
+                                    }]
+                                });
+                                assert(
+                                    output?.ok === true && output.results?.[0]?.ok !== false,
+                                    output?.results?.[0]?.error || 'Could not equip item'
+                                );
+                                toastr.info('Gear equipped.', 'Aethermoor');
+                                await openAethermoorCharacterSheetWindow(true);
+                                const updated = getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
+                                if (updated) updateAethermoorStatusStrip(updated);
+                                if (aethermoorPanelOpen && aethermoorActiveTab === 'inventory') {
+                                    renderAethermoorTab('inventory');
+                                }
+                            } catch (error) {
+                                btn.disabled = false;
+                                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                            }
+                        }
+                    });
+                    return btn;
+                };
+
+                let singleComparison = null;
+                let actionsNode = el('div', { className: 'aethermoor-inventory-item-actions' });
+
+                if (dualRing) {
+                    const d1 = inventorySlotDiff(gear, item, 'ring1');
+                    const d2 = inventorySlotDiff(gear, item, 'ring2');
+                    const r1Name = gear[item.owner].ring1?.name || 'Ring 1';
+                    const r2Name = gear[item.owner].ring2?.name || 'Ring 2';
+
+                    actionsNode = el('div', { className: 'aethermoor-inventory-item-actions aethermoor-inventory-ring-rows' },
+                        el('div', { className: 'aethermoor-inventory-ring-row' },
+                            el('span', { className: d1.className, text: d1.text }),
+                            makeEquipButton('Equip R1', 'ring1', `Replace Ring 1 (${r1Name})`)
+                        ),
+                        el('div', { className: 'aethermoor-inventory-ring-row' },
+                            el('span', { className: d2.className, text: d2.text }),
+                            makeEquipButton('Equip R2', 'ring2', `Replace Ring 2 (${r2Name})`)
+                        )
+                    );
+                } else if (equippable) {
+                    const targetSlot = isRing ? (!r1Filled ? 'ring1' : 'ring2') : item.slot;
+                    singleComparison = inventorySlotDiff(gear, item, targetSlot);
+                    actionsNode.appendChild(
+                        isRing
+                            ? makeEquipButton('Equip', targetSlot, `Equip in empty ${targetSlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
+                            : makeEquipButton('Equip', targetSlot)
+                    );
+                }
+
+                bagSection.appendChild(el('div', {
+                    className: `aethermoor-inventory-item${dualRing ? ' aethermoor-inventory-item-stacked' : ''}`
+                },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', { className: `aethermoor-vendor-name ${rarityClass(item)}`, text: formatGearLabel(item) }),
+                        el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: [isRing ? 'Ring' : gearSlotLabel(item), item.bound ? 'Bound' : 'Unbound'].filter(Boolean).join(' · ')
+                        }),
+                        item.trinket?.name
+                            ? el('div', { style: { color: '#ffd166', fontSize: '11px' }, text: `★ ${item.trinket.name} — ${item.trinket.summary}` })
+                            : null,
+                        singleComparison ? el('div', { className: singleComparison.className, text: singleComparison.text }) : null
+                    ),
+                    actionsNode
+                ));
+            }
+        }
+
+        body.append(
             el('div', { className: 'aethermoor-charsheet-stats' },
                 statCards.map(c => el('div', {
                     className: 'aethermoor-charsheet-stat',
                     style: { borderLeftColor: c.accent },
                     title: c.tooltip
                 },
-                    el('div', { className: 'aethermoor-charsheet-stat-label', text: c.label }),
-                    el('div', { className: 'aethermoor-charsheet-stat-value', text: c.value }),
+                    el('div', { className: 'aethermoor-charsheet-stat-top' },
+                        el('span', { className: 'aethermoor-charsheet-stat-label', text: c.label }),
+                        el('span', { className: 'aethermoor-charsheet-stat-value', text: c.value })
+                    ),
                     el('div', { className: 'aethermoor-charsheet-stat-sub', text: c.sub })
                 ))
             ),
@@ -2674,12 +2794,15 @@ export function createAethermoorUi(api) {
                         )
                     )
                 )
-            )
+            ),
+            bagSection
         );
 
-        document.body.appendChild(panel);
-        attachAethermoorWindowGeometry(panel, header, AETHERMOOR_CHARSHEET_GEOMETRY_KEY);
-        close.focus();
+        if (inPlace) {
+            panel.scrollTop = savedScrollTop;
+        } else if (close) {
+            close.focus();
+        }
     }
 
   async function renderAetherNetTab(host) {

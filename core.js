@@ -1,3 +1,5 @@
+// This is the start of core.js
+
 /*
  * Core pure math, RNG, stat formulas, loot generation, and shared helpers.
  * Depends only on ./data.js — never imports from narration, UI, or index.js.
@@ -317,7 +319,7 @@ export const SHADOW_SOURCE_ROLE_MAP = {
 };
 
 export const SHADOW_TYPE_LABELS = {
-    archer: 'Shadow-Ranged',
+    archer: 'Shadow-Skirmisher',
     mender: 'Shadow-Mender',
     hexer: 'Shadow-Hexer',
     warder: 'Shadow-Warder'
@@ -329,8 +331,9 @@ export function shadowTierFromLevel(level) {
 
 export function shadowSummaryText(type, tier) {
     if (type === 'archer') {
-        return '+5 ATK · Ranged (immune to Carapace & Cleave · 3 slots)';
+        return '+5 ATK · Hit-and-run (immune to Carapace & Cleave · 3 slots)';
     }
+
     if (type === 'mender') {
         return `Drains ${1 + tier} HP/exch to lowest-HP% ally · 1 cleanse/turn (3 slots)`;
     }
@@ -1070,7 +1073,7 @@ export function resolveLootSeed(test, state = null) {
 export function combatFoeLabel(foe, index) {
     const roleNames = {
         brute: 'Brute',
-        archer: 'Ranged',
+        archer: 'Skirmisher',
         mender: 'Mender',
         hexer: 'Hexer',
         buffer: 'Buffer',
@@ -1084,3 +1087,4 @@ export function combatFoeLabel(foe, index) {
 export function narrativeFoeLabel(_foe, index) {
     return `Opponent ${index + 1}`;
 }
+// This is the end of core.js

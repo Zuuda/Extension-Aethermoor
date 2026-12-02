@@ -4577,31 +4577,6 @@ function shortestRoute(state, destinationId) {
         }
     }
 
-    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
-    if (regionMap?.nodes) {
-        const seenRegionEdges = new Set();
-        const nextZone = state.world?.zones?.[state.zone + 1];
-        const nextSettlementId = nextZone
-            ? state.world?.settlements?.[nextZone.primarySettlementId]?.locationId
-            : null;
-
-        for (const node of Object.values(regionMap.nodes)) {
-            for (const exitId of node.exits || []) {
-                const key = [node.id, exitId].sort().join('--');
-                if (seenRegionEdges.has(key)) continue;
-                seenRegionEdges.add(key);
-                edges.push({ fromId: node.id, toId: exitId, length: 1, kind: 'region_road' });
-            }
-            if (node.kind === 'border' && nextSettlementId) {
-                edges.push({
-                    fromId: node.id,
-                    toId: nextSettlementId,
-                    length: 3,
-                    kind: 'zone_transition'
-                });
-            }
-        }
-    }
 
     function fromNode(originId) {
         const distances = new Map([[originId, 0]]);

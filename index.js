@@ -1741,51 +1741,37 @@ function resolveClearedPackDrop(state) {
     }
 
     if (value === 10) {
-        const breadcrumbId = `breadcrumb-${encounter.id}`;
         const issuer = questIssuerSettlement(state);
 
-        state.breadcrumbs ||= {};
-
-        assert(
-            !state.breadcrumbs[breadcrumbId],
-            `Breadcrumb ${breadcrumbId} already exists`
-        );
-
-        const fromInstance = Boolean(encounter.instanceId);
-
-        state.breadcrumbs[breadcrumbId] = {
-            id: breadcrumbId,
-            encounterId: encounter.id,
-            zone: encounter.zone,
-            fromInstance,
-            settlementId: issuer.id,
-            locationId: state.currentLocationId,
-            position: clone(
-                state.currentPosition ||
-                { nodeId: state.currentLocationId }
-            ),
-            questSeed: {
-                source: 'pack_drop',
-                fromInstance,
-                roll: value,
-                result: 'diegetic_quest_breadcrumb'
-            },
-            questSeedConsumed: false,
-            questId: null
+        encounter.questSeed = {
+            source: 'pack_drop',
+            fromInstance: Boolean(encounter.instanceId),
+            roll: value,
+            result: 'system_quest_drop'
         };
-
-
-        // Preserve the encounter's existing drop metadata, but the
-        // independent breadcrumb is now the offer's authority.
-        encounter.questSeed = clone(
-            state.breadcrumbs[breadcrumbId].questSeed
-        );
         encounter.questSeedConsumed = false;
+
+        const offered = resolveQuestSeed({
+            state,
+            zone: encounter.zone,
+            settlementId: issuer.id
+        });
+
+        state.rngState = offered.state.rngState;
+        state.quests = offered.state.quests;
+        state.activeQuest = offered.state.activeQuest;
+        state.places = offered.state.places;
+        state.leads = offered.state.leads;
+        state.routeEdges = offered.state.routeEdges;
+        state.lastQuestArchetypeBySettlement =
+            offered.state.lastQuestArchetypeBySettlement;
+        encounter.questSeedConsumed = true;
 
         return {
             roll: value,
-            result: 'diegetic_quest_breadcrumb',
-            breadcrumbId
+            result: 'system_quest_drop',
+            questId: offered.quest.id,
+            quest: clone(offered.quest)
         };
     }
 
@@ -7123,36 +7109,29 @@ function resolveQuestSeed(test) {
     const repRecord = state.reputation?.[issuerSettlement.reputationKey];
     assert(repRecord, `No reputation record exists for ${issuerSettlement.label}`);
     const rep = normalizeQuestRepTier(test.repTier || repRecord.tier);
-
     const inquiryRecord = test.inquiryId !== undefined
         ? state.inquiries?.[`rumor:${test.inquiryId}`]
         : test.socialId !== undefined
             ? state.socialOpportunities?.contacts?.[`${issuerSettlement.id}:${test.socialId}`]
             : null;
-    const breadcrumb = test.breadcrumbId !== undefined
-        ? state.breadcrumbs?.[test.breadcrumbId]
-        : null;
 
     assert(
-        [test.inquiryId, test.socialId, test.breadcrumbId].filter(v => v !== undefined).length <= 1,
+        [test.inquiryId, test.socialId].filter(v => v !== undefined).length <= 1,
         'Quest offer requires only one named trigger'
     );
     assert(
         (test.inquiryId === undefined && test.socialId === undefined) || inquiryRecord,
         'Unknown locked quest trigger'
     );
-    assert(test.breadcrumbId === undefined || breadcrumb, 'Unknown saved breadcrumb');
 
-    const namedTrigger = inquiryRecord || breadcrumb;
-    if (namedTrigger) assert(zone === namedTrigger.zone, 'Quest zone does not match its locked trigger');
-    if (breadcrumb) assert(breadcrumb.settlementId === issuerSettlement.id, 'Breadcrumb issuer does not match its saved settlement');
+    if (inquiryRecord) assert(zone === inquiryRecord.zone, 'Quest zone does not match its locked trigger');
 
-    const trigger = namedTrigger || state.encounter;
+    const trigger = inquiryRecord || state.encounter;
     assert(trigger && typeof trigger === 'object', 'Quest offer requires an encounter or rumor inquiry');
 
     const sourceSeed = trigger.questSeed;
     assert(
-        sourceSeed && ['genuine_unclaimed_quest_or_dungeon_hook', 'diegetic_quest_breadcrumb'].includes(sourceSeed.result),
+        sourceSeed && ['genuine_unclaimed_quest_or_dungeon_hook', 'system_quest_drop'].includes(sourceSeed.result),
         'Quest offer requires a locked quest-trigger seed'
     );
     // Each trigger produces at most one offer; active quests do not block new offers from distinct triggers.
@@ -7160,7 +7139,7 @@ function resolveQuestSeed(test) {
 
     const channel = sourceSeed.source === 'social'
         ? 'social'
-        : (breadcrumb?.fromInstance === true || sourceSeed.fromInstance === true)
+        : sourceSeed.source === 'pack_drop'
             ? 'instance'
             : 'overland';
 
@@ -7257,13 +7236,11 @@ function resolveQuestSeed(test) {
         else if (channel === 'overland') spineTieIn = roll(state, 10) <= 4 ? 'ripple' : 'independent';
     }
 
-    const triggerPrefix = breadcrumb
-        ? breadcrumb.id
-        : inquiryRecord
-            ? (test.socialId !== undefined
-                ? `social-${issuerSettlement.id}-${inquiryRecord.id}`
-                : `rumor-${inquiryRecord.id}`)
-            : state.encounter.id;
+    const triggerPrefix = inquiryRecord
+        ? (test.socialId !== undefined
+            ? `social-${issuerSettlement.id}-${inquiryRecord.id}`
+            : `rumor-${inquiryRecord.id}`)
+        : state.encounter.id;
 
     const quest = {
         id: `quest-${triggerPrefix}-${row.rank}-${questRoll}-${archetype.id}`,
@@ -7331,14 +7308,8 @@ function resolveQuestSeed(test) {
     validateRetrievalQuestDiscoveries(quest);
 
     trigger.questSeedConsumed = true;
-    if (breadcrumb) {
-        breadcrumb.questId = quest.id;
-        if (state.encounter?.id === breadcrumb.encounterId) {
-            state.encounter.questSeedConsumed = true;
-        }
-    }
-
     return { ok: true, created: true, quest, state };
+
 }
 
 /*
@@ -11632,49 +11603,6 @@ function resolveBatch(args) {
                             ? resolveSocialWorkReveal(test)
                             : resolveSocialSeed(test);
                     break;
-                case 'follow_breadcrumb': {
-                    const state = test.state;
-                    const breadcrumb = state?.breadcrumbs?.[test.breadcrumbId];
-                    assert(
-                        breadcrumb?.questSeed?.source === 'pack_drop' &&
-                        breadcrumb.questSeed.result === 'diegetic_quest_breadcrumb',
-                        'Unknown saved pack breadcrumb'
-                    );
-                    if (breadcrumb.questSeedConsumed) {
-                        const existing = findQuestById(state, breadcrumb.questId);
-                        assert(existing, 'Consumed breadcrumb lost its quest offer');
-                        result = {
-                            ok: true,
-                            created: false,
-                            action: 'follow_breadcrumb',
-                            breadcrumbId: breadcrumb.id,
-                            questId: existing.id,
-                            state
-                        };
-                        break;
-                    }
-                    assert(
-                        !['active', 'spotted'].includes(state.encounter?.status),
-                        'Resolve or avoid the encounter before following the clue'
-                    );
-                    assert(
-                        breadcrumb.locationId === state.currentLocationId &&
-                        JSON.stringify(breadcrumb.position) ===
-                            JSON.stringify(state.currentPosition || { nodeId: state.currentLocationId }),
-                        'Return to where this breadcrumb was found'
-                    );
-                    const issuer = state.world?.settlements?.[breadcrumb.settlementId];
-                    assert(issuer?.zone === breadcrumb.zone, 'Breadcrumb has no saved local issuer');
-                    result = resolveQuestSeed({
-                        state,
-                        breadcrumbId: breadcrumb.id,
-                        zone: breadcrumb.zone,
-                        settlementId: issuer.id
-                    });
-                    result.action = 'follow_breadcrumb';
-                    result.breadcrumbId = breadcrumb.id;
-                    break;
-                }
                 case 'quest_delivery': {
                     const state = clone(test.state);
                     const questId = test.questId;
@@ -12269,7 +12197,6 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
                 oneCase.kind === 'msq' ||
-                oneCase.kind === 'follow_breadcrumb' ||
                 oneCase.kind === 'quest_event' ||
                 oneCase.kind === 'quest_delivery' ||
                 (
@@ -12383,7 +12310,7 @@ async function runStoredMechanic(args) {
                 'Continue directly from the player’s fictional decision to engage.',
                 'The UI has already resolved the entire encounter. Do not ask',
                 'whether to fight, restart combat, or resolve another turn.',
-                combatRecapPrompt(completedFightReceipt)
+                combatRecapPrompt(completedFightReceipt, nextState)
             ].join('\n')
             : isCombatTurn
                 ? combatNarrationPacket(
@@ -12546,11 +12473,6 @@ async function runStoredMechanic(args) {
               ['list', 'withdraw'].includes(oneCase.action) &&
               caseResult.item
                 ? tradeListingNarrationPacket(caseResult)
-
-            : batch && oneCase?.kind === 'follow_breadcrumb' &&
-              caseResult.created &&
-              caseResult.quest
-                ? questOfferNarrationPacket(caseResult.quest, nextState)
 
             : batch &&
               oneCase?.kind === 'msq' &&
@@ -12975,7 +12897,6 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         'quest_delivery_context',
         'instance_theme_request',
         'instance_identity',
-        'breadcrumb_context',
         'cosmetic_naming',
         'zone_spine_request',
         'shop_briefing'
@@ -13276,22 +13197,12 @@ function extractAethermoorQuestEvents(text) {
 
         const encounterRequestPattern =
             /<AETHERMOOR:REQUEST_ENCOUNTER\s+type=["']?(normal_pack|elite)["']?\s*\/?>/g;
-
         for (const match of plan[1].matchAll(
             encounterRequestPattern
         )) {
             events.push({
                 event: 'request_encounter',
                 encounterType: match[1]
-            });
-        }
-        const breadcrumbPattern =
-            /<AETHERMOOR:FOLLOW_BREADCRUMB\s+id=["']?([A-Za-z0-9._:-]+)["']?\s*\/?>/g;
-
-        for (const match of plan[1].matchAll(breadcrumbPattern)) {
-            events.push({
-                event: 'follow_breadcrumb',
-                breadcrumbId: match[1]
             });
         }
         const suppliesPattern =
@@ -13447,16 +13358,7 @@ async function processAethermoorAssistantEvents(data) {
                         spine: event.spine
                     }]
                 });
-            } else if (event.event === 'follow_breadcrumb') {
-                result = await runStoredMechanic({
-                    cases: [{
-                        name: 'assistant_follow_breadcrumb',
-                        kind: 'follow_breadcrumb',
-                        breadcrumbId: event.breadcrumbId
-                    }]
-                });
             } else if (event.event === 'delivered') {
-
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_herb_handover',
@@ -14259,51 +14161,6 @@ globalThis.aethermoorMechanicsInterceptor =
                     'Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.'
                 ].join('\n')
             });
-        }
-
-        /*
-         * Breadcrumbs survive replacement of the encounter. Supply
-         * only unresolved clues at the crew's actual saved position.
-         * The GM reports the player's pursuit; it does not choose or
-         * generate the resulting quest.
-         */
-        if (
-            contextState &&
-            !['active', 'spotted'].includes(
-                contextState.encounter?.status
-            )
-        ) {
-            const position = contextState.currentPosition ||
-                { nodeId: contextState.currentLocationId };
-
-            for (const breadcrumb of Object.values(
-                contextState.breadcrumbs || {}
-            )) {
-                if (
-                    breadcrumb.questSeedConsumed ||
-                    breadcrumb.locationId !==
-                        contextState.currentLocationId ||
-                    JSON.stringify(breadcrumb.position) !==
-                        JSON.stringify(position)
-                ) {
-                    continue;
-                }
-
-                entries.push({
-                    id: `breadcrumb-context-${breadcrumb.id}`,
-                    type: 'breadcrumb_context',
-                    packet: [
-                        'PRIVATE BREADCRUMB CONTEXT — do not recite.',
-                        `A cleared pack left clue ${breadcrumb.id} here.`,
-                        'Its specific quest has NOT been established.',
-                        'If the player actually chooses to examine or pursue this clue, narrate that first beat ' +
-                        'without entering into specifics and immediately report it to the extension by writing ' +
-                        `<plan><AETHERMOOR:FOLLOW_BREADCRUMB id=${breadcrumb.id}></plan>. ` +
-                        'The extension will lock an offer after this reply. Do not accept it for the crew.'
-
-                    ].join('\n')
-                });
-            }
         }
 
         /*

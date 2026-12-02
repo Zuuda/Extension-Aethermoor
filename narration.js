@@ -790,13 +790,33 @@ function socialSeedNarrationLines(social) {
 export function travelNarrationPacket(result) {
     const regionLabel = zoneDisplayName(result.state, result.zone);
     const lines = [
-        `One travel step was resolved in ${regionLabel}.`
+        result.regionMove
+            ? `Overland movement resolved in ${regionLabel} (arrived at ${result.destinationLabel || 'new ground'}).`
+            : `One travel step was resolved in ${regionLabel}.`
     ];
 
-    if (result.event === 'quiet_travel') {
+    if (Array.isArray(result.passedThrough) && result.passedThrough.length > 0) {
+        lines.push(
+            `The crew passed across already-explored ground (${result.passedThrough.join(' → ')}) ` +
+            'before reaching this destination (summarize the familiar stretch briefly in passing).'
+        );
+    }
+
+    if (result.event === 'region_retrace') {
+        lines.push(
+            `The crew retraced explored ground back to ${result.destinationLabel}.`,
+            'No random travel event was rolled along already-explored territory.'
+        );
+    } else if (result.event === 'region_arrival') {
+        lines.push(
+            `The crew pushed into unexplored ground and reached ${result.destinationLabel}.`,
+            'Destination content (quest, rumor, or site entrance) anchors this scene; no separate random travel event was rolled.'
+        );
+    } else if (result.event === 'quiet_travel') {
         lines.push(
             'Nothing notable was discovered on this stretch.'
         );
+
     } else if (result.event === 'passing_vignette') {
         lines.push(
             'PASSING VIGNETTE — weave one brief, zero-mechanics living-world moment into this stretch for the crew to notice or react to (fits the current scene, region, or companions — e.g. passing locals or Immortals, weather or terrain quirk, weasel antics, or a Pre-Calamity detail).',
@@ -968,6 +988,16 @@ export function travelNarrationPacket(result) {
                 ]
                 : []),
             'Describe the geographic transition gradually. Do not treat the region change as a teleport.'
+        );
+    }
+
+    if (result.borderRoad) {
+        const opt = result.borderRoad;
+        const targetName = opt.regionName || opt.settlementName || opt.flavorLabel;
+        lines.push(
+            `BORDER ROAD REACHED: The crew reached the ${opt.direction} edge of ${regionLabel}, where the onward route leads toward ${targetName} (${opt.geographyLabel} · ${opt.flavorLabel}).`,
+            ...(opt.transitBridge ? [`Diegetic crossing: ${opt.transitBridge}.`] : []),
+            'Mention the boundary road or frontier landmark ahead; leave crossing into the next region to the players.'
         );
     }
 

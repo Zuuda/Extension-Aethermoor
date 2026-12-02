@@ -9,7 +9,9 @@ import {
     ONWARD_DIRECTIONS,
     AETHERMOOR_ACHIEVEMENTS,
     QUEST_ARCHETYPES,
-    QUEST_ARCHETYPES_BY_CHANNEL
+    QUEST_ARCHETYPES_BY_CHANNEL,
+    INSTANCE_ARCHETYPES,
+    ZONE_SPINE_AXES
 } from './data.js';
 import {
     worldHash,
@@ -863,10 +865,16 @@ function ensureKnownInstance(state) {
                     : { threatStatus: 'none' })
             };
         }
+        const archetypeId = worldChoice(
+            state.world,
+            `known-instance-archetype:${zone}`,
+            Object.keys(INSTANCE_ARCHETYPES)
+        );
 
         state.instances[id] = {
             id,
             zone,
+            archetypeId,
             label,
             entranceId,
             size: 'small',
@@ -1061,10 +1069,17 @@ function createHiddenInstance(state, zone, stepId) {
         };
     }
 
+    const knownArchetypeId = state.instances[`instance-z${zone}-known`]?.archetypeId || null;
+    const allArchetypeIds = Object.keys(INSTANCE_ARCHETYPES);
+    const nonRepeating = allArchetypeIds.filter(entry => entry !== knownArchetypeId);
+    const archetypePool = nonRepeating.length > 0 ? nonRepeating : allArchetypeIds;
+    const archetypeId = archetypePool[roll(state, archetypePool.length) - 1];
+
     const instance = {
         id,
         zone,
         kind: 'hidden',
+        archetypeId,
         ending,
         label,
         entranceId,
@@ -1849,7 +1864,12 @@ function finalizeEncounterRewards(state, slainIds) {
                 state.inventory.bagReserves.push(item);
                 loot.push(item);
 
-                if (foe.role === 'boss' || encounter.instanceId) {
+                const dropsTrinket =
+                    foe.role === 'boss' ||
+                    encounter.instanceId === `instance-z${encounter.zone}-known` ||
+                    (Boolean(encounter.instanceId) && roll(state, 10) <= 3);
+
+                if (dropsTrinket) {
                     const trinket = rollTrinketFromState(
                         state,
                         encounter.zone,
@@ -1884,7 +1904,12 @@ function finalizeEncounterRewards(state, slainIds) {
         state.inventory.bagReserves.push(item);
         loot.push(item);
 
-        if (encounter.type === 'boss' || encounter.instanceId) {
+        const dropsTrinket =
+            encounter.type === 'boss' ||
+            encounter.instanceId === `instance-z${encounter.zone}-known` ||
+            (Boolean(encounter.instanceId) && roll(state, 10) <= 3);
+
+        if (dropsTrinket) {
             const trinket = rollTrinketFromState(
                 state,
                 encounter.zone,
@@ -1895,6 +1920,7 @@ function finalizeEncounterRewards(state, slainIds) {
             state.inventory.bagReserves.push(trinket);
             loot.push(trinket);
         }
+
     } else {
         throw new Error(`Unsupported encounter reward type: ${encounter.type}`);
     }
@@ -3077,7 +3103,7 @@ function resolveTurn({ state, actions, rolls }) {
                 }
                 effects.push(`Executioner’s Fang struck for ${tansyTrinketPower} bonus damage`);
             } else if (tansyTrinketId === 'ember_burst' && live(s).length > 0) {
-                const burstDmg = Math.max(1, Math.round(tansyTrinketPower * 0.55));
+                const burstDmg = Math.max(1, Math.round(tansyTrinketPower * 0.75));
                 const burstTargets = [...live(s)];
                 if (burstTargets.length >= 4) {
                     encounter.trinketFeats.crowdControl = true;
@@ -5106,15 +5132,17 @@ function resolveInstanceChestOpen(test) {
         'instance_chest'
     );
 
-    const trinket = rollTrinketFromState(
-        state,
-        instance.zone,
-        'uncommon',
-        'instance_chest',
-        room.chest.id
-    );
-    state.inventory.bagReserves.push(trinket);
-    loot.trinket = trinket;
+    if (roll(state, 10) <= 3) {
+        const trinket = rollTrinketFromState(
+            state,
+            instance.zone,
+            'uncommon',
+            'instance_chest',
+            room.chest.id
+        );
+        state.inventory.bagReserves.push(trinket);
+        loot.trinket = trinket;
+    }
 
     room.chest.opened = true;
     room.chest.loot = clone(loot);
@@ -9546,10 +9574,15 @@ function resolveZoneSpine(test) {
         .slice(0, 4);
 
     assert(
-        keyFactions.length >= 2,
-        'Zone spine requires at least 2 clean keyFactions'
+        keyFactions.length >= 1,
+        'Zone spine requires at least 1 clean keyFaction or force'
     );
 
+    const axisId = worldChoice(
+        state.world,
+        `spine-axis:${targetZone}`,
+        Object.keys(ZONE_SPINE_AXES)
+    );
     const arcShape = worldChoice(
         state.world,
         `arc-shape:${targetZone}`,
@@ -9561,6 +9594,7 @@ function resolveZoneSpine(test) {
 
     zoneRecord.spine = {
         established: true,
+        axisId,
         publicTension: input.publicTension.trim(),
         hiddenTruth: input.hiddenTruth.trim(),
         keyFactions,
@@ -14057,6 +14091,10 @@ globalThis.aethermoorMechanicsInterceptor =
                             instance.zone
                         ]?.geography?.description ||
                         'the local region';
+                    const archetype =
+                        INSTANCE_ARCHETYPES[instance.archetypeId] ||
+                        INSTANCE_ARCHETYPES.pre_calamity_ruin;
+                    const roles = archetype.roomRoles;
 
                     entries.push({
                         id: `instance-theme-request-${instance.id}`,
@@ -14065,38 +14103,34 @@ globalThis.aethermoorMechanicsInterceptor =
                             'PRIVATE INSTANCE IDENTITY REQUEST.',
                             `Engine-issued instance ID: ${instance.id}.`,
                             `Saved geography: ${geography}.`,
+                            `Site archetype: ${archetype.label}.`,
+                            `Expected threat ecology: ${archetype.ecology}`,
                             ...(instance.label && !/^(?:Known|Hidden|Regional)\b/i.test(instance.label)
                                 ? [`Established site name (keep this exact name): ${instance.label}.`]
                                 : []),
                             instance.kind === 'hidden'
-                                ? 'This is a rare, forgotten one-time hidden site ' +
-                                    '(such as a sealed Pre-Calamity cellar, collapsed ' +
-                                    'smuggling tunnel, hidden shrine, or forgotten vault). ' +
+                                ? `This is a rare, off-the-map hidden ${archetype.label.toLowerCase()}. ` +
                                     'Choose a short locally fitting name, kind of place, ' +
                                     'and one sentence of atmosphere, optionally weaving ' +
                                     'in a brief narrative scrap of local or Pre-Calamity lore.'
-                                : 'This is a finite fixed site. Choose a short ' +
+                                : `This is a finite fixed site (${archetype.label}). Choose a short ` +
                                     'locally fitting name, a kind of place, ' +
                                     'and one sentence of atmosphere.',
-                            'The kind may be a ruin, camp, catacomb, ' +
-                                'worksite, cave complex, or another form ' +
-                                'that makes sense here. Do not assume ' +
-                                'one particular culture or biome.',
                             'Also provide short, diegetic room names (2–4 words, ' +
                                 'no numbers like "Chamber 1") for these room IDs:',
                             ...Object.values(instance.rooms || {}).map(room => {
                                 const role =
                                     room.id === 'entrance'
-                                        ? 'entry threshold'
+                                        ? roles.entrance
                                         : room.id === 'inner_chamber'
-                                            ? 'deepest boss chamber'
+                                            ? roles.inner_chamber
                                             : room.id === 'vault_chamber'
-                                                ? 'sealed vault chamber'
+                                                ? roles.vault_chamber
                                                 : room.feature === 'lore'
-                                                    ? 'dead-end lore side room'
+                                                    ? roles.lore
                                                     : room.feature === 'scenic'
-                                                        ? 'dead-end scenic alcove'
-                                                        : 'guarded interior room';
+                                                        ? roles.scenic
+                                                        : roles.chamber;
                                 return `- ${room.id}: ${role}`;
                             }),
                             'In this reply, place exactly this form ' +

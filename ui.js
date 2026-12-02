@@ -1521,11 +1521,14 @@ export function createAethermoorUi(api) {
         const moveMatch = command.match(AETHERMOOR_MOVE_COMMAND);
         if (moveMatch) {
             const destinationId = moveMatch[1];
+            const regionMap = state?.world?.zones?.[state.zone]?.regionMap;
             const place = state?.places?.[destinationId];
             const settlement = Object.values(
                 state?.world?.settlements || {}
             ).find(entry => entry.locationId === destinationId);
-            const label = place?.label || settlement?.label || destinationId;
+            const label = regionMap?.nodes?.[destinationId]
+                ? regionNodeDisplayLabel(state, regionMap, destinationId)
+                : (place?.label || settlement?.label || destinationId);
 
             return {
                 kind: 'travel',
@@ -1555,16 +1558,15 @@ export function createAethermoorUi(api) {
     }
 
     let aethermoorQueuedInn = null;
-
     function clearAethermoorQueuedMove() {
         aethermoorQueuedMove = null;
         updateAethermoorQueuedMoveBar();
-        if (
-            aethermoorPanelOpen &&
-            aethermoorActiveTab === 'instances' &&
-            aethermoorTabViews?.instances
-        ) {
-            void renderInstanceTab(aethermoorTabViews.instances);
+        if (aethermoorPanelOpen && aethermoorTabViews) {
+            if (aethermoorActiveTab === 'instances' && aethermoorTabViews.instances) {
+                void renderInstanceTab(aethermoorTabViews.instances);
+            } else if (aethermoorActiveTab === 'world' && aethermoorTabViews.world) {
+                void renderWorldTab(aethermoorTabViews.world);
+            }
         }
     }
 
@@ -1667,12 +1669,12 @@ export function createAethermoorUi(api) {
         };
 
         updateAethermoorQueuedMoveBar();
-        if (
-            aethermoorPanelOpen &&
-            aethermoorActiveTab === 'instances' &&
-            aethermoorTabViews?.instances
-        ) {
-            void renderInstanceTab(aethermoorTabViews.instances);
+        if (aethermoorPanelOpen && aethermoorTabViews) {
+            if (aethermoorActiveTab === 'instances' && aethermoorTabViews.instances) {
+                void renderInstanceTab(aethermoorTabViews.instances);
+            } else if (aethermoorActiveTab === 'world' && aethermoorTabViews.world) {
+                void renderWorldTab(aethermoorTabViews.world);
+            }
         }
         toastr.info(
             `Queued: ${parsed.label}. Send your next message to move.`,
@@ -1975,6 +1977,103 @@ export function createAethermoorUi(api) {
                     addSale(item, { location: 'worn', owner, slot }, `${owner === 'qtik' ? "Q'tik" : 'Tansy'} · worn ${slot}`);
                 }
             }
+        }
+
+        const reforgeTargetStat = lootStatFromRarity(state.zone, 'uncommon');
+        const reforgeCost = reforgeTargetStat * 15;
+        const ownedTrinkets = [];
+        for (const [owner, slot] of [['tansy', 'neck'], ['qtik', 'amulet']]) {
+            const worn = state.crew.gear?.[owner]?.[slot];
+            if (worn?.trinket?.id) {
+                ownedTrinkets.push({ location: 'worn', owner, slot, item: worn });
+            }
+        }
+        (state.inventory.bagReserves || []).forEach((item, index) => {
+            if (item?.trinket?.id) {
+                ownedTrinkets.push({ location: 'bag', index, item });
+            }
+        });
+
+        if (ownedTrinkets.length > 0) {
+            const reforgeBox = el('section', {
+                className: 'aethermoor-trade-column',
+                style: { marginTop: '12px', borderLeft: '3px solid #ffd166' }
+            },
+                el('h3', {
+                    style: { color: '#ffd166' },
+                    text: `REFORGE KEYSTONE TRINKETS · FLOOR STAT ${reforgeTargetStat} (${reforgeCost}s)`
+                }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { marginBottom: '6px' },
+                    text: 'Bring any owned Keystone Trinket up to this region’s Uncommon stat floor (binds trinket).'
+                })
+            );
+
+            for (const entry of ownedTrinkets) {
+                const { item } = entry;
+                const currentStat = Number(item.stat ?? item.rawStat ?? 0);
+                const rarity = String(item.rarity || 'uncommon').toLowerCase();
+                const ownerLabel = item.owner === 'qtik' ? "Q'tik" : 'Tansy';
+                const alreadyAtFloor = currentStat >= reforgeTargetStat;
+                const canAfford = state.crew.purse >= reforgeCost;
+
+                const reforgeBtn = el('button', {
+                    type: 'button',
+                    text: alreadyAtFloor ? `At Floor (S${currentStat})` : `Reforge → S${reforgeTargetStat} (${reforgeCost}s)`,
+                    disabled: alreadyAtFloor || !canAfford,
+                    title: alreadyAtFloor
+                        ? `Already at or above Stat ${reforgeTargetStat}.`
+                        : !canAfford
+                            ? `Need ${reforgeCost}s (have ${state.crew.purse}s).`
+                            : `Upgrade from Stat ${currentStat} to Stat ${reforgeTargetStat} for ${reforgeCost}s.`,
+                    onClick: async () => {
+                        reforgeBtn.disabled = true;
+                        try {
+                            const out = await runStoredMechanic({
+                                cases: [{
+                                    name: 'reforge_keystone_trinket',
+                                    kind: 'vendor',
+                                    action: 'reforge',
+                                    location: entry.location,
+                                    ...(entry.location === 'worn'
+                                        ? { owner: entry.owner, slot: entry.slot }
+                                        : { index: entry.index })
+                                }]
+                            });
+                            assert(
+                                out?.ok === true && out.results?.[0]?.ok !== false,
+                                out?.results?.[0]?.error || 'Could not reforge trinket'
+                            );
+                            toastr.success(
+                                `Reforged ${item.name} to Stat ${reforgeTargetStat} (−${reforgeCost}s).`,
+                                'Aethermoor'
+                            );
+                            if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+                            await openAethermoorShopWindow();
+                        } catch (error) {
+                            reforgeBtn.disabled = false;
+                            toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                        }
+                    }
+                });
+
+                reforgeBox.appendChild(el('div', { className: 'aethermoor-inventory-item' },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', {
+                            className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`,
+                            text: `${item.name} · Stat ${currentStat} (${entry.location === 'worn' ? 'Worn' : 'Bag'})`
+                        }),
+                        el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: `${ownerLabel} · ★ ${item.trinket.name} — ${item.trinket.summary}`
+                        })
+                    ),
+                    el('div', { className: 'aethermoor-inventory-item-actions' }, reforgeBtn)
+                ));
+            }
+
+            ledger.insertAdjacentElement('beforebegin', reforgeBox);
         }
 
         refresh();
@@ -3161,6 +3260,20 @@ export function createAethermoorUi(api) {
             instance_10: [(stats.enteredInstanceIds || []).length, 10],
             instance_50: [(stats.enteredInstanceIds || []).length, 50],
             instance_100: [(stats.enteredInstanceIds || []).length, 100],
+            cartographer_3: [
+                Object.values(state.world?.zones || {}).filter(z => {
+                    const n = Object.values(z?.regionMap?.nodes || {});
+                    return n.length > 0 && n.every(entry => entry.explored === true);
+                }).length,
+                3
+            ],
+            cartographer_5: [
+                Object.values(state.world?.zones || {}).filter(z => {
+                    const n = Object.values(z?.regionMap?.nodes || {});
+                    return n.length > 0 && n.every(entry => entry.explored === true);
+                }).length,
+                5
+            ],
             rumor_10: [investigatedRumors, 10],
             rumor_50: [investigatedRumors, 50],
             rumor_100: [investigatedRumors, 100],
@@ -3955,6 +4068,251 @@ export function createAethermoorUi(api) {
             appendEncounterCard(host, state, 'world');
         }
 
+        const regionMap = world.zones?.[state.zone]?.regionMap || null;
+        if (regionMap?.nodes && Object.keys(regionMap.nodes).length > 0) {
+            const allNodes = Object.values(regionMap.nodes);
+            const exploredCount = allNodes.filter(n => n.explored).length;
+            const currentRegionNode = regionMap.nodes[currentLocationId] || null;
+
+            const rumorByNode = new Map();
+            for (const lead of Object.values(state.leads || {})) {
+                if (lead?.kind === 'rumor' && lead.status === 'known' && lead.targetType === 'place') {
+                    rumorByNode.set(lead.targetId, lead);
+                }
+            }
+            const questByNode = new Map();
+            for (const q of ensureQuestJournal(state).accepted) {
+                if (q?.status === 'in_progress' && q.destinationId && regionMap.nodes[q.destinationId]) {
+                    questByNode.set(q.destinationId, q);
+                }
+            }
+
+            const xs = allNodes.map(n => n.x);
+            const ys = allNodes.map(n => n.y);
+            const minX = Math.min(...xs);
+            const maxX = Math.max(...xs);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+
+            const step = 46;
+            const pad = 26;
+            const svgWidth = Math.max(180, (maxX - minX) * step + pad * 2);
+            const svgHeight = Math.max(120, (maxY - minY) * step + pad * 2);
+            const svgEl = (tag, attrs = {}, text = null) => {
+                const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+                for (const [k, v] of Object.entries(attrs)) {
+                    if (v !== undefined && v !== null && v !== false) node.setAttribute(k, String(v));
+                }
+                if (text !== null) node.textContent = text;
+                return node;
+            };
+
+            const svg = svgEl('svg', { viewBox: `0 0 ${svgWidth} ${svgHeight}`, width: svgWidth, height: svgHeight });
+            Object.assign(svg.style, { display: 'block', maxWidth: '100%', height: 'auto', margin: '4px auto 2px' });
+
+            const toPx = node => ({
+                cx: pad + (node.x - minX) * step + (svgWidth - ((maxX - minX) * step + pad * 2)) / 2,
+                cy: pad + (node.y - minY) * step + (svgHeight - ((maxY - minY) * step + pad * 2)) / 2
+            });
+
+            const drawnEdges = new Set();
+            for (const node of allNodes) {
+                for (const exitId of node.exits || []) {
+                    const other = regionMap.nodes[exitId];
+                    if (!other) continue;
+                    const edgeKey = [node.id, exitId].sort().join('--');
+                    if (drawnEdges.has(edgeKey)) continue;
+                    drawnEdges.add(edgeKey);
+
+                    const p1 = toPx(node);
+                    const p2 = toPx(other);
+                    const bothExplored = node.explored && other.explored;
+                    svg.appendChild(svgEl('line', {
+                        x1: p1.cx, y1: p1.cy, x2: p2.cx, y2: p2.cy,
+                        stroke: bothExplored ? '#4da6ff' : '#2b3542',
+                        'stroke-opacity': bothExplored ? 0.65 : 0.7,
+                        'stroke-width': bothExplored ? 2 : 1.5,
+                        'stroke-dasharray': bothExplored ? null : '3 3'
+                    }));
+                }
+            }
+
+            const activeQueuedNodeId =
+                aethermoorQueuedMove?.metadata === getContext().chatMetadata &&
+                aethermoorQueuedMove.parsed?.kind === 'travel'
+                    ? aethermoorQueuedMove.parsed.destinationId
+                    : null;
+
+            for (const node of allNodes) {
+                const { cx, cy } = toPx(node);
+                const isCurrent = node.id === currentLocationId && !state.currentJourney;
+                const isQueued = node.id === activeQueuedNodeId;
+                const instance = node.instanceId ? state.instances?.[node.instanceId] : null;
+                const openInstance = instance && instance.status !== 'exhausted';
+                const rumor = rumorByNode.get(node.id) || null;
+                const quest = questByNode.get(node.id) || null;
+                const isSettlement = node.kind === 'settlement';
+                const isBorder = node.kind === 'border';
+                const path = !isCurrent && !movementBlocked && currentRegionNode
+                    ? findRegionPath(regionMap, currentRegionNode.id, node.id)
+                    : null;
+                const canMoveHere = Boolean(path);
+
+                const fill = isCurrent ? '#1d2d44'
+                    : isQueued ? '#2a2312'
+                    : isSettlement ? '#1a2b1e'
+                    : openInstance ? '#26173a'
+                    : quest ? '#2a2114'
+                    : rumor ? '#132433'
+                    : isBorder ? '#22211a'
+                    : node.explored ? '#181d23' : '#101419';
+
+                const stroke = isCurrent ? '#ffffff'
+                    : isQueued ? '#ffd166'
+                    : isSettlement ? '#4ade80'
+                    : openInstance ? '#c084fc'
+                    : quest ? '#d99b26'
+                    : rumor ? '#38bdf8'
+                    : isBorder ? '#ffd166'
+                    : node.explored ? '#4da6ff' : '#4a5568';
+
+                const glyph = isCurrent ? '●'
+                    : isSettlement ? '⌂'
+                    : openInstance ? '◆'
+                    : quest ? '★'
+                    : rumor ? '!'
+                    : isBorder ? '»'
+                    : node.explored ? '·' : '?';
+
+                const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
+                if (canMoveHere) {
+                    group.append(
+                        svgEl('circle', { cx, cy, r: 17, fill: 'transparent' }),
+                        svgEl('circle', {
+                            cx, cy, r: isQueued ? 15 : 14, fill: 'none',
+                            stroke: isQueued ? '#ffd166' : '#4da6ff',
+                            'stroke-opacity': isQueued ? 0.95 : 0.45,
+                            'stroke-width': isQueued ? 2 : 1
+                        })
+                    );
+                    group.addEventListener('click', () => copyAethermoorCommand(destinationCommand(node.id)));
+                }
+
+                const labelEl = svgEl('text', {
+                    x: cx, y: cy + 3.5, 'text-anchor': 'middle', fill: stroke,
+                    'font-size': 11, 'font-family': 'Consolas, monospace', 'font-weight': '700'
+                }, glyph);
+                labelEl.style.pointerEvents = 'none';
+
+                const displayLabel = regionNodeDisplayLabel(state, regionMap, node.id);
+                const detailLines = [
+                    `${displayLabel}${isCurrent ? ' (Here)' : ''}`,
+                    node.explored ? 'Explored' : 'Unexplored (fog)',
+                    ...(instance ? [`Site: ${instance.label} (${instance.status})`] : []),
+                    ...(quest ? [`Quest: ${quest.title}`] : []),
+                    ...(rumor ? [`Rumor: ${rumor.claim}`] : []),
+                    ...(node.featureNote && !instance ? [`Noted: ${node.featureNote}`] : []),
+                    canMoveHere
+                        ? (node.explored
+                            ? 'Click to travel here (fast retrace · no travel roll)'
+                            : 'Click to push into new ground (rolls travel event)')
+                        : !isCurrent && !movementBlocked && currentRegionNode
+                            ? 'Explore an adjacent stretch first to reach this area'
+                            : ''
+                ].filter(Boolean);
+
+                group.append(
+                    svgEl('circle', {
+                        class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 12.5 : 10.5,
+                        fill, stroke,
+                        'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
+                        'stroke-dasharray': !node.explored && !isQueued ? '3 2' : null
+                    }),
+                    labelEl,
+                    svgEl('title', {}, detailLines.join('\n'))
+                );
+                svg.appendChild(group);
+            }
+
+            const mapSection = makeAethermoorSection(
+                `REGIONAL MAP · ${zoneDisplayName(state, state.zone)} (${exploredCount}/${allNodes.length})`,
+                currentRegionNode
+                    ? `Current location: ${regionNodeDisplayLabel(state, regionMap, currentRegionNode.id)}`
+                    : 'Return to a regional road to use fast-retrace movement.',
+                'world'
+            );
+
+            mapSection.appendChild(el('div', {
+                style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
+            },
+                svg,
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
+                    text: '● You · ⌂ Town · ◆ Site · ! Rumor · » Border · ? Unexplored · Click highlighted nodes to move'
+                })
+            ));
+
+            const quickActions = el('div', { className: 'aethermoor-action-row' });
+            const hereInstance = currentRegionNode?.instanceId
+                ? state.instances?.[currentRegionNode.instanceId]
+                : null;
+            if (hereInstance && !state.currentJourney && !movementBlocked) {
+                quickActions.appendChild(makeAethermoorAction(
+                    `Enter ${hereInstance.label}`,
+                    'world',
+                    () => copyAethermoorCommand(instanceCommand(hereInstance.id, 'enter'))
+                ));
+            }
+            if (state.trailSign && !movementBlocked) {
+                const invBtn = makeAethermoorAction(
+                    'Pause & Investigate',
+                    'quest',
+                    () => copyAethermoorCommand(investigateSignCommand(state.trailSign.id))
+                );
+                invBtn.title = `Investigate: ${state.trailSign.sign}`;
+                quickActions.appendChild(invBtn);
+            }
+
+            const borderOpt = currentRegionNode?.kind === 'border' && currentRegionNode.onwardOptionId
+                ? (world.zones?.[state.zone]?.onwardOptions || []).find(o => o.id === currentRegionNode.onwardOptionId)
+                : null;
+            const nextZ = world.zones?.[state.zone + 1];
+            const nextS = nextZ ? world.settlements?.[nextZ.primarySettlementId] : null;
+            if (borderOpt && nextZ && nextS && !movementBlocked && !state.currentJourney) {
+                const targetName = borderOpt.regionName || borderOpt.settlementName || borderOpt.flavorLabel;
+                const crossBtn = makeAethermoorAction(
+                    `Cross ${borderOpt.direction} Border → ${targetName} (z${nextZ.number})`,
+                    'quest',
+                    async () => {
+                        crossBtn.disabled = true;
+                        try {
+                            if (nextZ.visited !== true && world.zones[state.zone].chosenOnwardId !== borderOpt.id) {
+                                await runStoredMechanic({
+                                    cases: [{
+                                        name: 'select_border_onward_road',
+                                        kind: 'world',
+                                        action: 'select_onward',
+                                        optionId: borderOpt.id
+                                    }]
+                                });
+                            }
+                            copyAethermoorCommand(destinationCommand(nextS.locationId));
+                        } catch (error) {
+                            crossBtn.disabled = false;
+                            toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                        }
+                    }
+                );
+                quickActions.appendChild(crossBtn);
+            }
+
+            if (quickActions.childElementCount > 0) {
+                mapSection.appendChild(quickActions);
+            }
+            host.appendChild(mapSection);
+        }
+
         const nearbySettlement = Object.values(
             world.settlements || {}
         ).find(settlement =>
@@ -4159,7 +4517,7 @@ export function createAethermoorUi(api) {
         host.appendChild(settlementSection);
         host.appendChild(renderCrewKnowledge(state));
 
-        if (!journey) {
+        if (!journey && !regionMap?.nodes) {
             const exploreSection = makeAethermoorSection(
                 'EXPLORE',
                 state.trailSign
@@ -5189,7 +5547,7 @@ export function createAethermoorUi(api) {
             trinketTurnBonus = trinketPower;
             trinketNote = ` · Fang +${trinketPower}`;
         } else if (trinketId === 'ember_burst') {
-            const burst = Math.max(1, Math.round(trinketPower * 0.55));
+            const burst = Math.max(1, Math.round(trinketPower * 0.75));
             trinketTurnBonus = burst;
             trinketNote = ` · Ember +${burst} AoE`;
         } else if (trinketId === 'siphon_fang') {

@@ -956,6 +956,7 @@ export function travelNarrationPacket(result) {
             contractCompleteCardHtml({
                 title: completion.title,
                 rank: completedQuest?.rank || null,
+                contractType: completedQuest?.contractType || null,
                 rewards: completion.rewards,
                 isMsq: completedQuest?.isMsq === true
             }),
@@ -977,6 +978,7 @@ export function travelNarrationPacket(result) {
             contractCompleteCardHtml({
                 title: completedQuest?.title || 'Contract',
                 rank: completedQuest?.rank || null,
+                contractType: completedQuest?.contractType || null,
                 rewards,
                 isMsq: completedQuest?.isMsq === true
             }),
@@ -1196,40 +1198,59 @@ const SYSTEM_REWARD_BOUNDARY_LINES = [
 export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
     const zone = quest.msq?.zone ?? quest.seed?.zone ?? state?.zone;
     const spine = state?.world?.zones?.[zone]?.spine;
+    const axis = spine?.axisId ? ZONE_SPINE_AXES[spine.axisId] : null;
+    const forcesLabel =
+        spine?.axisId && spine.axisId !== 'faction_friction'
+            ? 'Key Forces'
+            : 'Active Factions';
     const shape = arcShapes.find(
         entry => entry.id === spine?.arcShape
     );
     const phase = quest.msq?.phase || 'opening';
+    const offeredInField = quest.msq?.offeredAtSettlement === false;
 
     const secretLines = phase === 'finale'
         ? [
             `- **HIDDEN TRUTH (CLIMAX):** ${spine?.hiddenTruth || ''}`,
             `- **ZONE BOSS CONCEPT:** ${spine?.bossConcept || ''}`,
-            '- This is the regional Main Story climax culminating in the Zone Boss showdown. Build directly on the NPCs, factions, and choices established in chat.'
+            '- This is the regional Main Story climax culminating in the Zone Boss showdown. Build directly on the NPCs, forces, and choices established in chat.'
         ]
         : phase === 'escalation'
             ? [
                 `- **HIDDEN TRUTH (NOW SURFACING):** ${spine?.hiddenTruth || ''}`,
-                '- The deeper conspiracy or root cause is now coming into focus. Weave this chapter directly out of what the crew has already done in chat. Do NOT spawn or reveal the Zone Boss yet.'
+                '- The deeper root cause is now coming into focus. Weave this chapter directly out of what the crew has already done in chat. Do NOT spawn or reveal the Zone Boss yet.'
             ]
             : [
                 '- **EARLY CHAPTER:** Keep this grounded in the open local tension and everyday fallout. Do NOT reveal the hidden truth or Zone Boss yet.'
             ];
 
+    const deliveryLines = offeredInField
+        ? [
+            '- **FIELD HOOK (NOT IN TOWN):** The crew is currently out in the region. Surface this hook right where they are—through physical signs, failing Pre-Calamity hardware/signals, monster-folk/ecological activity, or a scout/runner—NOT by teleporting them back to town.'
+        ]
+        : [];
+
     return [
         '**MAIN STORY CHAPTER OFFERED!**',
         `- **Region:** ${zoneDisplayName(state, zone)}.`,
+        ...(axis ? [`- **Spine Axis:** ${axis.label} — ${axis.guidance}`] : []),
         ...(shape ? [`- **Arc Shape:** ${shape.label} — ${shape.guidance}`] : []),
         ...(spine
             ? [
                 `- **Open Tension:** ${spine.publicTension}`,
-                `- **Active Factions:** ${spine.keyFactions.join(', ')}.`
+                `- **${forcesLabel}:** ${spine.keyFactions.join(', ')}.`
             ]
             : []),
         ...secretLines,
+        ...deliveryLines,
+        ...(quest.inTown === true
+            ? ['- **Location Scope:** Takes place inside the settlement (no overland travel required).']
+            : quest.contractType === 'site' || quest.contractType === 'msq_climax'
+                ? ['- **Location Scope:** Multi-room hostile site marked on the regional map.']
+                : []),
         `- **Mechanical Skeleton:** ${quest.pitch}`,
         ...publicQuestFactLines(quest).map(line => `- ${line}`),
-        `- **First Objective:** ${quest.currentGate.objective}`,
+        `- **Objective:** ${quest.currentGate.objective}`,
         '',
         ...SYSTEM_REWARD_BOUNDARY_LINES,
         '- Do NOT mention total chapter count or meta story structure.',
@@ -1510,6 +1531,7 @@ export function questDiscoveryNarrationPacket(result, quest) {
                 contractCompleteCardHtml({
                     title: completion.title || quest?.title || 'Contract',
                     rank: completion.rank || quest?.rank || null,
+                    contractType: completion.contractType || quest?.contractType || null,
                     rewards: completion.rewards,
                     isMsq: quest?.isMsq === true
                 }),
@@ -1582,9 +1604,11 @@ export function questDeliveryNarrationPacket(
         contractCompleteCardHtml({
             title: quest.title,
             rank: quest.rank,
+            contractType: quest.contractType || null,
             rewards,
             isMsq: quest.isMsq === true
         }),
+
         ...xpProgressNarrationLines(
             result.state?.crew,
             result.levelUps || []
@@ -1659,9 +1683,11 @@ export function questActionNarrationPacket(result, questAction) {
             contractCompleteCardHtml({
                 title: quest.title,
                 rank: quest.rank,
+                contractType: quest.contractType || null,
                 rewards,
                 isMsq: quest.isMsq === true
             }),
+
             ...xpProgressNarrationLines(
                 result.state?.crew,
                 result.levelUps || []
@@ -1886,6 +1912,7 @@ export function combatNarrationPacket(result, actions) {
                 contractCompleteCardHtml({
                     title: completedQuest?.title || 'Contract',
                     rank: completedQuest?.rank || null,
+                    contractType: completedQuest?.contractType || null,
                     rewards,
                     isMsq: completedQuest?.isMsq === true
                 })
@@ -2010,6 +2037,7 @@ export function combatRecapPrompt(receipt, state = null) {
                 contractCompleteCardHtml({
                     title: questGate.questCompletion.title || 'Contract',
                     rank: questGate.questCompletion.rank || null,
+                    contractType: questGate.questCompletion.contractType || null,
                     rewards,
                     isMsq: questGate.questCompletion.isMsq === true
                 })

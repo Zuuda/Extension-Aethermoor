@@ -8909,12 +8909,9 @@ function resolveQuestAction(test) {
                         msq.status = 'completed';
                         msq.pendingBeatDelay = 0;
                     } else {
-                        const nextChapter = msq.completedChapters + 1;
-                        const isBeforeClimax = nextChapter >= msq.totalChapters;
-                        msq.pendingBeatDelay = isBeforeClimax
-                            ? 5 + (worldHash(`${state.world.seed}:msq-delay:${msqZone}:${nextChapter}`) % 2)
-                            : 4 + (worldHash(`${state.world.seed}:msq-delay:${msqZone}:${nextChapter}`) % 2);
+                        msq.pendingBeatDelay = 1;
                     }
+
                 } else {
                     msq.status = 'declined';
                 }
@@ -10511,8 +10508,8 @@ function resolveZoneSpine(test) {
         `arc-shape:${targetZone}`,
         ZONE_ARC_SHAPES
     );
-    const chapterCount = 4 + (
-        worldHash(`${state.world.seed}:arc-length:${targetZone}`) % 4
+    const chapterCount = 3 + (
+        worldHash(`${state.world.seed}:arc-length:${targetZone}`) % 2
     );
 
     zoneRecord.spine = {
@@ -10543,6 +10540,46 @@ function resolveZoneSpine(test) {
     };
 }
 
+function zoneExplorationProgress(state, zone = state.zone) {
+    const mapNodes = Object.values(state.world?.zones?.[zone]?.regionMap?.nodes || {});
+    const totalNodes = mapNodes.length;
+    const exploredNodes = mapNodes.filter(node => node.explored === true).length;
+    const mapRatio = totalNodes > 0 ? exploredNodes / totalNodes : 0;
+
+    const nonMsqInstancesCleared = Object.values(state.instances || {}).filter(
+        inst =>
+            inst?.zone === zone &&
+            inst.status === 'exhausted' &&
+            !String(inst.questId || '').startsWith('msq-')
+    ).length;
+
+    const sideQuestsCompleted = (ensureQuestJournal(state).completed || []).filter(
+        q => q?.isMsq !== true && (q.seed?.zone ?? zone) === zone
+    ).length;
+
+    const denom = totalNodes > 0 ? totalNodes : 10;
+    const effective = Math.min(
+        1,
+        (exploredNodes + nonMsqInstancesCleared * 1.25 + sideQuestsCompleted * 0.75) / denom
+    );
+
+    return {
+        totalNodes,
+        exploredNodes,
+        mapRatio,
+        nonMsqInstancesCleared,
+        sideQuestsCompleted,
+        effective
+    };
+}
+
+function msqChapterThreshold(nextChapter, totalChapters) {
+    if (nextChapter <= 1) return 0;
+    if (nextChapter >= totalChapters) return 0.8;
+    const ratio = (nextChapter - 1) / Math.max(1, totalChapters - 1);
+    return Number((0.1 + ratio * 0.65).toFixed(2));
+}
+
 function ensureZoneMsqRecord(state, zone = state.zone) {
     const zoneRecord = state.world?.zones?.[zone];
     const spine = zoneRecord?.spine;
@@ -10556,7 +10593,7 @@ function ensureZoneMsqRecord(state, zone = state.zone) {
             status: 'active',
             chapter: 0,
             completedChapters: 0,
-            totalChapters: Number(spine.chapterCount) || 5,
+            totalChapters: Number(spine.chapterCount) || 3,
             activeQuestId: null,
             lastArchetypeId: null,
             pendingBeatDelay: 0
@@ -10566,7 +10603,7 @@ function ensureZoneMsqRecord(state, zone = state.zone) {
     return zoneRecord.msq;
 }
 
-function buildMsqChapterQuest(state, zone) {
+function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     const zoneRecord = savedZoneRecord(state, zone);
     const spine = zoneRecord.spine;
     const msq = ensureZoneMsqRecord(state, zone);
@@ -10583,9 +10620,9 @@ function buildMsqChapterQuest(state, zone) {
     };
 
     const nextChapter = Number(msq.chapter || 0) + 1;
-    const total = Number(msq.totalChapters || spine.chapterCount || 5);
+    const total = Number(msq.totalChapters || spine.chapterCount || 3);
     const isClimax = nextChapter >= total;
-    const revealChapter = Math.ceil(total / 2) + 1;
+    const revealChapter = Math.max(2, total - 1);
     const phase = isClimax
         ? 'finale'
         : nextChapter >= revealChapter
@@ -10600,7 +10637,14 @@ function buildMsqChapterQuest(state, zone) {
         archetype = QUEST_ARCHETYPES.find(entry => entry.id === 'local_bounty');
         terminalThreat = { kind: 'boss', zone, roll: null };
     } else {
-        const poolIds = ['local_bounty', 'field_job', 'courier_recovery', 'missing_person'];
+        const axisId = spine.axisId || 'faction_friction';
+        const poolIds =
+            axisId === 'hardware_crisis'
+                ? ['dormant_hazard', 'field_job', 'courier_recovery', 'local_bounty']
+                : axisId === 'regional_ecology'
+                    ? ['local_bounty', 'missing_person', 'field_job', 'dormant_hazard']
+                    : ['local_bounty', 'field_job', 'courier_recovery', 'missing_person'];
+
         const candidates = poolIds
             .map(id => QUEST_ARCHETYPES.find(entry => entry.id === id))
             .filter(Boolean);
@@ -10617,7 +10661,7 @@ function buildMsqChapterQuest(state, zone) {
         archetype,
         zone,
         null,
-        'social'
+        'overland'
     );
     const authored = buildQuestFacts(
         state,
@@ -10628,9 +10672,13 @@ function buildMsqChapterQuest(state, zone) {
 
     const isSiteBeat =
         isClimax ||
-        archetype.id === 'local_bounty' ||
+        ['local_bounty', 'dormant_hazard'].includes(archetype.id) ||
         (archetype.id === 'missing_person' && authored.variantId === 'abducted');
-    const inTown = !isSiteBeat && archetype.id === 'field_job' && roll(state, 2) === 1;
+    const inTown =
+        atSettlement &&
+        !isSiteBeat &&
+        archetype.id === 'field_job' &&
+        roll(state, 2) === 1;
     if (inTown) {
         authored.facts.place = issuerSettlement.label;
     }
@@ -10679,7 +10727,8 @@ function buildMsqChapterQuest(state, zone) {
             zone,
             chapter: nextChapter,
             isClimax,
-            phase
+            phase,
+            offeredAtSettlement: atSettlement
         },
         archetype: {
             id: archetype.id,
@@ -10817,15 +10866,29 @@ function resolveMsqAction(test) {
         };
     }
 
-    // MSQ chapters surface in the settlement so NPCs and local factions
-    // can deliver the hook naturally instead of firing on an empty site.
     const atSettlement = Object.values(state.world?.settlements || {}).some(
         entry =>
             entry.locationId === state.currentLocationId &&
             entry.zone === zone
     );
+    const zoneRecord = state.world?.zones?.[zone];
+    const axisId = zoneRecord?.spine?.axisId || 'faction_friction';
+    const progress = zoneExplorationProgress(state, zone);
+    const nextChapter = Number(msq.chapter || 0) + 1;
+    const totalChapters = Number(msq.totalChapters || zoneRecord?.spine?.chapterCount || 3);
+    const isClimax = nextChapter >= totalChapters;
+    const threshold = msqChapterThreshold(nextChapter, totalChapters);
+    const mapMostlyDone = progress.totalNodes > 0 && progress.mapRatio >= 0.85;
 
-    if (!atSettlement) {
+    // Non-faction arcs can hook anywhere; faction arcs prefer town but
+    // catch up in the field if the crew keeps exploring without returning.
+    const locationEligible =
+        atSettlement ||
+        axisId !== 'faction_friction' ||
+        progress.effective >= threshold + 0.12 ||
+        (progress.totalNodes > 0 && progress.mapRatio >= 0.8);
+
+    if (!locationEligible) {
         return {
             ok: true,
             created: false,
@@ -10834,7 +10897,8 @@ function resolveMsqAction(test) {
             state
         };
     }
-    if (Number(msq.pendingBeatDelay || 0) > 0) {
+
+    if (Number(msq.pendingBeatDelay || 0) > 0 && !mapMostlyDone) {
         return {
             ok: true,
             created: false,
@@ -10844,7 +10908,30 @@ function resolveMsqAction(test) {
         };
     }
 
-    if (Number(msq.chapter || 0) === 0 && test.checkId) {
+    if (nextChapter > 1 && !mapMostlyDone) {
+        if (progress.effective < threshold) {
+            return {
+                ok: true,
+                created: false,
+                action: 'check',
+                quest: null,
+                state
+            };
+        }
+        if (isClimax && progress.totalNodes > 0 && progress.mapRatio < 0.55) {
+            return {
+                ok: true,
+                created: false,
+                action: 'check',
+                quest: null,
+                state
+            };
+        }
+    }
+
+    // Opening chapter: gentle 50% roll per turn in town so it doesn't always
+    // fire on turn 1, or guaranteed as soon as the crew steps out to explore.
+    if (nextChapter === 1 && atSettlement && progress.exploredNodes <= 1 && test.checkId) {
         if (msq.lastOpeningCheckId === test.checkId) {
             return {
                 ok: true,
@@ -10869,7 +10956,7 @@ function resolveMsqAction(test) {
         }
     }
 
-    const quest = buildMsqChapterQuest(state, zone);
+    const quest = buildMsqChapterQuest(state, zone, { atSettlement });
 
     return {
         ok: true,
@@ -14524,6 +14611,7 @@ globalThis.aethermoorMechanicsInterceptor =
         }
 
         let movedThisTurn = false;
+        let travelHadMajorEvent = false;
         let deferredCompletionNotice = null;
         const activeChatMetadata = getContext().chatMetadata;
 
@@ -14719,12 +14807,28 @@ globalThis.aethermoorMechanicsInterceptor =
                             movement.destinationId || undefined
                     }]
                 });
-
                 assert(
                     output?.ok === true,
                     output?.results?.[0]?.error ||
                         'Travel was rejected'
                 );
+                const travelRes = output?.results?.[0]?.result;
+                if (
+                    travelRes &&
+                    (
+                        [
+                            'hidden_cache',
+                            'hidden_instance',
+                            'environmental_sign',
+                            'point_of_interest',
+                            'wild_encounter',
+                            'social_opportunity'
+                        ].includes(travelRes.event) ||
+                        (Array.isArray(travelRes.rumorArrivals) && travelRes.rumorArrivals.length > 0)
+                    )
+                ) {
+                    travelHadMajorEvent = true;
+                }
             } catch (error) {
                 reportAethermoorError(
                     error,
@@ -14755,11 +14859,13 @@ globalThis.aethermoorMechanicsInterceptor =
                 : null;
 
         if (
+            !travelHadMajorEvent &&
             msqCheckState?.world?.zones?.[msqCheckState.zone]?.spine?.established === true &&
             !msqCheckState.currentJourney &&
             !msqCheckState.activeInstanceId &&
             !['active', 'spotted'].includes(msqCheckState.encounter?.status)
         ) {
+
             try {
                 const msqOut = await runStoredMechanic({
                     cases: [{
@@ -15163,6 +15269,10 @@ globalThis.aethermoorMechanicsInterceptor =
                 if (currentSpine?.established === true) {
                     const msqCompleted =
                         currentZoneRecord?.msq?.status === 'completed';
+                    const forcesLabel =
+                        currentSpine.axisId && currentSpine.axisId !== 'faction_friction'
+                            ? 'Key forces'
+                            : 'Active factions';
 
                     entries.push({
                         id: `zone-spine-ambient-${contextState.zone}`,
@@ -15172,13 +15282,13 @@ globalThis.aethermoorMechanicsInterceptor =
                                 `${zoneDisplayName(contextState, contextState.zone)} (Aftermath): ` +
                                     `The main crisis—${currentSpine.publicTension}—was broken ` +
                                     `when the crew defeated ${currentSpine.bossConcept}. ` +
-                                    'The defeated side has not vanished, but they are weakened, ' +
-                                    'laying low, or scrambling to regroup while the crew is still in town.',
-                                `Active factions: ${currentSpine.keyFactions.join(', ')}.`
+                                    'The defeated threat has not vanished overnight, but it is broken, ' +
+                                    'stabilized, or laying low while the crew finishes up in the region.',
+                                `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
                             ].join('\n')
                             : [
                                 `${zoneDisplayName(contextState, contextState.zone)} — Open tension: ${currentSpine.publicTension}`,
-                                `Active factions: ${currentSpine.keyFactions.join(', ')}.`
+                                `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
                             ].join('\n')
                     });
                 }
@@ -15651,6 +15761,8 @@ const aethermoorUi = createAethermoorUi({
     saveNarrationDebugChange,
     ensureQuestJournal,
     freeZoneSettlement,
+    settlementRepDiscount,
+    resolveVendorAction,
     resolveShadowDeckAction,
     normalizeEncounterPotionUses,
     passiveAttackPenalty,

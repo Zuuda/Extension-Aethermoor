@@ -1803,6 +1803,15 @@ function evaluateAethermoorAchievements(
     // 2. Inspect current state snapshots
     const completedQuests = ensureQuestJournal(afterState).completed || [];
     const completedRanks = new Set(completedQuests.map(q => q?.rank));
+    const completedLocalContracts = completedQuests.filter(
+        q => q?.contractType === 'local' || q?.rank === 'F'
+    ).length;
+    const completedSiteContracts = completedQuests.filter(
+        q => q?.contractType === 'site' || q?.rank === 'D'
+    ).length;
+    const completedMsqClimaxes = completedQuests.filter(
+        q => (q?.isMsq === true && (q.msq?.isClimax === true || q.msq?.phase === 'finale')) || q?.rank === 'B'
+    ).length;
     const investigatedRumors = Object.values(afterState.leads || {}).filter(
         lead => lead?.kind === 'rumor' && lead.status === 'investigated' && lead.testOnly !== true
     ).length;
@@ -1886,10 +1895,10 @@ function evaluateAethermoorAchievements(
         rumor_10: investigatedRumors >= 10,
         rumor_50: investigatedRumors >= 50,
         rumor_100: investigatedRumors >= 100,
-        humble_start: completedRanks.has('F'),
-        rank_d: completedRanks.has('D'),
-        rank_c: completedRanks.has('C'),
-        rank_b: completedRanks.has('B'),
+        humble_start: completedLocalContracts >= 1,
+        rank_d: completedSiteContracts >= 1,
+        rank_c: completedSiteContracts >= 3 || completedRanks.has('C'),
+        rank_b: completedMsqClimaxes >= 1,
         quest_1: completedQuests.length >= 1,
         quest_5: completedQuests.length >= 5,
         quest_20: completedQuests.length >= 20,
@@ -2248,12 +2257,19 @@ function finalizeEncounterRewards(state, slainIds) {
 
     if (encounter.questTerminal) {
         const linkedQuest = findQuestById(state, encounter.questTerminal.questId);
-        assert(
-            linkedQuest?.status === 'in_progress' && linkedQuest.targetId === encounter.questTerminal.targetId,
-            'Quest-terminal encounter has no matching in-progress quest'
-        );
-        assert(linkedQuest.terminalThreat?.encounterId === encounter.id, 'Linked quest threat does not match this encounter');
-        linkedQuest.terminalThreat.resolved = true;
+        if (
+            linkedQuest?.status === 'in_progress' &&
+            linkedQuest.targetId === encounter.questTerminal.targetId
+        ) {
+            linkedQuest.terminalThreat ||= {
+                kind: encounter.questTerminal.kind,
+                zone: encounter.questTerminal.zone,
+                revealed: true,
+                resolved: false
+            };
+            linkedQuest.terminalThreat.encounterId = encounter.id;
+            linkedQuest.terminalThreat.resolved = true;
+        }
     }
 
     return { xp, silver, resolved: true, encounterCleared: true, loot, packDrop, trophies: [] };
@@ -2654,8 +2670,11 @@ function completeLinkedCombatQuestGate(state) {
     const quest = findQuestById(state, questId);
     const gate = quest?.currentGate;
 
+    if (!quest || quest.status !== 'in_progress') {
+        return null;
+    }
+
     assert(
-        quest?.status === 'in_progress' &&
         gate?.trigger === 'linked_combat' &&
         encounter.questTerminal.targetId === gate.linkedTargetId &&
         gate.linkedTargetId === quest.targetId &&
@@ -4226,7 +4245,10 @@ function spawnEncounter(test) {
         assert(!activeQuest.objectiveResolution, 'Quest objective is already secured');
 
         const lockedThreat = activeQuest.seed?.terminalThreat;
-        assert(lockedThreat && ['normal_pack', 'elite', 'boss'].includes(lockedThreat.kind), 'Quest has no supported locked terminal threat');
+        assert(
+            lockedThreat && ['normal_pack', 'elite', 'elite_escort', 'boss'].includes(lockedThreat.kind),
+            'Quest has no supported locked terminal threat'
+        );
         assert(Number.isInteger(lockedThreat.zone) && ZONES[lockedThreat.zone], 'Quest terminal threat has an invalid zone');
         assert(activeQuest.terminalThreat && activeQuest.terminalThreat.resolved !== true, 'Quest terminal threat has already been resolved');
         assert(test.zone === undefined || test.zone === lockedThreat.zone, 'Quest-terminal spawn zone does not match locked threat zone');
@@ -4234,6 +4256,24 @@ function spawnEncounter(test) {
         kind = lockedThreat.kind;
         test = { ...test, zone: lockedThreat.zone, encounterId: test.encounterId || `quest-terminal-${activeQuest.id}` };
         questTerminal = { questId: activeQuest.id, kind: lockedThreat.kind, zone: lockedThreat.zone };
+    }
+
+    if (kind === 'elite_escort') {
+        const specialistRoles = ['archer', 'mender', 'hexer', 'buffer'];
+        const escortCount = test.zone <= 2 ? 1 : 2;
+        const zoneLevels = ZONES[test.zone].levels;
+        const builtFoes = [{ role: 'elite', level: ELITE_LEVELS[test.zone].mid }];
+        const usedRoles = new Set();
+
+        for (let i = 0; i < escortCount; i++) {
+            const pool = specialistRoles.filter(r => !usedRoles.has(r));
+            const chosenRole = pool[roll(state, pool.length) - 1];
+            usedRoles.add(chosenRole);
+            builtFoes.push({ role: chosenRole, level: zoneLevels[Math.min(i, zoneLevels.length - 1)] });
+        }
+
+        kind = 'declared';
+        test = { ...test, foes: builtFoes };
     }
 
     if (requestedKind === 'wild') {
@@ -5142,20 +5182,47 @@ function ensureInstanceRoomEncounter(state, instance, room) {
     }
 
     const threat = room.threat;
-    const spawned = spawnEncounter({
-        state,
-        zone: instance.zone,
-        encounterType: threat.type,
-        bracket: threat.bracket,
-        composition: threat.composition,
-        tactic: threat.tactic,
-        encounterId:
-            `${instance.id}-${room.id}-threat`
-    });
+    const linkedQuest = threat.questId ? findQuestById(state, threat.questId) : null;
+    const linkActiveQuest = Boolean(
+        linkedQuest?.status === 'in_progress' &&
+        linkedQuest.terminalThreat?.resolved !== true
+    );
+    const roomEncounterId = `${instance.id}-${room.id}-threat`;
+
+    const spawned = linkActiveQuest
+        ? spawnEncounter({
+            state,
+            zone: instance.zone,
+            questId: linkedQuest.id,
+            encounterType: 'quest_terminal',
+            encounterId: roomEncounterId
+        })
+        : spawnEncounter({
+            state,
+            zone: instance.zone,
+            encounterType: threat.type === 'boss' ? 'elite' : threat.type,
+            bracket: threat.bracket,
+            composition: threat.composition,
+            tactic: threat.tactic,
+            encounterId: roomEncounterId
+        });
 
     state.rngState = spawned.state.rngState;
     state.encounter = spawned.encounter;
-        const tactic = packTacticDefinition(
+    if (linkActiveQuest) {
+        const updatedQuest = findQuestById(spawned.state, linkedQuest.id);
+        if (updatedQuest) {
+            saveQuestToJournal(state, updatedQuest);
+            state.encounter.questTerminal ||= {
+                questId: updatedQuest.id,
+                kind: threat.type,
+                zone: instance.zone
+            };
+            state.encounter.questTerminal.targetId = updatedQuest.targetId;
+        }
+    }
+
+    const tactic = packTacticDefinition(
         threat.tactic || 'none'
     );
 
@@ -5838,11 +5905,16 @@ function completeSelectedQuestArrivalGate(state, outcome, questId) {
         return nextState;
     }
 
-    // Short V2 combat structures may start directly on their linked-combat gate (spotted, not engaged).
+    // Quest instances house their linked showdown inside their inner chamber,
+    // so arriving at the regional node leaves entering the site to the player.
+    if (quest.instanceId) {
+        return nextState;
+    }
+
+    // Fallback for road-based combat contracts without a Quest Instance.
     if (['defeat_elite', 'rescue_person'].includes(family) && gate.trigger === 'linked_combat') {
         const spawned = spawnLinkedQuestEncounter(nextState, quest.id);
         nextState = spawned.state;
-
         const questEncounter = {
             questId: quest.id,
             id: spawned.encounter.id,
@@ -7051,48 +7123,16 @@ function rollQuestTerminalThreat(state, rank, zone) {
  *   discoveries/deliveries via validated protocol tags inside <plan>.
  */
 
-function eligibleQuestScenarios(_state, archetype, _zone, rank, channel = 'overland') {
+function eligibleQuestScenarios(_state, archetype, _zone, _rank, channel = 'overland') {
     const allowedForChannel =
         QUEST_ARCHETYPES_BY_CHANNEL[channel] ||
         QUEST_ARCHETYPES_BY_CHANNEL.overland;
 
     if (!allowedForChannel.has(archetype.id)) return [];
-
-    // Rank F errands belong to Town social contacts only.
-    if (rank === 'F' && channel !== 'social') return [];
-
-    return (archetype.scenarios || []).filter(scenario => {
-        if (
-            Array.isArray(scenario.ranks) &&
-            !scenario.ranks.includes(rank)
-        ) {
-            return false;
-        }
-
-        if (rank === 'F') {
-            return [
-                'local_bounty',
-                'field_job',
-                'courier_recovery',
-                'missing_person'
-            ].includes(archetype.id) &&
-                scenario.ranks?.includes('F') === true;
-        }
-
-        if (archetype.id !== 'missing_person') return true;
-
-        if (scenario.variantId === 'lost') {
-            return ['F', 'E', 'D'].includes(rank);
-        }
-        if (scenario.variantId === 'abducted') {
-            return rank === 'C' || rank === 'B';
-        }
-
-        return false;
-    });
+    return [...(archetype.scenarios || [])];
 }
 
-function eligibleQuestArchetypes(state, zone, rank, channel = 'overland') {
+function eligibleQuestArchetypes(state, zone, channel = 'overland') {
     return QUEST_ARCHETYPES
         .map(archetype => ({
             archetype,
@@ -7100,7 +7140,7 @@ function eligibleQuestArchetypes(state, zone, rank, channel = 'overland') {
                 state,
                 archetype,
                 zone,
-                rank,
+                null,
                 channel
             )
         }))
@@ -7111,8 +7151,7 @@ function buildQuestFacts(
     state,
     archetype,
     zone,
-    eligibleScenarios,
-    rank
+    eligibleScenarios
 ) {
     assert(
         eligibleScenarios.length > 0,
@@ -7132,7 +7171,6 @@ function buildQuestFacts(
         'sealed_cache',
         'dormant_hazard'
     ].includes(archetype.id)) {
-
         const variants = [
             ...new Set(
                 eligibleScenarios.map(scenario => scenario.variantId)
@@ -7165,50 +7203,19 @@ function buildQuestFacts(
 
     const facts = clone(scenario.facts);
     const stakesByArchetype = {
-        sealed_cache: {
-            E: 'a minor unclaimed stash tucked inside old stonework',
-            D: 'a sealed Pre-Calamity cache untouched since the fall',
-            C: 'a well-hidden Imperial strongbox holding high-grade salvage',
-            B: 'a sealed Magistrate-grade vault cache of rare value'
-        },
-        dormant_hazard: {
-            E: 'a localized Pre-Calamity hazard stirring inside an old ruin',
-            D: 'an active construct or breached vault threatening nearby ground',
-            C: 'a dangerous dormant security site encroaching on the region',
-            B: 'a major Pre-Calamity threat holding a sealed inner site'
-        },
-        missing_person: {
-            F: 'a local contact who got stranded or pinned down near town',
-            E: 'a missing local whose safe return matters to their crew or kin',
-            D: 'one lost person whose safe return matters to the affected party',
-            C: 'one abducted person held by a hostile group',
-            B: 'an abducted person whose loss has serious consequences beyond one household'
-        },
-        local_bounty: {
-            F: 'a minor local threat disrupting everyday work or safety',
-            E: 'a persistent threat pressuring local workers or travelers',
-            D: 'a dangerous threat blocking important local business or routes',
-            C: 'a serious hostile force disrupting the settlement',
-            B: 'a major regional threat endangering the wider territory'
-        },
-        field_job: {
-            F: 'a routine hands-on job near the settlement',
-            E: 'a practical field task locals cannot easily handle themselves',
-            D: 'a delicate or risky on-site job with real local stakes',
-            C: 'an urgent field operation affecting settlement affairs',
-            B: 'a high-stakes site operation with region-wide consequences'
-        },
-        courier_recovery: {
-            F: 'a misplaced item or small consignment left near town',
-            E: 'missing goods or records needed for local business',
-            D: 'valuable property whose loss hurts a local faction or owner',
-            C: 'critical goods or proof needed by the settlement',
-            B: 'region-critical cargo or evidence with major fallout'
-        }
+        sealed_cache: 'a sealed Pre-Calamity stash tucked away off the main routes',
+        dormant_hazard: 'an active Pre-Calamity hazard or breached vault threatening nearby ground',
+        missing_person: variantId === 'abducted'
+            ? 'an abducted local held inside a hostile stronghold'
+            : 'a missing local stranded or pinned down somewhere in the region',
+        local_bounty: 'an organized hostile threat entrenched at a nearby site',
+        field_job: 'a delicate hands-on problem—investigation, sabotage, mediation, or leverage—with real local stakes',
+        courier_recovery: 'valuable goods, proof, or records stranded out in the region that must be recovered'
     };
 
-    const rankStakes = stakesByArchetype[archetype.id]?.[rank];
-    if (rankStakes) facts.stakes = rankStakes;
+    if (stakesByArchetype[archetype.id]) {
+        facts.stakes = stakesByArchetype[archetype.id];
+    }
 
     return {
         variantRoll,
@@ -7220,26 +7227,10 @@ function buildQuestFacts(
     };
 }
 
-/*
- * COMPLETE QUEST STRUCTURES — VERSION 2
- *
- * These structures are setting-independent mechanics, not story scripts.
- * The narrator dresses the current scene but cannot add mandatory stages.
- *
- * Each supported gate count has a complete structure ending in the
- * decisive objective. Delivery follows field completion and is not
- * counted as an additional field gate.
- *
- * Trigger contracts for the forthcoming controller integration:
- * - arrival: saved travel arrival at this gate's location.
- * - discovery: validated FOUND event for this gate's authored discovery.
- * - linked_combat: this gate's engine-created encounter is cleared.
- *
- * New offers are created from these complete structures, and their
- * progression resolves through arrival, discovery, and linked-combat
- * events. Existing saves are reset before beta, so retired catalog
- * archetypes and their fixed-site preparation code are not retained.
- */
+function scaledContractXp(crewLevel, fraction) {
+    const raw = nextXp(crewLevel) * fraction;
+    return Math.max(25, Math.round(raw / 5) * 5);
+}
 
 const QUEST_V2_STRUCTURES = {
     retrieve_item: {
@@ -7256,6 +7247,8 @@ const QUEST_V2_STRUCTURES = {
             3: ['approach', 'track', 'find_person']
         },
         abducted: {
+            1: ['defeat'],
+            2: ['approach', 'defeat'],
             3: ['approach', 'track', 'defeat'],
             4: ['approach', 'track', 'reach_lair', 'defeat'],
             5: ['approach', 'track', 'reach_lair', 'find_person', 'defeat']
@@ -7494,7 +7487,7 @@ function buildQuestV2PlanForOffer(state, archetype, gateCount, facts, variantId 
     if (family === 'rescue_person') {
         const validGateCounts =
             variantId === 'lost' ? [1, 2, 3] :
-            variantId === 'abducted' ? [3, 4, 5] :
+            variantId === 'abducted' ? [1, 2, 3, 4, 5] :
             [];
 
         assert(
@@ -7515,46 +7508,124 @@ function buildQuestV2PlanForOffer(state, archetype, gateCount, facts, variantId 
     };
 }
 
+function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
+    const regionMap = state.world?.zones?.[zone]?.regionMap;
+    if (!regionMap?.nodes) return null;
+
+    const activeQuestDestinations = new Set(
+        [
+            ...(state.quests?.offered || []),
+            ...(state.quests?.accepted || [])
+        ]
+            .filter(q => ['offered', 'in_progress'].includes(q?.status) && q.destinationId)
+            .map(q => q.destinationId)
+    );
+
+    const wildNodes = Object.values(regionMap.nodes).filter(node => node.kind === 'wild');
+    const basePool = needsInstanceSlot
+        ? wildNodes.filter(node => !node.instanceId)
+        : wildNodes;
+
+    if (basePool.length === 0) return null;
+
+    const freeFromQuests = basePool.filter(node => !activeQuestDestinations.has(node.id));
+    const tier1 = freeFromQuests.filter(node => !node.explored);
+    const tier2 = freeFromQuests.length > 0 ? freeFromQuests : basePool.filter(node => !node.explored);
+    const pool = tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : basePool;
+
+    return pool[roll(state, pool.length) - 1];
+}
+
 function registerQuestDestination(state, quest) {
     state.places ||= {};
     state.leads ||= {};
     state.routeEdges ||= [];
 
-    const label =
-        quest.facts?.site ||
-        quest.facts?.place ||
-        quest.facts?.wreck;
-
-    const destinationLabel =
-        typeof label === 'string' && label.trim().length > 0
-            ? label
-            : `Quest destination, Zone ${quest.seed.zone}`;
-
-    const placeId = `quest-place-${quest.id}`;
-    const leadId = `quest-lead-${quest.id}`;
-
+    const zone = quest.seed?.zone ?? state.zone;
     const originSettlement = quest.originSettlementId
         ? Object.values(state.world?.settlements || {})
             .find(entry => entry.id === quest.originSettlementId)
-        : savedPrimarySettlement(state, quest.seed.zone);
+        : savedPrimarySettlement(state, zone);
 
-    assert(
-        originSettlement,
-        'Quest origin settlement is missing'
-    );
+    assert(originSettlement, 'Quest origin settlement is missing');
 
-    const originId =
-        quest.originLocationId ||
-        originSettlement.locationId;
+    const originId = quest.originLocationId || originSettlement.locationId;
+    const leadId = `quest-lead-${quest.id}`;
+
+    quest.turnIn ||= {
+        locationId: originSettlement.locationId,
+        settlementId: originSettlement.id,
+        recipient: quest.facts?.sponsor || originSettlement.label
+    };
+
+    // In-town contracts resolve directly inside the settlement with zero travel.
+    if (quest.inTown === true) {
+        quest.destinationId = originId;
+        return { placeId: originId, leadId: null };
+    }
+
+    // Preserve an already-assigned regional destination on re-entry (e.g. accept).
+    const regionMap = state.world?.zones?.[zone]?.regionMap || null;
+    if (quest.destinationId && regionMap?.nodes?.[quest.destinationId]) {
+        const destLabel = regionNodeDisplayLabel(state, regionMap, quest.destinationId);
+        state.leads[leadId] ||= {
+            id: leadId,
+            kind: 'quest',
+            label: `${quest.title}: ${destLabel}`,
+            claim: quest.pitch,
+            targetType: 'place',
+            targetId: quest.destinationId,
+            status: 'known'
+        };
+        return { placeId: quest.destinationId, leadId };
+    }
+
+    const wantsSiteInstance =
+        quest.contractType === 'site' ||
+        (quest.isMsq === true && ['defeat_elite', 'rescue_person'].includes(quest.structureV2?.family) &&
+            quest.gatesData?.some(g => g.trigger === 'linked_combat'));
+
+    const chosenNode = pickQuestTargetNode(state, zone, { needsInstanceSlot: wantsSiteInstance }) ||
+        (wantsSiteInstance ? pickQuestTargetNode(state, zone, { needsInstanceSlot: false }) : null);
+
+    if (chosenNode && regionMap) {
+        const destLabel = regionNodeDisplayLabel(state, regionMap, chosenNode.id);
+        quest.destinationId = chosenNode.id;
+        quest.usesQuestInstance = Boolean(wantsSiteInstance && !chosenNode.instanceId);
+
+        state.places[chosenNode.id] ||= {
+            id: chosenNode.id,
+            label: destLabel,
+            zone,
+            kind: 'region_wild',
+            visited: Boolean(chosenNode.explored)
+        };
+        state.leads[leadId] ||= {
+            id: leadId,
+            kind: 'quest',
+            label: `${quest.title}: ${destLabel}`,
+            claim: quest.pitch,
+            targetType: 'place',
+            targetId: chosenNode.id,
+            status: 'known'
+        };
+        return { placeId: chosenNode.id, leadId };
+    }
+
+    const label = quest.facts?.site || quest.facts?.place || quest.facts?.wreck;
+    const destinationLabel =
+        typeof label === 'string' && label.trim().length > 0
+            ? label
+            : `Quest destination, Zone ${zone}`;
+    const placeId = `quest-place-${quest.id}`;
 
     state.places[placeId] ||= {
         id: placeId,
         label: destinationLabel,
-        zone: quest.seed.zone,
+        zone,
         kind: 'quest_site',
         visited: false
     };
-
     state.leads[leadId] ||= {
         id: leadId,
         kind: 'quest',
@@ -7565,38 +7636,171 @@ function registerQuestDestination(state, quest) {
         status: 'known'
     };
 
-    if (!Array.isArray(state.routeEdges)) {
-        state.routeEdges = [];
-    }
-
     if (!state.routeEdges.some(edge =>
-        (
-            edge.fromId === originId &&
-            edge.toId === placeId
-        ) ||
-        (
-            edge.fromId === placeId &&
-            edge.toId === originId
-        )
+        (edge.fromId === originId && edge.toId === placeId) ||
+        (edge.fromId === placeId && edge.toId === originId)
     )) {
-        state.routeEdges.push({
-            fromId: originId,
-            toId: placeId,
-            length: 2
-        });
+        state.routeEdges.push({ fromId: originId, toId: placeId, length: 2 });
     }
 
     quest.destinationId = placeId;
+    return { placeId, leadId };
+}
 
-    quest.turnIn ||= {
-        locationId: originSettlement.locationId,
-        settlementId: originSettlement.id,
-        recipient:
-            quest.facts?.sponsor ||
-            originSettlement.label
+/*
+ * Creates a compact 3–4 room archetyped instance on the regional map for
+ * a combat/site contract or combat MSQ chapter:
+ * entrance -> chamber_1 (1 pack) -> inner_chamber (linked Elite+Escort or Boss)
+ * plus a 50% chance of one lore/scenic side alcove off chamber_1.
+ */
+function createQuestInstance(state, quest) {
+    if (!quest || quest.instanceId) return state.instances?.[quest?.instanceId] || null;
+
+    const zone = quest.seed?.zone ?? state.zone;
+    const regionMap = state.world?.zones?.[zone]?.regionMap || null;
+    let mapNode = regionMap?.nodes?.[quest.destinationId] || null;
+
+    // If another instance claimed the originally reserved node before accept, relocate cleanly.
+    if (mapNode?.instanceId) {
+        const relocated = pickQuestTargetNode(state, zone, { needsInstanceSlot: true });
+        if (relocated) {
+            quest.destinationId = relocated.id;
+            mapNode = relocated;
+            const lead = state.leads?.[`quest-lead-${quest.id}`];
+            if (lead) lead.targetId = relocated.id;
+        } else {
+            quest.usesQuestInstance = false;
+            return null;
+        }
+    }
+
+    if (!mapNode) {
+        quest.usesQuestInstance = false;
+        return null;
+    }
+
+    state.instances ||= {};
+    state.places ||= {};
+
+    const id = `instance-quest-${quest.id}`;
+    if (state.instances[id]) {
+        quest.instanceId = id;
+        return state.instances[id];
+    }
+
+    const knownArchId = state.instances[`instance-z${zone}-known`]?.archetypeId || null;
+    let archPool = Object.keys(INSTANCE_ARCHETYPES);
+    if (quest.archetype?.id === 'dormant_hazard') {
+        archPool = ['pre_calamity_ruin', 'wilderness_den'];
+    } else if (quest.archetype?.id === 'missing_person') {
+        archPool = ['bandit_camp', 'cult_compound', 'smuggler_worksite', 'abandoned_hamlet'];
+    }
+    const nonRepeat = archPool.filter(entry => entry !== knownArchId);
+    const chosenPool = nonRepeat.length > 0 ? nonRepeat : archPool;
+    const archetypeId = chosenPool[roll(state, chosenPool.length) - 1];
+
+    const hasSide = roll(state, 2) === 1;
+    const sideDir = roll(state, 2) === 1 ? -1 : 1;
+    const sideFeature = roll(state, 2) === 1 ? 'lore' : 'scenic';
+
+    const packComp = instancePackComposition(state, zone, `${id}:chamber_1`);
+    const packTactic = chooseInstancePackTactic(state, zone, packComp, `${id}:chamber_1`);
+    const showdownType = quest.terminalThreat?.kind || 'elite_escort';
+
+    const rooms = {
+        entrance: {
+            id: 'entrance',
+            label: 'Entrance',
+            x: 0,
+            y: 0,
+            exits: ['chamber_1'],
+            requiresCleared: [],
+            visited: false,
+            threatStatus: 'none'
+        },
+        chamber_1: {
+            id: 'chamber_1',
+            label: 'Outer Ground',
+            x: 0,
+            y: 1,
+            exits: hasSide ? ['entrance', 'inner_chamber', 'side_1'] : ['entrance', 'inner_chamber'],
+            requiresCleared: [],
+            visited: false,
+            threat: {
+                type: 'normal_pack',
+                bracket: 'mid',
+                composition: packComp,
+                tactic: packTactic
+            },
+            threatStatus: 'unresolved',
+            encounterId: null,
+            encounterBlueprint: null
+        },
+        inner_chamber: {
+            id: 'inner_chamber',
+            label: 'Inner Stronghold',
+            x: 0,
+            y: 2,
+            exits: ['chamber_1'],
+            requiresCleared: ['chamber_1'],
+            visited: false,
+            threat: {
+                type: showdownType,
+                questId: quest.id,
+                targetId: quest.targetId
+            },
+            threatStatus: 'unresolved',
+            encounterId: null,
+            encounterBlueprint: null
+        }
     };
 
-    return { placeId, leadId };
+    if (hasSide) {
+        rooms.side_1 = {
+            id: 'side_1',
+            label: sideFeature === 'lore' ? 'Side Room' : 'Side Alcove',
+            x: sideDir,
+            y: 1,
+            feature: sideFeature,
+            exits: ['chamber_1'],
+            requiresCleared: ['chamber_1'],
+            visited: false,
+            threatStatus: 'none'
+        };
+    }
+
+    const label = `Contract site, Zone ${zone}`;
+    const instance = {
+        id,
+        zone,
+        kind: 'quest',
+        questId: quest.id,
+        archetypeId,
+        ending: showdownType === 'boss' ? 'boss' : 'elite',
+        label,
+        entranceId: mapNode.id,
+        size: 'compact',
+        roomCount: Object.keys(rooms).length,
+        status: 'open',
+        currentRoomId: null,
+        rooms
+    };
+
+    state.instances[id] = instance;
+    mapNode.instanceId = id;
+    mapNode.featureNote = quest.isMsq ? 'Main Story Site' : 'Contract Site';
+    state.places[mapNode.id] = {
+        ...(state.places[mapNode.id] || {}),
+        id: mapNode.id,
+        label,
+        zone,
+        kind: 'instance_entrance',
+        instanceId: id,
+        visited: Boolean(mapNode.explored)
+    };
+    quest.instanceId = id;
+
+    return instance;
 }
 
 function ensureQuestJournal(state) {
@@ -7778,7 +7982,6 @@ function resolveQuestSeed(test) {
         sourceSeed && ['genuine_unclaimed_quest_or_dungeon_hook', 'system_quest_drop'].includes(sourceSeed.result),
         'Quest offer requires a locked quest-trigger seed'
     );
-    // Each trigger produces at most one offer; active quests do not block new offers from distinct triggers.
     assert(trigger.questSeedConsumed !== true, 'This quest trigger was already consumed');
 
     const channel = sourceSeed.source === 'social'
@@ -7787,76 +7990,68 @@ function resolveQuestSeed(test) {
             ? 'instance'
             : 'overland';
 
-    const availableRanks = rep.ranks
-        .map(rank => ({ rank, archetypes: eligibleQuestArchetypes(state, zone, rank, channel) }))
-        .filter(entry => entry.archetypes.length > 0);
-    assert(
-        availableRanks.length > 0,
-        `No authored quest offers are available for Zone ${zone} at ${rep.label} reputation`
-    );
+    const allArchetypes = eligibleQuestArchetypes(state, zone, channel);
+    assert(allArchetypes.length > 0, `No authored quest offers are available for Zone ${zone}`);
 
-    // Weight Rank F higher on a settlement's first social offer without guaranteeing it.
-    const firstSocialOffer =
-        test.socialId !== undefined &&
-        state.socialOpportunities?.settlements?.[issuerSettlement.id]?.offers === 0;
-    const rankPool = firstSocialOffer && availableRanks.some(entry => entry.rank === 'F')
-        ? [...availableRanks, ...Array(2).fill(availableRanks.find(entry => entry.rank === 'F'))]
-        : availableRanks;
-
-    const questRoll = roll(state, rankPool.length);
-    const selectedRank = rankPool[questRoll - 1];
-    const gateCountRoll = roll(state, 2);
-    const salvageSlotRoll = roll(state, QUEST_SALVAGE_SLOTS.length);
-
-    const rank = selectedRank.rank;
-    const row = QUEST_REWARD_TABLES[zone][rank];
-    assert(row, 'No quest table entry exists for these inputs');
-
-    const progression = QUEST_PROGRESSION[row.rank];
-    assert(progression, `No quest progression settings for rank ${row.rank}`);
-
-    const gates = progression.minGates +
-        (gateCountRoll === 2 && progression.maxGates > progression.minGates ? 1 : 0);
-    const referencePackXp = canonicalMixedPackXp(zone, state.crew.level);
-    const questPackMultiplier =
-        progression.packMultiplier + Math.max(0, gates - 1) * EXTRA_QUEST_GATE_PACK_MULTIPLIER;
-
-    const terminalThreat = rollQuestTerminalThreat(state, row.rank, zone);
-    const salvage = makeQuestSalvage(state, zone, salvageSlotRoll, row);
-
-    // Exclude the settlement's last offered archetype when alternatives exist.
     state.lastQuestArchetypeBySettlement ||= {};
     const lastArchetypeId = state.lastQuestArchetypeBySettlement[issuerSettlement.id] || null;
-    const nonRepeating = selectedRank.archetypes.filter(entry => entry.archetype.id !== lastArchetypeId);
-    const eligibleArchetypes = nonRepeating.length > 0 ? nonRepeating : selectedRank.archetypes;
+    const nonRepeating = allArchetypes.filter(entry => entry.archetype.id !== lastArchetypeId);
+    const eligibleArchetypes = nonRepeating.length > 0 ? nonRepeating : allArchetypes;
     const archetypeRoll = roll(state, eligibleArchetypes.length);
     const selectedArchetype = eligibleArchetypes[archetypeRoll - 1];
     const archetype = selectedArchetype.archetype;
     state.lastQuestArchetypeBySettlement[issuerSettlement.id] = archetype.id;
 
-    const authored = buildQuestFacts(state, archetype, zone, selectedArchetype.scenarios, rank);
-    if (archetype.id === 'local_bounty') {
-        authored.facts.threat = terminalThreat.kind === 'normal_pack' ? 'the hostile group' : 'the dangerous foe';
+    const authored = buildQuestFacts(state, archetype, zone, selectedArchetype.scenarios);
+
+    const isSiteContract =
+        ['local_bounty', 'dormant_hazard'].includes(archetype.id) ||
+        (archetype.id === 'missing_person' && authored.variantId === 'abducted');
+    const contractType = isSiteContract ? 'site' : 'local';
+    const inTown =
+        channel === 'social' &&
+        archetype.id === 'field_job' &&
+        roll(state, 2) === 1;
+
+    if (inTown) {
+        authored.facts.place = issuerSettlement.label;
     }
 
+    const terminalThreat = isSiteContract
+        ? { kind: 'elite_escort', zone, roll: null }
+        : { kind: 'normal_pack', zone, roll: null };
+
+    if (archetype.id === 'local_bounty') {
+        authored.facts.threat = 'the hostile leader and their escort';
+    }
+
+    const gates = 1;
     const structureV2 = buildQuestV2PlanForOffer(state, archetype, gates, authored.facts, authored.variantId);
     assert(
         structureV2?.version === 2 && Array.isArray(structureV2.gates) && structureV2.gates.length === gates,
         `New quest archetype ${archetype.id} lacks a complete V2 plan`
     );
 
-    // Non-combat contracts earn +0.5 pack XP to offset having no linked mob kills.
-    const hasLinkedCombat = structureV2.gates.some(gate => gate.trigger === 'linked_combat');
-    const finalPackMultiplier = questPackMultiplier + (hasLinkedCombat ? 0 : 0.5);
-    const finalQuestXp = Math.round(referencePackXp * finalPackMultiplier);
+    const silverUnit = 10 * zone - 4;
+    const finalQuestXp = scaledContractXp(state.crew.level, isSiteContract ? 0.14 : 0.18);
+    const silverPayout = silverUnit * (isSiteContract ? 3 : 2);
+    const repSteps = isSiteContract ? 2 : 1;
+
+    // Only Sealed Pre-Calamity Cache pays a gear piece directly; site contracts drop
+    // gear off their Elite, and local contracts pay clean XP + silver + Rep.
+    let salvage = null;
+    if (archetype.id === 'sealed_cache') {
+        const salvageSlotRoll = roll(state, QUEST_SALVAGE_SLOTS.length);
+        salvage = makeQuestSalvage(state, zone, salvageSlotRoll, {
+            salvageRarity: 'uncommon',
+            salvageStat: lootStatFromRarity(zone, 'uncommon')
+        });
+    }
 
     const questGatesData = clone(structureV2.gates);
     const seed = {
         zone,
         repTier: rep.label,
-        questRoll,
-        gateCountRoll,
-        salvageSlotRoll,
         archetypeRoll,
         archetypeId: archetype.id,
         variantRoll: authored.variantRoll,
@@ -7866,11 +8061,7 @@ function resolveQuestSeed(test) {
         channel,
         sourceRoll: sourceSeed.roll,
         sourceResult: sourceSeed.result,
-        terminalThreat: {
-            kind: terminalThreat.kind,
-            zone: terminalThreat.zone,
-            roll: terminalThreat.roll
-        }
+        terminalThreat
     };
 
     const zoneSpine = state.world?.zones?.[zone]?.spine;
@@ -7886,10 +8077,18 @@ function resolveQuestSeed(test) {
             : `rumor-${inquiryRecord.id}`)
         : state.encounter.id;
 
+    const titlePrefix = inTown
+        ? 'Town Contract'
+        : isSiteContract
+            ? 'Site Contract'
+            : 'Local Contract';
+
     const quest = {
-        id: `quest-${triggerPrefix}-${row.rank}-${questRoll}-${archetype.id}`,
-        title: `Rank ${row.rank} ${archetype.label}`,
-        rank: row.rank,
+        id: `quest-${triggerPrefix}-${archetypeRoll}-${archetype.id}`,
+        title: `${titlePrefix} · ${archetype.label}`,
+        rank: null,
+        contractType,
+        inTown,
         archetype: { id: archetype.id, label: archetype.label },
         variant: authored.variantId ? { id: authored.variantId } : null,
         gates,
@@ -7899,17 +8098,14 @@ function resolveQuestSeed(test) {
         seed,
         pitch: authored.pitch,
         facts: authored.facts,
-        // Internal truth: never include in narrator-facing offer packets.
         coreTruth: authored.truth,
         currentGate: { ...questGatesData[0] },
         objectiveResolution: null,
         payout: {
             xp: finalQuestXp,
-            silver: row.silver,
-            repSteps: row.repSteps,
-            xpBasis: referencePackXp,
-            xpBasisType: 'canonical_mid_mixed_pack',
-            packMultiplier: finalPackMultiplier
+            silver: silverPayout,
+            repSteps,
+            xpBasisType: 'next_xp_fraction'
         },
         salvage,
         terminalThreat: {
@@ -7936,12 +8132,6 @@ function resolveQuestSeed(test) {
     }
 
     registerQuestDestination(state, quest);
-    quest.turnIn ||= {
-        locationId: issuerSettlement.locationId,
-        settlementId: issuerSettlement.id,
-        recipient: quest.facts?.sponsor || issuerSettlement.label
-    };
-
     saveQuestToJournal(state, quest);
     if (!state.activeQuest || !['offered', 'in_progress'].includes(state.activeQuest.status)) {
         state.activeQuest = quest;
@@ -7953,7 +8143,6 @@ function resolveQuestSeed(test) {
 
     trigger.questSeedConsumed = true;
     return { ok: true, created: true, quest, state };
-
 }
 
 /*
@@ -8731,6 +8920,20 @@ function resolveQuestAction(test) {
                 }
             }
         }
+        if (quest.instanceId && ['cancelled', 'failed'].includes(quest.status)) {
+            const linkedSite = state.instances?.[quest.instanceId];
+            if (linkedSite?.rooms) {
+                for (const room of Object.values(linkedSite.rooms)) {
+                    if (room?.threat?.questId === quest.id) {
+                        delete room.threat.questId;
+                        delete room.threat.targetId;
+                    }
+                    if (room?.encounterBlueprint?.questTerminal?.questId === quest.id) {
+                        delete room.encounterBlueprint.questTerminal;
+                    }
+                }
+            }
+        }
         for (const lead of Object.values(state.leads || {})) {
             if (lead.id === `quest-return-${quest.id}` || lead.id === `quest-lead-${quest.id}`) {
                 lead.status = 'resolved';
@@ -8749,9 +8952,11 @@ function resolveQuestAction(test) {
         const selectedQuestIsInProgress = state.activeQuest?.status === 'in_progress';
 
         registerQuestDestination(state, quest);
+        if (quest.usesQuestInstance === true && !quest.instanceId) {
+            createQuestInstance(state, quest);
+        }
         quest.status = 'in_progress';
         if (!selectedQuestIsInProgress) state.activeQuest = quest;
-
         if (quest.structureV2?.version === 2) {
             prepareRetrievalQuestDiscovery(quest);
             prepareV2QuestDiscoveries(quest);
@@ -8943,7 +9148,8 @@ function resolveQuestAction(test) {
             questCompletion: {
                 questId: quest.id,
                 title: completion.quest.title,
-                rank: completion.quest.rank,
+                rank: completion.quest.rank || null,
+                contractType: completion.quest.contractType || null,
                 isMsq: completion.quest.isMsq === true,
                 rewards: completion.rewards,
                 levelUps: completion.levelUps || []
@@ -8977,7 +9183,6 @@ function resolveQuestAction(test) {
         payout && Number.isInteger(payout.xp) && Number.isInteger(payout.silver) && Number.isInteger(payout.repSteps),
         'Quest payout is invalid'
     );
-    assert(salvage && typeof salvage === 'object', 'Quest salvage is missing');
 
     if (quest.structureV2?.family === 'retrieve_item' && quest.requiresDelivery !== false) {
         const cargo = quest.discoveries?.find(item => item.id === quest.turnIn?.discoveryId);
@@ -9002,16 +9207,17 @@ function resolveQuestAction(test) {
     result.rewards.silver = payout.silver;
     result.rewards.repSteps = payout.repSteps;
 
-    const acquiredSalvage = {
-        ...salvage,
-        acquiredFrom: 'quest',
-        acquiredAtQuest: quest.id,
-        bound: true,
-        tradeStreamEligible: false
-    };
-
-    state.inventory.bagReserves.push(acquiredSalvage);
-    result.rewards.loot.push(acquiredSalvage);
+    if (salvage && typeof salvage === 'object') {
+        const acquiredSalvage = {
+            ...salvage,
+            acquiredFrom: 'quest',
+            acquiredAtQuest: quest.id,
+            bound: true,
+            tradeStreamEligible: false
+        };
+        state.inventory.bagReserves.push(acquiredSalvage);
+        result.rewards.loot.push(acquiredSalvage);
+    }
 
     const town = test.town || quest.town;
     if (town) {
@@ -9516,15 +9722,34 @@ function resolveVendorTradeCommit(test) {
     };
 }
 
+function settlementRepDiscount(state, settlement) {
+    const tier = settlement
+        ? (state?.reputation?.[settlement.reputationKey]?.tier || 'Unknown')
+        : 'Unknown';
+    const knownOrBetter = ['Known', 'Well Respected', 'Renowned'].includes(tier);
+    const respectedOrBetter = ['Well Respected', 'Renowned'].includes(tier);
+
+    return {
+        tier,
+        herbalistPct: knownOrBetter ? 10 : 0,
+        smithPct: respectedOrBetter ? 10 : 0,
+        innFlatOff: knownOrBetter ? 1 : 0
+    };
+}
+
 function resolveVendorAction(test) {
     assert(Number.isInteger(test.zone) && ZONES[test.zone], `Unknown zone: ${test.zone}`);
 
     const zone = test.zone;
     const zoneInfo = ZONES[zone];
     const stat = zoneInfo.base;
-    const price = stat * 8;
+    const basePrice = stat * 8;
+    const zoneSettlement = test.state?.world?.zones?.[zone]
+        ? (currentZoneSettlement(test.state) || savedPrimarySettlement(test.state, zone))
+        : null;
+    const discount = settlementRepDiscount(test.state, zoneSettlement);
+    const price = Math.floor(basePrice * (100 - discount.smithPct) / 100);
     const pawnValue = stat * 2;
-
     const definitions = [
         { owner: 'tansy', slot: 'weapon', variants: [null] },
         { owner: 'tansy', slot: 'gloves', variants: [null] },
@@ -9595,6 +9820,8 @@ function resolveVendorAction(test) {
             zone,
             zoneName: zoneInfo.name,
             stat,
+            basePrice,
+            discountPct: discount.smithPct,
             price,
             pawnValue,
             upgradeableSlots: catalog.filter(entry => entry.upgradeable).map(entry => entry.number),
@@ -9670,7 +9897,8 @@ function resolveVendorReforge(test) {
     assert(settlement, 'Trinket reforging requires presence at a free settlement');
 
     const targetStat = lootStatFromRarity(state.zone, 'uncommon');
-    const cost = targetStat * 15;
+    const discount = settlementRepDiscount(state, settlement);
+    const cost = Math.floor(targetStat * 15 * (100 - discount.smithPct) / 100);
     const purseBefore = int(state.crew.purse, 'crew purse');
     assert(purseBefore >= cost, `Insufficient silver: reforging costs ${cost}s`);
 
@@ -9827,9 +10055,11 @@ function resolveHerbalistAction(test) {
     );
 
     normalizeConsumableInventory(state.inventory);
+    const discount = settlementRepDiscount(state, settlement);
 
     const seen = new Set();
     const choices = selection.map(choice => {
+
         assert(
             choice && ['buy', 'sell'].includes(choice.side) &&
             typeof choice.id === 'string',
@@ -9883,7 +10113,7 @@ function resolveHerbalistAction(test) {
             quantity,
             name: displayName,
             unitPrice: choice.side === 'buy'
-                ? definition.buyPrice
+                ? Math.floor(definition.buyPrice * (100 - discount.herbalistPct) / 100)
                 : definition.sellPrice
         };
     });
@@ -10064,14 +10294,14 @@ function resolveInnAction(test) {
         ).length <= 1,
         'Choose at most one room type per inn exchange'
     );
-
-    const cost = choices.reduce(
-
+    const discount = settlementRepDiscount(state, settlement);
+    const rawCost = choices.reduce(
         (sum, choice) =>
             sum + choice.unitPrice * choice.quantity,
         0
     );
-
+    const innDiscount = rawCost >= 3 ? discount.innFlatOff : 0;
+    const cost = rawCost - innDiscount;
     const purseBefore = int(state.crew.purse, 'crew purse');
     const purseAfter = purseBefore - cost;
 
@@ -10362,26 +10592,12 @@ function buildMsqChapterQuest(state, zone) {
             ? 'escalation'
             : 'opening';
 
-    const rank = isClimax
-        ? 'B'
-        : nextChapter === 1
-            ? (total >= 5 ? 'F' : 'E')
-            : phase === 'opening'
-                ? 'E'
-                : nextChapter === total - 1
-                    ? 'C'
-                    : 'D';
-
-    const row = QUEST_REWARD_TABLES[zone][rank];
-    const progression = QUEST_PROGRESSION[rank];
-
     let archetype;
-    let gates;
+    const gates = 1;
     let terminalThreat;
 
     if (isClimax) {
         archetype = QUEST_ARCHETYPES.find(entry => entry.id === 'local_bounty');
-        gates = 2;
         terminalThreat = { kind: 'boss', zone, roll: null };
     } else {
         const poolIds = ['local_bounty', 'field_job', 'courier_recovery', 'missing_person'];
@@ -10393,36 +10609,36 @@ function buildMsqChapterQuest(state, zone) {
         );
         const pickPool = nonRepeating.length > 0 ? nonRepeating : candidates;
         archetype = pickPool[roll(state, pickPool.length) - 1];
-
-        gates = rank === 'F'
-            ? roll(state, 2)
-            : rank === 'C'
-                ? 3
-                : 2;
-
-        terminalThreat = rollQuestTerminalThreat(state, rank, zone);
+        terminalThreat = { kind: 'elite_escort', zone, roll: null };
     }
 
     const scenarios = eligibleQuestScenarios(
         state,
         archetype,
         zone,
-        rank,
+        null,
         'social'
     );
     const authored = buildQuestFacts(
         state,
         archetype,
         zone,
-        scenarios,
-        rank
+        scenarios
     );
+
+    const isSiteBeat =
+        isClimax ||
+        archetype.id === 'local_bounty' ||
+        (archetype.id === 'missing_person' && authored.variantId === 'abducted');
+    const inTown = !isSiteBeat && archetype.id === 'field_job' && roll(state, 2) === 1;
+    if (inTown) {
+        authored.facts.place = issuerSettlement.label;
+    }
+
     if (archetype.id === 'local_bounty') {
         authored.facts.threat = isClimax
             ? spine.bossConcept
-            : terminalThreat.kind === 'normal_pack'
-                ? 'the hostile group'
-                : 'the dangerous foe';
+            : 'the opposing force’s commander and escort';
         if (isClimax) {
             authored.pitch =
                 `The regional conflict reaches its breaking point against ${spine.bossConcept}.`;
@@ -10444,18 +10660,10 @@ function buildMsqChapterQuest(state, zone) {
         `MSQ chapter ${nextChapter} lacks a complete V2 plan`
     );
 
-    const hasLinkedCombat = structureV2.gates.some(
-        gate => gate.trigger === 'linked_combat'
-    );
-    const referencePackXp = canonicalMixedPackXp(zone, state.crew.level);
-    const basePackMult =
-        progression.packMultiplier +
-        Math.max(0, gates - 1) * EXTRA_QUEST_GATE_PACK_MULTIPLIER;
-    const finalPackMultiplier = basePackMult + (hasLinkedCombat ? 0 : 0.5);
-    const finalQuestXp = Math.round(referencePackXp * finalPackMultiplier);
-
-    const salvageSlotRoll = roll(state, QUEST_SALVAGE_SLOTS.length);
-    const salvage = makeQuestSalvage(state, zone, salvageSlotRoll, row);
+    const silverUnit = 10 * zone - 4;
+    const finalQuestXp = scaledContractXp(state.crew.level, isClimax ? 0.3 : 0.22);
+    const silverPayout = silverUnit * (isClimax ? 6 : 4);
+    const repSteps = isClimax ? 3 : 2;
 
     const questGatesData = clone(structureV2.gates);
     const quest = {
@@ -10463,7 +10671,9 @@ function buildMsqChapterQuest(state, zone) {
         title: isClimax
             ? 'Main Story Climax · Regional Showdown'
             : `Main Story Ch. ${nextChapter} · ${archetype.label}`,
-        rank,
+        rank: null,
+        contractType: isClimax ? 'msq_climax' : isSiteBeat ? 'site' : 'local',
+        inTown,
         isMsq: true,
         msq: {
             zone,
@@ -10487,11 +10697,7 @@ function buildMsqChapterQuest(state, zone) {
             channel: 'msq',
             archetypeId: archetype.id,
             variantId: authored.variantId,
-            terminalThreat: {
-                kind: terminalThreat.kind,
-                zone: terminalThreat.zone,
-                roll: terminalThreat.roll
-            }
+            terminalThreat
         },
         pitch: authored.pitch,
         facts: authored.facts,
@@ -10500,13 +10706,11 @@ function buildMsqChapterQuest(state, zone) {
         objectiveResolution: null,
         payout: {
             xp: finalQuestXp,
-            silver: row.silver,
-            repSteps: row.repSteps,
-            xpBasis: referencePackXp,
-            xpBasisType: 'canonical_mid_mixed_pack',
-            packMultiplier: finalPackMultiplier
+            silver: silverPayout,
+            repSteps,
+            xpBasisType: 'next_xp_fraction'
         },
-        salvage,
+        salvage: null,
         terminalThreat: {
             kind: terminalThreat.kind,
             zone: terminalThreat.zone,
@@ -14801,7 +15005,7 @@ globalThis.aethermoorMechanicsInterceptor =
                             `Saved geography: ${geography}.`,
                             `Site archetype: ${archetype.label}.`,
                             `Expected threat ecology: ${archetype.ecology}`,
-                            ...(instance.label && !/^(?:Known|Hidden|Regional)\b/i.test(instance.label)
+                            ...(instance.label && !/^(?:Known|Hidden|Regional|Contract)\b/i.test(instance.label)
                                 ? [`Established site name (keep this exact name): ${instance.label}.`]
                                 : []),
                             instance.kind === 'hidden'
@@ -15447,7 +15651,6 @@ const aethermoorUi = createAethermoorUi({
     saveNarrationDebugChange,
     ensureQuestJournal,
     freeZoneSettlement,
-    resolveVendorAction,
     resolveShadowDeckAction,
     normalizeEncounterPotionUses,
     passiveAttackPenalty,

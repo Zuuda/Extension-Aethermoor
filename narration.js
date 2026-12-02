@@ -105,15 +105,31 @@ export function formatGearLabel(item) {
     return meta.length ? `${baseName} (${meta.join(' · ')})` : baseName;
 }
 
+function contractBadgeLabel({ isMsq, isClimax, chapter, contractType, inTown, rank }) {
+    if (isMsq) return isClimax ? 'Climax' : `Ch. ${chapter || 1}`;
+    if (inTown) return 'In Town';
+    if (contractType === 'site') return 'Site Delve';
+    if (contractType === 'local') return 'Local';
+    return rank ? `Rank ${rank}` : 'Contract';
+}
+
 export function contractOfferedCardHtml(quest) {
     const isMsq = quest.isMsq === true;
-    const salvage = quest.salvage || {};
-    const salvageColor = salvage.rarityColor || '#ffffff';
-    const gateLabel = `${quest.gates} ${quest.gates === 1 ? 'Gate' : 'Gates'}`;
+    const salvage = quest.salvage || null;
+    const salvageColor = salvage?.rarityColor || '#ffffff';
     const isClimax = quest.msq?.isClimax === true || quest.msq?.phase === 'finale';
-    const rightBadge = isMsq
-        ? `<b style="color:#c084fc;">${isClimax ? 'Climax' : `Ch. ${quest.msq?.chapter || 1}`} · Rank ${escapeSystemLogHtml(quest.rank)} · ${gateLabel}</b>`
-        : `<b style="color:#4ade80;">Rank ${escapeSystemLogHtml(quest.rank)} · ${gateLabel}</b>`;
+    const badge = contractBadgeLabel({
+        isMsq,
+        isClimax,
+        chapter: quest.msq?.chapter,
+        contractType: quest.contractType,
+        inTown: quest.inTown === true,
+        rank: quest.rank
+    });
+    const rightBadge = `<b style="color:${isMsq ? '#c084fc' : '#4ade80'};">${escapeSystemLogHtml(badge)}</b>`;
+    const salvageHtml = salvage?.name
+        ? `<div><b>Salvage:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(formatGearLabel(salvage))}</b></div>`
+        : '';
 
     return systemLogCardHtml({
         accent: isMsq ? '#c084fc' : '#d99b26',
@@ -124,25 +140,34 @@ export function contractOfferedCardHtml(quest) {
         bodyHtml:
             `<div><b style="color:#ffffff;">${escapeSystemLogHtml(quest.title)}</b> — ${escapeSystemLogHtml(quest.currentGate?.objective || '')}</div>` +
             `<div style="margin-top:4px;"><b>Payout:</b> <b style="color:#4ade80;">${quest.payout.xp} XP</b> | <b style="color:#ffd166;">${quest.payout.silver}s</b> | <b style="color:#38bdf8;">+${quest.payout.repSteps} Rep</b></div>` +
-            `<div><b>Salvage:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(salvage.name ? formatGearLabel(salvage) : 'Salvage')}</b></div>`,
-        buttons: ['accept', 'decline', 'close']
+            salvageHtml,
+        buttons: ['accept', 'decl1n3', 'close']
     });
 }
 
-export function contractCompleteCardHtml({ title, rank = null, rewards, isMsq = false }) {
+export function contractCompleteCardHtml({ title, rank = null, contractType = null, rewards, isMsq = false }) {
     const salvage = (rewards?.loot || [])[0] || null;
     const salvageColor = salvage?.rarityColor || '#ffffff';
     const salvageHtml = salvage
         ? `<div style="margin-top:4px;"><b style="color:#e5a93c;">Salvage Awarded:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(formatGearLabel(salvage))}</b>${Number.isInteger(salvage.sellValue) ? ` <span style="color:#9caab8;">(Pawn: ${salvage.sellValue}s)</span>` : ''}</div>`
         : '';
+    const badge = isMsq
+        ? (contractType === 'msq_climax' ? 'Climax' : 'Main Story')
+        : contractType === 'site'
+            ? 'Site Delve'
+            : contractType === 'local'
+                ? 'Local'
+                : rank
+                    ? `Rank ${rank}`
+                    : '';
 
     return systemLogCardHtml({
         accent: isMsq ? '#c084fc' : '#d99b26',
         heading: isMsq
             ? 'System Log // Main Story Complete'
             : 'System Log // Contract Complete',
-        rightHtml: rank
-            ? `<b style="color:${isMsq ? '#c084fc' : '#4ade80'};">Rank ${escapeSystemLogHtml(rank)}</b>`
+        rightHtml: badge
+            ? `<b style="color:${isMsq ? '#c084fc' : '#4ade80'};">${escapeSystemLogHtml(badge)}</b>`
             : '',
         bodyHtml:
             `<div><b style="color:#ffffff;">${escapeSystemLogHtml(title)}</b> — <b style="color:#4ade80;">+${rewards.xp} XP</b> | <b style="color:#ffd166;">+${rewards.silver}s</b> | <b style="color:#38bdf8;">+${rewards.repSteps} Rep</b></div>` +
@@ -1576,17 +1601,21 @@ export function questActionNarrationPacket(result, questAction) {
 
     if (questAction === 'accept') {
         return [
-            `The crew accepted the quest offer: ${quest.title}.`,
-            `The quest has ${quest.gates} gate(s).`,
+            `The crew accepted the contract: ${quest.title}.`,
             `The payout is ${quest.payout.xp} XP and ` +
                 `${quest.payout.silver} silver, plus ` +
                 `${quest.payout.repSteps} reputation step(s).`,
-            `The offered salvage is ${quest.salvage.name} ` +
-                `(${quest.salvage.rarity}).`,
+            ...(quest.salvage?.name
+                ? [`The offered salvage is ${quest.salvage.name} (${quest.salvage.rarity}).`]
+                : []),
+            ...(quest.inTown === true
+                ? ['LOCATION: This contract takes place right here inside the settlement (no overland travel required).']
+                : quest.instanceId
+                    ? ['LOCATION: This contract opened a multi-room hostile site on the regional map.']
+                    : []),
             quest.pitch || 'The accepted request is now active.',
             ...publicQuestFactLines(quest),
-            `The current gate is ${quest.currentGate.mode}: ` +
-                `${quest.currentGate.objective}`,
+            `Objective: ${quest.currentGate.objective}`,
             'Do not reveal coreTruth or change established quest facts.'
         ].join('\n');
     }
@@ -2067,7 +2096,12 @@ export function settlementWorkContextPacket(state, settlement) {
         ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
         `- **Creative Freedom:** Treat the concern and facts above as a loose mechanical skeleton. Dress the sponsor, target, site, and motive using ${settlement.label}'s active NPCs, factions, tensions, and regional flavor (${flavorHint}). Keep the mechanical scope intact (do not add extra gates, encounters, or rewards).`,
         `- **System Offer:** ${quest.title}`,
-        `- **First Objective:** ${quest.currentGate.objective}`,
+        ...(quest.inTown === true
+            ? ['- **Location Scope:** Takes place right inside this settlement (no overland trip needed—warehouse, docks, tavern, back-alley, or guild hall).']
+            : quest.contractType === 'site'
+                ? ['- **Location Scope:** Hostile multi-room site out in the region (camp, compound, ruin, or lair).']
+                : []),
+        `- **Objective:** ${quest.currentGate.objective}`,
         '',
         ...SYSTEM_REWARD_BOUNDARY_LINES,
         '',

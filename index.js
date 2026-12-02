@@ -4543,13 +4543,65 @@ function positionAfterSegments(legs, completed) {
 
 function shortestRoute(state, destinationId) {
     /*
-     * Routes are saved world facts. Do not synthesize retired local
-     * landmarks in every zone; generated settlements, quest sites, and
-     * rumor sites add their own stable route edges.
+     * Routes are saved world facts. Include regional map links (length 1)
+     * and border-to-next-settlement crossings (length 3) so quests and
+     * zone transitions remain reachable from any node on the regional map.
      */
     const edges = (state.routeEdges || []).filter(edge =>
         Number.isInteger(edge.length) && edge.length > 0
     );
+
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    if (regionMap?.nodes) {
+        const seenRegionEdges = new Set();
+        const nextZone = state.world?.zones?.[state.zone + 1];
+        const nextSettlementId = nextZone
+            ? state.world?.settlements?.[nextZone.primarySettlementId]?.locationId
+            : null;
+
+        for (const node of Object.values(regionMap.nodes)) {
+            for (const exitId of node.exits || []) {
+                const key = [node.id, exitId].sort().join('--');
+                if (seenRegionEdges.has(key)) continue;
+                seenRegionEdges.add(key);
+                edges.push({ fromId: node.id, toId: exitId, length: 1, kind: 'region_road' });
+            }
+            if (node.kind === 'border' && nextSettlementId) {
+                edges.push({
+                    fromId: node.id,
+                    toId: nextSettlementId,
+                    length: 3,
+                    kind: 'zone_transition'
+                });
+            }
+        }
+    }
+
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    if (regionMap?.nodes) {
+        const seenRegionEdges = new Set();
+        const nextZone = state.world?.zones?.[state.zone + 1];
+        const nextSettlementId = nextZone
+            ? state.world?.settlements?.[nextZone.primarySettlementId]?.locationId
+            : null;
+
+        for (const node of Object.values(regionMap.nodes)) {
+            for (const exitId of node.exits || []) {
+                const key = [node.id, exitId].sort().join('--');
+                if (seenRegionEdges.has(key)) continue;
+                seenRegionEdges.add(key);
+                edges.push({ fromId: node.id, toId: exitId, length: 1, kind: 'region_road' });
+            }
+            if (node.kind === 'border' && nextSettlementId) {
+                edges.push({
+                    fromId: node.id,
+                    toId: nextSettlementId,
+                    length: 3,
+                    kind: 'zone_transition'
+                });
+            }
+        }
+    }
 
     function fromNode(originId) {
         const distances = new Map([[originId, 0]]);
@@ -4787,14 +4839,20 @@ function resolveArrivedRumors(stateInput) {
                     record.zone === state.zone &&
                     Number.isInteger(record.roll) &&
                     record.roll >= 1 &&
-                    record.roll <= 5,
+                    record.roll <= 10,
                     `Invalid locked inquiry: ${key}`
                 );
             } else {
-                const value = roll(state, 5);
+                const value = roll(state, 10);
+                const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+                const nodeHasInstance = Boolean(
+                    regionMap?.nodes?.[place.id]?.instanceId || place.instanceId
+                );
                 const result =
-                    value <= 3 ? 'travelogue_flub_benign_oddity' :
-                    value === 4 ? 'already_cleared_by_other_immortals' :
+                    value <= 2 ? 'travelogue_flub_benign_oddity' :
+                    value === 3 ? 'already_cleared_by_other_immortals' :
+                    value <= 6 ? 'hidden_cache' :
+                    value <= 8 ? (nodeHasInstance ? 'genuine_unclaimed_quest_or_dungeon_hook' : 'hidden_instance') :
                     'genuine_unclaimed_quest_or_dungeon_hook';
 
                 record = {
@@ -4819,6 +4877,19 @@ function resolveArrivedRumors(stateInput) {
                 finding: record.result,
                 announced: false
             };
+
+            if (record.result === 'hidden_cache') {
+                arrival.cache = rollChestLoot(state, state.zone, leadId, 'rumor_cache');
+                const mapNode = state.world?.zones?.[state.zone]?.regionMap?.nodes?.[place.id];
+                if (mapNode) mapNode.featureNote = 'Rumor Cache';
+            } else if (record.result === 'hidden_instance') {
+                const created = createHiddenInstance(state, state.zone, leadId, { anchorNodeId: place.id });
+                arrival.hiddenInstance = {
+                    id: created.id,
+                    entranceId: created.entranceId,
+                    label: created.label
+                };
+            }
 
             lead.arrivalResolution = arrival;
         }
@@ -4880,6 +4951,19 @@ function resolveArrivedRumors(stateInput) {
             lines.push(
                 questOfferNarrationPacket(offeredQuest, state),
                 'The offer remains unaccepted. Leave acceptance to the player.'
+            );
+        } else if (arrival.finding === 'hidden_cache' && arrival.cache) {
+            lines.push(
+                '* **RUMOR PAYOFF: HIDDEN CACHE FOUND!**',
+                'The rumor panned out—the crew located the stashed goods or hidden cache here.',
+                'The contents below are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
+                ...chestLootNarrationLines(arrival.cache)
+            );
+        } else if (arrival.finding === 'hidden_instance' && arrival.hiddenInstance) {
+            lines.push(
+                '* **RUMOR PAYOFF: HIDDEN INSTANCE DISCOVERED!**',
+                'The rumor led straight to a concealed one-time delve site right here. Its entrance is now open on the regional map.',
+                'Do NOT enter the site, start combat, or grant loot automatically—leave entering or saving it for later to the crew.'
             );
         } else if (
             arrival.finding === 'travelogue_flub_benign_oddity'
@@ -6045,6 +6129,33 @@ function resolveCurioAction(test) {
     };
 }
 
+function createRumorLeadTarget(state, template, idSuffix) {
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap || null;
+    const node = pickRumorTargetNode(state, state.zone);
+
+    if (node && regionMap) {
+        const label = regionNodeDisplayLabel(state, regionMap, node.id);
+        state.places[node.id] ||= {
+            id: node.id,
+            label,
+            zone: state.zone,
+            kind: 'region_wild',
+            visited: Boolean(node.explored)
+        };
+        return { placeId: node.id, placeLabel: label };
+    }
+
+    const placeId = `place-z${state.zone}-${template.id}-${idSuffix}`;
+    state.places[placeId] ||= {
+        id: placeId,
+        label: template.place,
+        zone: state.zone,
+        knownFrom: 'rumor',
+        visited: false
+    };
+    return { placeId, placeLabel: template.place };
+}
+
 function resolveTravelStep(test) {
     assert(test.state && typeof test.state === 'object', 'Travel step requires saved state');
     assert(typeof test.stepId === 'string' && test.stepId.length > 0, 'Travel step requires a stable stepId');
@@ -6062,6 +6173,235 @@ function resolveTravelStep(test) {
     const existing = state.travelSteps[test.stepId];
     if (existing) {
         return { ok: true, created: false, ...clone(existing), state };
+    }
+
+    // Regional overland node-map movement: jump freely across explored nodes,
+    // rolling travel events ONLY on first entry to an ordinary unexplored node.
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap || null;
+    const regionOriginId = state.currentPosition?.nodeId || state.currentLocationId;
+    if (
+        test.destinationId &&
+        regionMap?.nodes?.[test.destinationId] &&
+        regionMap.nodes[regionOriginId]
+    ) {
+        assert(
+            !['active', 'spotted'].includes(state.encounter?.status),
+            'Resolve or avoid the current encounter before moving'
+        );
+
+        const path = findRegionPath(regionMap, regionOriginId, test.destinationId);
+        assert(path, 'Explore an adjacent stretch first to reach that area');
+
+        const targetNode = regionMap.nodes[test.destinationId];
+        const alreadyExplored = Boolean(targetNode.explored);
+        const passedThrough = path
+            .slice(1, -1)
+            .map(id => regionNodeDisplayLabel(state, regionMap, id));
+        const destinationLabel = regionNodeDisplayLabel(state, regionMap, targetNode.id);
+
+        state.currentJourney = null;
+        state.trailSign = null;
+        delete state.curioBriefedForVisit;
+
+        targetNode.explored = true;
+        state.places[targetNode.id] ||= {
+            id: targetNode.id,
+            label: destinationLabel,
+            zone: state.zone,
+            kind: targetNode.kind === 'settlement'
+                ? 'settlement'
+                : targetNode.kind === 'border'
+                    ? 'region_border'
+                    : 'region_wild',
+            visited: true
+        };
+        state.places[targetNode.id].visited = true;
+        state.currentLocationId = targetNode.id;
+        state.currentPosition = { nodeId: targetNode.id };
+
+        const borderRoad = targetNode.kind === 'border' && targetNode.onwardOptionId
+            ? clone(
+                (state.world?.zones?.[state.zone]?.onwardOptions || []).find(
+                    opt => opt.id === targetNode.onwardOptionId
+                ) || null
+            )
+            : null;
+
+        const hasOpenRumor = Object.values(state.leads || {}).some(lead =>
+            lead?.kind === 'rumor' &&
+            lead.status === 'known' &&
+            lead.targetType === 'place' &&
+            lead.targetId === targetNode.id
+        );
+        const arrivalQuests = questsForArrival(state, targetNode.id);
+        const hasAuthoredAnchor =
+            targetNode.kind === 'settlement' ||
+            Boolean(targetNode.instanceId) ||
+            hasOpenRumor ||
+            arrivalQuests.length > 0;
+
+        const outcome = {
+            stepId: test.stepId,
+            zone: state.zone,
+            regionMove: true,
+            destinationId: targetNode.id,
+            destinationLabel,
+            ...(passedThrough.length > 0 ? { passedThrough } : {}),
+            ...(borderRoad ? { borderRoad } : {}),
+            travelRoll: null,
+            event: alreadyExplored ? 'region_retrace' : 'region_arrival',
+            movement: {
+                travelStepConsumed: true,
+                journeySegmentConsumed: false,
+                arrivalOnly: alreadyExplored || hasAuthoredAnchor,
+                interrupted: false
+            },
+            encounterId: null,
+            encounter: null,
+            environmentalSign: null,
+            cache: null,
+            hiddenInstance: null,
+            discovery: null,
+            social: null,
+            rumor: null
+        };
+
+        if (!alreadyExplored && !hasAuthoredAnchor) {
+            const travelRoll = roll(state, 100);
+            const event =
+                travelRoll <= 22 ? 'quiet_travel' :
+                travelRoll <= 49 ? 'passing_vignette' :
+                travelRoll <= 57 ? 'hidden_cache' :
+                travelRoll <= 67 ? 'environmental_sign' :
+                travelRoll <= 76 ? 'point_of_interest' :
+                travelRoll <= 84 ? 'wild_encounter' :
+                travelRoll <= 97 ? 'social_opportunity' :
+                'hidden_instance';
+
+            outcome.travelRoll = travelRoll;
+            outcome.event = event;
+
+            if (event === 'hidden_cache') {
+                outcome.cache = rollChestLoot(state, state.zone, test.stepId);
+                targetNode.featureNote = 'Cache Found';
+            } else if (event === 'hidden_instance') {
+                const created = createHiddenInstance(state, state.zone, test.stepId, {
+                    anchorNodeId: targetNode.id
+                });
+                outcome.hiddenInstance = {
+                    id: created.id,
+                    entranceId: created.entranceId,
+                    label: created.label,
+                    atEntrance: true
+                };
+            } else if (event === 'environmental_sign') {
+                const signs = [
+                    'fresh tracks cross the route',
+                    'recent smoke or cooking smells drift from nearby',
+                    'a damaged trail marker suggests recent passage',
+                    'the local wildlife abruptly falls quiet',
+                    'a torn pack or discarded salvage lies just off the path',
+                    'carrion birds circle low over a nearby rise',
+                    'a faint Pre-Calamity conduit hums or glints off the trail',
+                    'freshly disturbed earth and loose masonry break the ground nearby',
+                    'half-erased surveyor blazes branch away from the main track'
+                ];
+                const pool = signs.filter(entry => entry !== state.lastEnvironmentalSign);
+                const chosen = (pool.length > 0 ? pool : signs)[
+                    roll(state, (pool.length > 0 ? pool : signs).length) - 1
+                ];
+                state.lastEnvironmentalSign = chosen;
+                outcome.environmentalSign = chosen;
+                state.trailSign = {
+                    id: `sign-${test.stepId}`,
+                    stepId: test.stepId,
+                    zone: state.zone,
+                    sign: chosen,
+                    locationId: targetNode.id,
+                    position: { nodeId: targetNode.id }
+                };
+                outcome.trailSignId = state.trailSign.id;
+            } else if (event === 'point_of_interest') {
+                const percent = roll(state, 4) + 1;
+                const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));
+                const levelUps = applyXp(state.crew, xp);
+                outcome.discovery = { xp, percent, levelUps };
+                targetNode.featureNote = 'Landmark';
+            } else if (event === 'wild_encounter') {
+                assert(
+                    !state.encounter || ['cleared', 'fled', 'dead'].includes(state.encounter.status),
+                    'Cannot discover a new encounter while another is unresolved'
+                );
+                const spawned = spawnEncounter({
+                    state,
+                    zone: state.zone,
+                    encounterType: 'wild',
+                    siteAffinity: test.siteAffinity || 'ordinary',
+                    encounterId: `travel-${test.stepId}`
+                });
+                state.rngState = spawned.state.rngState;
+                state.encounter = spawned.encounter;
+                outcome.encounterId = state.encounter.id;
+                outcome.encounter = clone(state.encounter);
+            } else if (event === 'social_opportunity') {
+                const socialId = `sign-traveler-${test.stepId}`;
+                const social = resolveSocialSeed({ state, socialId });
+                state = social.state;
+                outcome.social = clone(social.seed);
+
+                const picked = roll(state, 2) === 1 ? pickZoneRumor(state, 'overland') : null;
+                if (picked) {
+                    const { template, delivery } = picked;
+                    const leadId = `rumor-${test.stepId}`;
+                    const { placeId, placeLabel } = createRumorLeadTarget(state, template, test.stepId);
+
+                    state.leads[leadId] = {
+                        id: leadId,
+                        kind: 'rumor',
+                        templateId: template.id,
+                        delivery,
+                        claim: template.claim,
+                        sourceId: socialId,
+                        targetType: 'place',
+                        targetId: placeId,
+                        status: 'known'
+                    };
+
+                    ensureWorldRecords(state);
+                    recordCrewKnowledge(state, {
+                        id: `knowledge-testimony-${leadId}`,
+                        kind: 'testimony',
+                        knowledgeType: 'testimony',
+                        certainty: 'unverified_claim',
+                        summary: template.claim,
+                        source: { id: socialId, type: 'traveler' },
+                        learnedAtLocationId: state.currentLocationId,
+                        learnedAtZone: state.zone
+                    });
+                    outcome.rumor = {
+                        id: leadId,
+                        claim: template.claim,
+                        targetId: placeId,
+                        targetLabel: placeLabel,
+                        delivery
+                    };
+                }
+            }
+        }
+
+        if (!alreadyExplored) {
+            const activeMsq = state.world?.zones?.[state.zone]?.msq;
+            if (activeMsq?.status === 'active' && Number(activeMsq.pendingBeatDelay || 0) > 0) {
+                activeMsq.pendingBeatDelay -= 1;
+            }
+        }
+
+        for (const arrivalQuest of questsForArrival(state, targetNode.id)) {
+            state = completeQuestArrivalGate(state, outcome, arrivalQuest.id);
+        }
+
+        state.travelSteps[test.stepId] = clone(outcome);
+        return { ok: true, created: true, ...outcome, state };
     }
 
     // Explicit UI movement takes precedence over automatic quest-return routing.
@@ -6302,15 +6642,8 @@ function resolveTravelStep(test) {
         if (picked) {
             const { template, delivery } = picked;
             const leadId = `rumor-${test.stepId}`;
-            const placeId = `place-z${state.zone}-${template.id}-${test.stepId}`;
+            const { placeId, placeLabel } = createRumorLeadTarget(state, template, test.stepId);
 
-            state.places[placeId] ||= {
-                id: placeId,
-                label: template.place,
-                zone: state.zone,
-                knownFrom: 'rumor',
-                visited: false
-            };
             state.leads[leadId] = {
                 id: leadId,
                 kind: 'rumor',
@@ -6338,7 +6671,7 @@ function resolveTravelStep(test) {
                 id: leadId,
                 claim: template.claim,
                 targetId: placeId,
-                targetLabel: template.place,
+                targetLabel: placeLabel,
                 delivery
             };
         }
@@ -6467,15 +6800,8 @@ function resolveTrailSignInvestigation(test) {
         if (picked) {
             const { template, delivery } = picked;
             const leadId = `rumor-${test.stepId}`;
-            const placeId = `place-z${state.zone}-${template.id}-${test.stepId}`;
+            const { placeId, placeLabel } = createRumorLeadTarget(state, template, test.stepId);
 
-            state.places[placeId] ||= {
-                id: placeId,
-                label: template.place,
-                zone: state.zone,
-                knownFrom: 'rumor',
-                visited: false
-            };
             state.leads[leadId] = {
                 id: leadId,
                 kind: 'rumor',
@@ -6503,7 +6829,7 @@ function resolveTrailSignInvestigation(test) {
                 id: leadId,
                 claim: template.claim,
                 targetId: placeId,
-                targetLabel: template.place,
+                targetLabel: placeLabel,
                 delivery
             };
         }
@@ -9357,7 +9683,84 @@ function resolveVendorAction(test) {
     return { ok: true, action: 'buy', item, purseBefore, purseAfter: state.crew.purse, state };
 }
 
+/*
+ * Reforges an owned Keystone Trinket (worn or in Bag Reserves) up to the
+ * current zone's Uncommon stat floor for 15 * targetStat silver. Marks the
+ * reforged trinket Bound so it cannot be flipped on Aether-Net.
+ */
+function resolveVendorReforge(test) {
+    assert(test.state && typeof test.state === 'object', 'Trinket reforge requires saved state');
+    const state = clone(test.state);
+    const settlement = freeZoneSettlement(state);
+    assert(settlement, 'Trinket reforging requires presence at a free settlement');
+
+    const targetStat = lootStatFromRarity(state.zone, 'uncommon');
+    const cost = targetStat * 15;
+    const purseBefore = int(state.crew.purse, 'crew purse');
+    assert(purseBefore >= cost, `Insufficient silver: reforging costs ${cost}s`);
+
+    let item = null;
+    if (test.location === 'worn') {
+        assert(['tansy', 'qtik'].includes(test.owner), 'Invalid trinket owner');
+        assert(typeof test.slot === 'string', 'Trinket slot is required');
+        item = state.crew.gear?.[test.owner]?.[test.slot] || null;
+    } else if (test.location === 'bag') {
+        int(test.index, 'bag index', 0);
+        item = state.inventory?.bagReserves?.[test.index] || null;
+    } else {
+        throw new Error('Trinket location must be worn or bag');
+    }
+
+    assert(item?.trinket?.id, 'Only Keystone Trinkets can be reforged');
+    const currentStat = Number(item.stat ?? item.rawStat ?? 0);
+    assert(
+        currentStat < targetStat,
+        `${item.name} is already at or above this region's reforge floor (Stat ${targetStat})`
+    );
+
+    const beforeStats = derived(state.crew);
+    state.crew.purse = purseBefore - cost;
+
+    item.rawStat = targetStat;
+    if (test.location === 'worn') item.stat = targetStat;
+    item.sellValue = targetStat * 2;
+    item.bound = true;
+    item.tradeStreamEligible = false;
+    item.bonus = lootBonus(item.owner, item.slot, item.variant, targetStat);
+    item.reforgedAtZone = state.zone;
+
+    if (test.location === 'worn') {
+        const afterStats = derived(state.crew);
+        state.crew.qtik.hp = Math.max(
+            0,
+            Math.min(afterStats.qtikMaxHp, state.crew.qtik.hp + afterStats.qtikMaxHp - beforeStats.qtikMaxHp)
+        );
+        state.crew.tansy.hp = Math.max(
+            0,
+            Math.min(afterStats.tansyMaxHp, state.crew.tansy.hp + afterStats.tansyMaxHp - beforeStats.tansyMaxHp)
+        );
+        state.crew.qtik.maxHp = afterStats.qtikMaxHp;
+        state.crew.qtik.def = afterStats.def;
+        state.crew.qtik.regen = afterStats.regen;
+        state.crew.tansy.maxHp = afterStats.tansyMaxHp;
+    }
+
+    return {
+        ok: true,
+        created: true,
+        action: 'reforge',
+        item: clone(item),
+        previousStat: currentStat,
+        targetStat,
+        cost,
+        purseBefore,
+        purseAfter: state.crew.purse,
+        state
+    };
+}
+
 function resolveCurrencyAction(test) {
+
     assert(test.state && typeof test.state === 'object', 'currency action requires state');
     const state = clone(test.state);
     state.crew ||= {};
@@ -11274,7 +11677,7 @@ function resolveSocialWorkOpportunity(test) {
         if (picked) {
             const { template, delivery } = picked;
             const leadId = `rumor-${settlement.id}-${contact.id}`;
-            const placeId = `place-z${state.zone}-${template.id}-${contact.id}`;
+            const { placeId, placeLabel } = createRumorLeadTarget(state, template, contact.id);
 
             contact.result = 'rumor';
             contact.pendingRumor = {
@@ -11282,10 +11685,11 @@ function resolveSocialWorkOpportunity(test) {
                 templateId: template.id,
                 delivery,
                 placeId,
-                placeLabel: template.place,
+                placeLabel,
                 claim: template.claim,
                 zone: state.zone
             };
+
             counter.pendingSocialId = contact.id;
 
             return {
@@ -11773,7 +12177,9 @@ function resolveBatch(args) {
                 case 'vendor':
                     result = test.action === 'commit'
                         ? resolveVendorTradeCommit(test)
-                        : resolveVendorAction(test);
+                        : test.action === 'reforge'
+                            ? resolveVendorReforge(test)
+                            : resolveVendorAction(test);
                     break;
                 case 'shadows':
                     result = resolveShadowDeckAction(test);
@@ -15074,6 +15480,8 @@ const aethermoorUi = createAethermoorUi({
     telegraphEffects,
     packTacticDefinition,
     findInstancePath,
+    findRegionPath,
+    regionNodeDisplayLabel,
     routeNodeId,
     shortestRoute,
     destinationCommand,

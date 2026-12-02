@@ -31,6 +31,7 @@ import {
     cosmeticStockName,
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
+    lootStatFromRarity,
     combatFoeLabel
 } from './core.js';
 import {
@@ -79,6 +80,7 @@ export function createAethermoorUi(api) {
         reportAethermoorError,
         ensureQuestJournal,
         freeZoneSettlement,
+        settlementRepDiscount,
         resolveVendorAction,
         resolveShadowDeckAction,
         normalizeEncounterPotionUses,
@@ -87,6 +89,8 @@ export function createAethermoorUi(api) {
         passiveAttackPenalty,
         packTacticDefinition,
         findInstancePath,
+        findRegionPath,
+        regionNodeDisplayLabel,
         shortestRoute,
         routeNodeId,
         destinationCommand,
@@ -248,6 +252,19 @@ export function createAethermoorUi(api) {
         void showNextAethermoorContractNotification();
     }
 
+    function questBadgeText(quest) {
+        if (!quest) return 'CONTRACT';
+        if (quest.isMsq === true) {
+            return (quest.msq?.isClimax || quest.msq?.phase === 'finale')
+                ? 'CLIMAX'
+                : `CH. ${quest.msq?.chapter || 1}`;
+        }
+        if (quest.inTown === true) return 'IN TOWN';
+        if (quest.contractType === 'site') return 'SITE DELVE';
+        if (quest.contractType === 'local') return 'LOCAL';
+        return quest.rank ? `RANK ${quest.rank}` : 'CONTRACT';
+    }
+
     function formatQuestStatus(quest) {
         if (!quest) {
             return 'No active quest offer.';
@@ -264,40 +281,53 @@ export function createAethermoorUi(api) {
             abducted: 'Abducted Person'
         };
 
+        const typeLabel = quest.isMsq === true
+            ? ((quest.msq?.isClimax || quest.msq?.phase === 'finale')
+                ? 'Main Story Climax'
+                : `Main Story · Chapter ${quest.msq?.chapter || 1}`)
+            : quest.inTown === true
+                ? 'In-Town Contract'
+                : quest.contractType === 'site'
+                    ? 'Site Contract (Multi-Room Delve)'
+                    : quest.contractType === 'local'
+                        ? 'Local Contract'
+                        : quest.rank
+                            ? `Rank ${quest.rank}`
+                            : 'Contract';
+
         const lines = [
             `Quest: ${quest.title}`,
             `Status: ${quest.status}`,
-            `Rank: ${quest.rank}`,
+            `Type: ${typeLabel}`,
             ...(variantLabels[quest.variant?.id]
                 ? [`Variant: ${variantLabels[quest.variant.id]}`]
                 : []),
-            `Gates: ${quest.gates}`,
+            ...(quest.gates > 1 ? [`Gates: ${quest.gates}`] : []),
             `Payout: ${quest.payout.xp} XP, ` +
                 `${quest.payout.silver} silver, ` +
                 `${quest.payout.repSteps} reputation step(s)`,
-            `Salvage: ${quest.salvage.name} ` +
-                `(${quest.salvage.rarity})`,
+            ...(quest.salvage?.name
+                ? [`Salvage: ${quest.salvage.name} (${quest.salvage.rarity})`]
+                : []),
             ''
         ];
 
         if (quest.status === 'offered') {
             lines.push(
-                'This quest has been offered but not accepted.',
-                `First objective: ${quest.currentGate?.objective || 'not established'}`
+                'This contract has been offered but not accepted.',
+                `Objective: ${quest.currentGate?.objective || 'not established'}`
             );
         } else if (quest.status === 'in_progress') {
             lines.push(
-                `Current gate: ${quest.currentGate?.step || 1}/` +
-                `${quest.currentGate?.total || quest.gates}`,
-                `Mode: ${quest.currentGate?.mode || 'not established'}`,
+                ...(quest.gates > 1
+                    ? [`Current gate: ${quest.currentGate?.step || 1}/${quest.currentGate?.total || quest.gates}`]
+                    : []),
                 `Objective: ${quest.currentGate?.objective || 'not established'}`,
-                `Terminal threat: ${
-                    quest.terminalThreat?.revealed
-                        ? quest.terminalThreat.resolved
-                            ? 'resolved'
-                            : 'revealed'
-                        : 'not revealed'
-                }`
+                ...(quest.instanceId
+                    ? ['Location: Hostile multi-room site marked on the regional map.']
+                    : quest.inTown === true
+                        ? ['Location: Inside the settlement (no travel required).']
+                        : [])
             );
         } else if (quest.status === 'abandoned') {
             lines.push(
@@ -691,7 +721,7 @@ export function createAethermoorUi(api) {
                 }),
                 el('b', {
                     className: 'aethermoor-contract-popup-rank',
-                    text: complete ? `RANK ${quest.rank}` : `GATE ${notice.gate.step}/${quest.gates}`
+                    text: complete ? questBadgeText(quest) : `GATE ${notice.gate.step}/${quest.gates}`
                 })
             ),
             el('div', {
@@ -789,7 +819,7 @@ export function createAethermoorUi(api) {
             }
         }
 
-        const bonusText = formatSalvageBonuses(quest.salvage);
+        const bonusText = quest.salvage ? formatSalvageBonuses(quest.salvage) : '';
         const popup = el('section', {
             id: 'aethermoor_contract_popup',
             className: 'aethermoor-contract-popup',
@@ -805,16 +835,14 @@ export function createAethermoorUi(api) {
                 el('span', {
                     className: 'aethermoor-contract-popup-rank',
                     style: isMsq ? { color: '#c084fc' } : null,
-                    text: isMsq
-                        ? `${(quest.msq?.isClimax || quest.msq?.phase === 'finale') ? 'FINALE' : `CH. ${quest.msq?.chapter || 1}`} · RANK ${quest.rank}`
-                        : `RANK ${quest.rank}`
+                    text: questBadgeText(quest)
                 })
             ),
             el('div', { className: 'aethermoor-contract-popup-title', text: quest.title }),
             el('div', { text: quest.pitch || '' }),
             el('div', {
                 style: { marginTop: '6px' },
-                text: `First objective: ${quest.currentGate?.objective || 'Not recorded'}`
+                text: `Objective: ${quest.currentGate?.objective || 'Not recorded'}`
             }),
             el('div', { className: 'aethermoor-contract-popup-rewards' },
                 el('b', { style: { color: '#4ade80' }, text: `${quest.payout.xp} XP` }),
@@ -823,15 +851,17 @@ export function createAethermoorUi(api) {
                 ' | ',
                 el('b', { style: { color: '#38bdf8' }, text: `${quest.payout.repSteps} reputation step(s)` })
             ),
-            el('div', { className: 'aethermoor-contract-popup-salvage' },
-                'System salvage: ',
-                el('b', {
-                    style: { color: quest.salvage.rarityColor || '#d0d7de' },
-                    text: formatGearLabel(quest.salvage)
-                }),
-                bonusText ? ` — ${bonusText}` : ''
-            ),
-            el('div', { className: 'aethermoor-contract-popup-actions' }, accept, decline, later)
+            quest.salvage?.name
+                ? el('div', { className: 'aethermoor-contract-popup-salvage' },
+                    'System salvage: ',
+                    el('b', {
+                        style: { color: quest.salvage.rarityColor || '#d0d7de' },
+                        text: formatGearLabel(quest.salvage)
+                    }),
+                    bonusText ? ` — ${bonusText}` : ''
+                )
+                : null,
+            el('div', { className: 'aethermoor-contract-popup-actions' }, accept, decl1n3, later)
         );
 
         document.body.appendChild(popup);
@@ -1151,8 +1181,9 @@ export function createAethermoorUi(api) {
             const isMsq = quest.isMsq === true;
             const gateStep = quest.currentGate?.step || 1;
             const prefix = isMsq ? 'MAIN STORY' : 'IN PROGRESS';
+            const gateSuffix = quest.gates > 1 ? ` (${gateStep}/${quest.gates})` : '';
             const { drawer, body } = makeQuestDrawer(
-                `${prefix} · ${quest.title} (${gateStep}/${quest.gates})`,
+                `${prefix} · ${quest.title}${gateSuffix}`,
                 formatQuestStatus(quest),
                 { isMsq, open: true }
             );
@@ -1170,7 +1201,28 @@ export function createAethermoorUi(api) {
                 }));
             }
 
+            const linkedSite = quest.instanceId ? state.instances?.[quest.instanceId] : null;
+            const atLinkedSiteEntrance = Boolean(
+                linkedSite &&
+                linkedSite.status !== 'exhausted' &&
+                state.currentLocationId === linkedSite.entranceId &&
+                !state.currentJourney &&
+                !state.activeInstanceId &&
+                !['active', 'spotted'].includes(state.encounter?.status)
+            );
+
+            if (atLinkedSiteEntrance) {
+                primaryRow.appendChild(
+                    makeAethermoorAction(
+                        `Enter ${linkedSite.label}`,
+                        'world',
+                        () => copyAethermoorCommand(instanceCommand(linkedSite.id, 'enter'))
+                    )
+                );
+            }
+
             const canRevealTerminal =
+                !quest.instanceId &&
                 quest.currentGate?.mode === 'combat_twist_showdown' &&
                 quest.terminalThreat?.resolved !== true &&
                 quest.destinationId === state.currentLocationId &&
@@ -1714,8 +1766,11 @@ export function createAethermoorUi(api) {
         const rumorSummaries = {
             travelogue_flub_benign_oddity: 'This rumor concluded as a mistaken claim or benign oddity.',
             already_cleared_by_other_immortals: 'Others had already cleared the subject of this rumor.',
+            hidden_cache: 'Following this rumor uncovered a hidden stash of goods.',
+            hidden_instance: 'Following this rumor uncovered a concealed one-time delve site.',
             genuine_unclaimed_quest_or_dungeon_hook: 'Following this rumor revealed a genuine opportunity.'
         };
+
         const typeLabels = { testimony: 'Testimony', observation: 'Observation', confirmed_fact: 'Confirmed fact' };
         const certaintyLabels = { unverified_claim: 'Unverified claim', engine_established: 'Established result' };
 
@@ -1812,17 +1867,21 @@ export function createAethermoorUi(api) {
 
     async function openAethermoorShopWindow() {
         const { state, settlement } = await readFreeSettlementState('the shop');
+        const discount = settlementRepDiscount(state, settlement);
         const stock = resolveVendorAction({ action: 'stock', zone: state.zone, state });
         const selectedBuys = new Map();
         const selectedSales = new Map();
         const buyButtons = [];
         const saleButtons = [];
+        const repNote = discount.smithPct > 0
+            ? ` · ${discount.tier} (−${discount.smithPct}% Blacksmith & Reforge)`
+            : '';
 
         const { panel, header, close, columns, ledger } = createShopShell({
             id: 'aethermoor_shop_window',
             ariaLabel: `Trade at ${settlement.label}`,
             titleText: `System Log // Trade · ${settlement.label}`,
-            summaryText: `${zoneDisplayName(state, state.zone)} (z${state.zone}) · Purse: ${state.crew.purse}s\nSelect items to buy or sell, then click Confirm.`,
+            summaryText: `${zoneDisplayName(state, state.zone)} (z${state.zone}) · Purse: ${state.crew.purse}s${repNote}\nSelect items to buy or sell, then click Confirm.`,
             onConfirm: async (confirm, win) => {
                 if (!selectedBuys.size && !selectedSales.size) {
                     toastr.warning('Select at least one item first.', 'Aethermoor');
@@ -1980,7 +2039,7 @@ export function createAethermoorUi(api) {
         }
 
         const reforgeTargetStat = lootStatFromRarity(state.zone, 'uncommon');
-        const reforgeCost = reforgeTargetStat * 15;
+        const reforgeCost = Math.floor(reforgeTargetStat * 15 * (100 - discount.smithPct) / 100);
         const ownedTrinkets = [];
         for (const [owner, slot] of [['tansy', 'neck'], ['qtik', 'amulet']]) {
             const worn = state.crew.gear?.[owner]?.[slot];
@@ -2084,19 +2143,25 @@ export function createAethermoorUi(api) {
 
     async function openAethermoorHerbalistWindow() {
         const { state, settlement } = await readFreeSettlementState('the herbalist');
+        const discount = settlementRepDiscount(state, settlement);
+        const buyPriceFor = def => Math.floor(def.buyPrice * (100 - discount.herbalistPct) / 100);
         const stock = herbalistStock(state.zone).map(item => ({
             ...item,
+            buyPrice: buyPriceFor(item),
             name: cosmeticStockName(state, potionCosmeticStockKey(item.id), item.name)
         }));
         const quantities = new Map();
         const controls = [];
+        const repNote = discount.herbalistPct > 0
+            ? ` · ${discount.tier} (−${discount.herbalistPct}% purchases)`
+            : '';
 
         const { panel, header, close, columns, ledger } = createShopShell({
             id: 'aethermoor_herbalist_window',
             extraClass: 'aethermoor-herbalist-window',
             ariaLabel: 'Herbalist trade',
             titleText: `System Log // Herbalist · ${settlement.label}`,
-            summaryText: `Purse: ${state.crew.purse}s\nChoose quantities, then click Confirm.`,
+            summaryText: `Purse: ${state.crew.purse}s${repNote}\nChoose quantities, then click Confirm.`,
             onConfirm: async (confirm, win) => {
                 const choices = [...quantities].map(([key, quantity]) => {
                     const [side, id] = key.split(':');
@@ -2134,7 +2199,7 @@ export function createAethermoorUi(api) {
             for (const [key, qty] of quantities) {
                 const [side, id] = key.split(':');
                 const item = consumableDefinition(id);
-                if (side === 'buy') cost += item.buyPrice * qty;
+                if (side === 'buy') cost += buyPriceFor(item) * qty;
                 else proceeds += item.sellPrice * qty;
             }
             const remaining = state.crew.purse + proceeds - cost;
@@ -2204,6 +2269,7 @@ export function createAethermoorUi(api) {
 
     async function openAethermoorInnWindow() {
         const { state, settlement } = await readFreeSettlementState('inn services');
+        const discount = settlementRepDiscount(state, settlement);
         const displayServices = INN_SERVICES.map(s => ({
             ...s,
             displayName: cosmeticStockName(state, `inn:${s.id}`, s.label)
@@ -2212,6 +2278,9 @@ export function createAethermoorUi(api) {
         const serviceById = id => displayServices.find(s => s.id === id);
         const roomIds = ['common_room', 'private_room', 'luxurious_room'];
         const controls = [];
+        const repNote = discount.innFlatOff > 0
+            ? ` · ${discount.tier} (−${discount.innFlatOff}s on bills of 3s+)`
+            : '';
 
         const { panel, header, close, columns, ledger } = createShopShell({
             id: 'aethermoor_inn_window',
@@ -2219,14 +2288,16 @@ export function createAethermoorUi(api) {
             ariaLabel: 'Inn services',
             titleText: `System Log // Inn Services · ${settlement.label}`,
             confirmText: 'Queue',
-            summaryText: `Purse: ${state.crew.purse}s\nMeals are expenses only. Renting a room restores full HP after at least a 2-hour nap or overnight rest.\nChoose services, then click Queue to apply on your next message.`,
+            summaryText: `Purse: ${state.crew.purse}s${repNote}\nMeals are expenses only. Renting a room restores full HP after at least a 2-hour nap or overnight rest.\nChoose services, then click Queue to apply on your next message.`,
             onConfirm: (_confirm, win) => {
                 const choices = [...quantities].map(([id, quantity]) => ({ id, quantity }));
                 if (choices.length === 0) {
                     toastr.warning('Select at least one service first.', 'Aethermoor');
                     return;
                 }
-                const cost = choices.reduce((sum, c) => sum + (serviceById(c.id)?.price || 0) * c.quantity, 0);
+                const rawCost = choices.reduce((sum, c) => sum + (serviceById(c.id)?.price || 0) * c.quantity, 0);
+                const off = rawCost >= 3 ? discount.innFlatOff : 0;
+                const cost = rawCost - off;
                 const hasRoom = choices.some(c => roomIds.includes(c.id));
                 queueAethermoorInnOrder(choices, `Inn Services (−${cost}s${hasRoom ? ' · Full HP rest)' : ')'}`);
                 win.remove();
@@ -2234,11 +2305,12 @@ export function createAethermoorUi(api) {
         });
 
         function refresh() {
-            const cost = INN_SERVICES.reduce((sum, s) => sum + s.price * (quantities.get(s.id) || 0), 0);
+            const rawCost = INN_SERVICES.reduce((sum, s) => sum + s.price * (quantities.get(s.id) || 0), 0);
+            const off = rawCost >= 3 ? discount.innFlatOff : 0;
+            const cost = rawCost - off;
             const remaining = state.crew.purse - cost;
-            ledger.textContent = `Services −${cost}s · Projected purse: ${remaining}s\nClick Queue to apply on your next roleplay message.`;
+            ledger.textContent = `Services −${cost}s${off > 0 ? ` (−${off}s standing discount)` : ''} · Projected purse: ${remaining}s\nClick Queue to apply on your next roleplay message.`;
             ledger.style.color = remaining < 0 ? '#f87171' : '#ffd166';
-
             const selectedRoom = roomIds.find(id => (quantities.get(id) || 0) > 0);
             for (const c of controls) {
                 const { service } = c;
@@ -3189,10 +3261,18 @@ export function createAethermoorUi(api) {
             return;
         }
 
+        const discount = settlementRepDiscount(state, settlement);
+        const perks = [];
+        if (discount.herbalistPct > 0) perks.push(`−${discount.herbalistPct}% Herbalist`);
+        if (discount.innFlatOff > 0) perks.push(`−${discount.innFlatOff}s Inn (3s+)`);
+        if (discount.smithPct > 0) perks.push(`−${discount.smithPct}% Blacksmith & Reforge`);
+
         host.appendChild(
             makeAethermoorSection(
                 `SHOPS · ${settlement.label}`,
-                `Purse: ${state.crew.purse}s\nOpening a shop is read-only. Clicking Confirm completes the exchange immediately.`,
+                `Purse: ${state.crew.purse}s · Standing: ${discount.tier}` +
+                    (perks.length > 0 ? ` (${perks.join(', ')})` : '') +
+                    '\nOpening a shop is read-only. Clicking Confirm completes the exchange immediately.',
                 'world'
             )
         );
@@ -3230,7 +3310,12 @@ export function createAethermoorUi(api) {
 
     function achievementProgressText(state, ach) {
         const stats = state.stats || {};
-        const completedQuests = ensureQuestJournal(state).completed?.length || 0;
+        const completedList = ensureQuestJournal(state).completed || [];
+        const completedQuests = completedList.length;
+        const completedSiteContracts = completedList.filter(
+            q => q?.contractType === 'site' || q?.rank === 'D'
+        ).length;
+
         const investigatedRumors = Object.values(state.leads || {}).filter(
             lead => lead?.kind === 'rumor' && lead.status === 'investigated' && lead.testOnly !== true
         ).length;
@@ -3277,6 +3362,7 @@ export function createAethermoorUi(api) {
             rumor_10: [investigatedRumors, 10],
             rumor_50: [investigatedRumors, 50],
             rumor_100: [investigatedRumors, 100],
+            rank_c: [completedSiteContracts, 3],
             quest_5: [completedQuests, 5],
             quest_20: [completedQuests, 20],
             full_kit_tansy: [tansyWorn.length, TANSY_SLOTS.length],

@@ -275,10 +275,23 @@ export function rollTrinketFromState(
     sourceId = null
 ) {
     assert(ZONES[zone], `Unknown trinket zone: ${zone}`);
-    const owner = roll(state, 2) === 1 ? 'tansy' : 'qtik';
-    const slot = owner === 'tansy' ? 'neck' : 'amulet';
-    const pool = KEYSTONE_TRINKETS[owner];
-    const def = pool[roll(state, pool.length) - 1];
+
+    const ownedIds = new Set([
+        ...(state.stats?.equippedTrinketIds || []),
+        state.crew?.gear?.tansy?.neck?.trinket?.id,
+        state.crew?.gear?.qtik?.amulet?.trinket?.id,
+        ...(state.inventory?.bagReserves || []).map(item => item?.trinket?.id),
+        ...(state.inventory?.activeTradeListings || []).map(item => item?.trinket?.id)
+    ].filter(Boolean));
+
+    const allCandidates = [
+        ...KEYSTONE_TRINKETS.tansy.map(def => ({ owner: 'tansy', slot: 'neck', def })),
+        ...KEYSTONE_TRINKETS.qtik.map(def => ({ owner: 'qtik', slot: 'amulet', def }))
+    ];
+    const unowned = allCandidates.filter(entry => !ownedIds.has(entry.def.id));
+    const pool = unowned.length > 0 ? unowned : allCandidates;
+    const { owner, slot, def } = pool[roll(state, pool.length) - 1];
+
     const variant = owner === 'tansy'
         ? (roll(state, 2) === 1 ? 'luck' : 'vitality')
         : (roll(state, 2) === 1 ? 'bulwark' : 'vitality');

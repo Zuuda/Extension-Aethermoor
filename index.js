@@ -73,6 +73,7 @@ import {
     TRADE_MARKET_LABELS,
     tradeSettleNarrationPacket,
     tradeListingNarrationPacket,
+    chestLootNarrationLines,
     instanceChestNarrationPacket,
     instanceNarrationPacket,
     travelNarrationPacket,
@@ -698,11 +699,286 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
+    if (ensureRegionalMap(state, state.zone)) {
+        changed = true;
+    }
+
     if (ensureKnownInstance(state)) {
         changed = true;
     }
 
     return changed;
+}
+
+const REGION_DIRECTION_VECTORS = {
+    East:      { dx: 1,  dy: 0  },
+    Northeast: { dx: 1,  dy: -1 },
+    North:     { dx: 0,  dy: -1 },
+    Northwest: { dx: -1, dy: -1 },
+    West:      { dx: -1, dy: 0  }
+};
+
+const REGION_POCKET_LABELS = [
+    'Off-Road Hollow',
+    'Back-Country Spur',
+    'Overgrown Rise',
+    'Side Clearing',
+    'Quiet Ridge',
+    'Sheltered Pocket'
+];
+
+/*
+ * Builds a deterministic 11–13 node regional overland graph for a zone
+ * using worldHash (zero combat RNG consumed). The settlement sits at (0,0),
+ * 3 onward branches radiate toward the 3 Onward Crossroads border exits,
+ * and 3–4 off-road pockets sprout orthogonally (guaranteed zero crossings).
+ */
+function ensureRegionalMap(state, zone = state.zone) {
+    const zoneRecord = state.world?.zones?.[zone];
+    if (!zoneRecord) return false;
+    if (zoneRecord.regionMap?.nodes && Object.keys(zoneRecord.regionMap.nodes).length > 0) {
+        return false;
+    }
+
+    ensureOnwardOptions(state, zone);
+    const settlement = savedPrimarySettlement(state, zone);
+    const options = Array.isArray(zoneRecord.onwardOptions) ? zoneRecord.onwardOptions : [];
+    const seed = `${state.world.seed}:region-map:${zone}`;
+
+    const nodes = {};
+    const usedCoords = new Set();
+    const coordKey = (x, y) => `${x},${y}`;
+
+    function addNode(node) {
+        nodes[node.id] = node;
+        usedCoords.add(coordKey(node.x, node.y));
+        state.places ||= {};
+        state.places[node.id] ||= {
+            id: node.id,
+            label: node.label,
+            zone,
+            kind: node.kind === 'settlement'
+                ? 'settlement'
+                : node.kind === 'border'
+                    ? 'region_border'
+                    : 'region_wild',
+            ...(node.kind === 'settlement' ? { settlementId: settlement.id } : {}),
+            visited: Boolean(node.explored)
+        };
+    }
+
+    function linkNodes(aId, bId) {
+        if (!nodes[aId].exits.includes(bId)) nodes[aId].exits.push(bId);
+        if (!nodes[bId].exits.includes(aId)) nodes[bId].exits.push(aId);
+    }
+
+    addNode({
+        id: settlement.locationId,
+        x: 0,
+        y: 0,
+        kind: 'settlement',
+        label: settlement.label,
+        exits: [],
+        explored: true,
+        instanceId: null,
+        onwardOptionId: null,
+        featureNote: null
+    });
+
+    let seq = 1;
+    const midBranchIds = [];
+    let branchNodeCount = 0;
+
+    options.forEach((option, branchIdx) => {
+        const vec = REGION_DIRECTION_VECTORS[option.direction] || { dx: 1, dy: 0 };
+        const length = 2 + (worldHash(`${seed}:branch-len:${branchIdx}`) % 2); // 2 or 3
+        let prevId = settlement.locationId;
+        let cx = 0;
+        let cy = 0;
+
+        for (let step = 1; step <= length; step++) {
+            cx += vec.dx;
+            cy += vec.dy;
+            if (usedCoords.has(coordKey(cx, cy))) break;
+
+            const isBorder = step === length;
+            const nodeId = `region-z${zone}-n${seq++}`;
+            const label = isBorder
+                ? `${option.direction} Border`
+                : step === 1
+                    ? `${option.direction} Road`
+                    : `Outer ${option.direction} Road`;
+
+            addNode({
+                id: nodeId,
+                x: cx,
+                y: cy,
+                kind: isBorder ? 'border' : 'wild',
+                label,
+                exits: [],
+                explored: false,
+                instanceId: null,
+                onwardOptionId: isBorder ? option.id : null,
+                featureNote: null
+            });
+            linkNodes(prevId, nodeId);
+            if (!isBorder) midBranchIds.push(nodeId);
+            prevId = nodeId;
+            branchNodeCount++;
+        }
+    });
+
+    // Sprout 3–4 orthogonal dead-end pockets so total nodes land cleanly at 11–13.
+    const targetTotal = Math.max(11, Math.min(13, 1 + branchNodeCount + 3));
+    const pocketTarget = Math.max(3, targetTotal - (1 + branchNodeCount));
+    const orthoDirs = [
+        { dx: 0, dy: 1 },
+        { dx: -1, dy: 0 },
+        { dx: 1, dy: 0 },
+        { dx: 0, dy: -1 }
+    ];
+    const pocketIds = [];
+    const candidateParents = [settlement.locationId, ...midBranchIds];
+
+    for (let attempt = 0; attempt < 32 && pocketIds.length < pocketTarget; attempt++) {
+        const parentId = candidateParents[
+            worldHash(`${seed}:pocket-parent:${attempt}`) % candidateParents.length
+        ];
+        const parent = nodes[parentId];
+        if (!parent) continue;
+
+        const dirShift = worldHash(`${seed}:pocket-dir:${attempt}`) % orthoDirs.length;
+        for (let d = 0; d < orthoDirs.length; d++) {
+            const dir = orthoDirs[(dirShift + d) % orthoDirs.length];
+            const nx = parent.x + dir.dx;
+            const ny = parent.y + dir.dy;
+            if (usedCoords.has(coordKey(nx, ny))) continue;
+
+            const nodeId = `region-z${zone}-n${seq++}`;
+            const label = REGION_POCKET_LABELS[
+                (pocketIds.length + worldHash(`${seed}:pocket-lbl:${attempt}`)) %
+                REGION_POCKET_LABELS.length
+            ];
+            addNode({
+                id: nodeId,
+                x: nx,
+                y: ny,
+                kind: 'wild',
+                label,
+                exits: [],
+                explored: false,
+                instanceId: null,
+                onwardOptionId: null,
+                featureNote: null
+            });
+            linkNodes(parentId, nodeId);
+            pocketIds.push(nodeId);
+            break;
+        }
+    }
+
+    const knownInstancePool = pocketIds.length > 0 ? pocketIds : midBranchIds;
+    const knownInstanceNodeId = knownInstancePool.length > 0
+        ? knownInstancePool[worldHash(`${seed}:known-instance-node`) % knownInstancePool.length]
+        : null;
+
+    zoneRecord.regionMap = {
+        zone,
+        hubId: settlement.locationId,
+        knownInstanceNodeId,
+        nodes
+    };
+
+    return true;
+}
+
+function regionNodeDisplayLabel(state, regionMap, nodeId) {
+    const node = regionMap?.nodes?.[nodeId];
+    if (!node) return state.places?.[nodeId]?.label || nodeId;
+
+    if (node.kind === 'settlement') {
+        const settlement = Object.values(state.world?.settlements || {}).find(
+            entry => entry.locationId === nodeId
+        );
+        return settlement?.label || node.label;
+    }
+
+    if (node.instanceId && state.instances?.[node.instanceId]?.label) {
+        return state.instances[node.instanceId].label;
+    }
+
+    if (node.kind === 'border' && node.onwardOptionId) {
+        const zoneRecord = state.world?.zones?.[regionMap.zone];
+        const opt = (zoneRecord?.onwardOptions || []).find(
+            entry => entry.id === node.onwardOptionId
+        );
+        if (opt) {
+            const named = opt.regionName || opt.settlementName || opt.flavorLabel;
+            return `${opt.direction} Border (${named})`;
+        }
+    }
+
+    return state.places?.[nodeId]?.label || node.label;
+}
+
+/*
+ * Shortest safe path on a zone's regional overland map.
+ * Intermediate nodes must already be explored; the destination itself
+ * may be explored (fast retrace) or unexplored (frontier step).
+ */
+function findRegionPath(regionMap, fromNodeId, targetNodeId) {
+    if (!regionMap?.nodes || !fromNodeId || !targetNodeId) return null;
+    if (fromNodeId === targetNodeId) return null;
+
+    const start = regionMap.nodes[fromNodeId];
+    const goal = regionMap.nodes[targetNodeId];
+    if (!start || !goal) return null;
+
+    const queue = [[fromNodeId]];
+    const seen = new Set([fromNodeId]);
+
+    while (queue.length > 0) {
+        const path = queue.shift();
+        const currentId = path[path.length - 1];
+        const current = regionMap.nodes[currentId];
+
+        for (const nextId of current?.exits || []) {
+            if (seen.has(nextId)) continue;
+            const next = regionMap.nodes[nextId];
+            if (!next) continue;
+
+            seen.add(nextId);
+            const nextPath = [...path, nextId];
+            if (nextId === targetNodeId) return nextPath;
+
+            if (next.explored) {
+                queue.push(nextPath);
+            }
+        }
+    }
+
+    return null;
+}
+
+function pickRumorTargetNode(state, zone = state.zone) {
+    const regionMap = state.world?.zones?.[zone]?.regionMap;
+    if (!regionMap?.nodes) return null;
+
+    const busyRumors = new Set(
+        Object.values(state.leads || {})
+            .filter(lead => lead?.kind === 'rumor' && lead.status === 'known' && lead.targetType === 'place')
+            .map(lead => lead.targetId)
+    );
+    const eligible = Object.values(regionMap.nodes).filter(node =>
+        node.kind === 'wild' &&
+        !node.instanceId &&
+        !busyRumors.has(node.id)
+    );
+    const unexplored = eligible.filter(node => !node.explored);
+    const pool = unexplored.length > 0 ? unexplored : eligible;
+    if (pool.length === 0) return null;
+
+    return pool[roll(state, pool.length) - 1];
 }
 
 /*
@@ -726,7 +1002,12 @@ function ensureKnownInstance(state) {
 
     const zone = state.zone;
     const id = `instance-z${zone}-known`;
-    const entranceId = `${id}-entrance`;
+    const regionMap = state.world?.zones?.[zone]?.regionMap || null;
+    const mapAnchorId =
+        regionMap?.knownInstanceNodeId && regionMap.nodes?.[regionMap.knownInstanceNodeId]
+            ? regionMap.knownInstanceNodeId
+            : null;
+    const entranceId = state.instances[id]?.entranceId || mapAnchorId || `${id}-entrance`;
     const anchor = savedPrimarySettlement(state, zone);
     const label = cosmeticStockName(
         state,
@@ -896,9 +1177,18 @@ function ensureKnownInstance(state) {
             visited: false
         };
         changed = true;
+    } else if (state.places[entranceId].instanceId !== id) {
+        state.places[entranceId].instanceId = id;
+        state.places[entranceId].label = label;
+        changed = true;
     }
 
-    if (!state.routeEdges.some(edge =>
+    if (mapAnchorId && regionMap.nodes[mapAnchorId].instanceId !== id) {
+        regionMap.nodes[mapAnchorId].instanceId = id;
+        changed = true;
+    }
+
+    if (!mapAnchorId && !state.routeEdges.some(edge =>
         (edge.fromId === anchor.locationId &&
             edge.toId === entranceId) ||
         (edge.fromId === entranceId &&
@@ -923,13 +1213,17 @@ function ensureKnownInstance(state) {
  * Shorter and punchier than the zone's Known Site (3–5 rooms), splitting
  * 50/50 between an Elite Lair and a Chest Vault (no Elite).
  */
-function createHiddenInstance(state, zone, stepId) {
+function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {}) {
     state.instances ||= {};
     state.places ||= {};
     state.routeEdges ||= [];
 
     const id = `instance-z${zone}-hidden-${stepId}`;
-    const entranceId = `${id}-entrance`;
+    const regionMap = state.world?.zones?.[zone]?.regionMap || null;
+    const mapNode = anchorNodeId && regionMap?.nodes?.[anchorNodeId]
+        ? regionMap.nodes[anchorNodeId]
+        : null;
+    const entranceId = mapNode ? mapNode.id : `${id}-entrance`;
     const anchor = savedPrimarySettlement(state, zone);
     const label = `Hidden site, Zone ${zone}`;
 
@@ -1093,23 +1387,37 @@ function createHiddenInstance(state, zone, stepId) {
 
     state.instances[id] = instance;
 
-    state.places[entranceId] = {
-        id: entranceId,
-        label,
-        zone,
-        kind: 'instance_entrance',
-        instanceId: id,
-        visited: false
-    };
+    if (mapNode) {
+        mapNode.instanceId = id;
+        mapNode.featureNote = 'Hidden Site';
+        state.places[entranceId] = {
+            ...(state.places[entranceId] || {}),
+            id: entranceId,
+            label,
+            zone,
+            kind: 'instance_entrance',
+            instanceId: id,
+            visited: true
+        };
+    } else {
+        state.places[entranceId] = {
+            id: entranceId,
+            label,
+            zone,
+            kind: 'instance_entrance',
+            instanceId: id,
+            visited: false
+        };
 
-    state.routeEdges.push({
-        fromId: anchor.locationId,
-        toId: entranceId,
-        length: 2,
-        kind: 'hidden_instance_access',
-        fromZone: zone,
-        toZone: zone
-    });
+        state.routeEdges.push({
+            fromId: anchor.locationId,
+            toId: entranceId,
+            length: 2,
+            kind: 'hidden_instance_access',
+            fromZone: zone,
+            toZone: zone
+        });
+    }
 
     return instance;
 }
@@ -1501,6 +1809,10 @@ function evaluateAethermoorAchievements(
     const allInstances = Object.values(afterState.instances || {});
     const exhaustedInstances = allInstances.filter(i => i?.status === 'exhausted').length;
     const hiddenInstances = allInstances.filter(i => i?.kind === 'hidden').length;
+    const completedRegionMaps = Object.values(afterState.world?.zones || {}).filter(zoneRec => {
+        const mapNodes = Object.values(zoneRec?.regionMap?.nodes || {});
+        return mapNodes.length > 0 && mapNodes.every(node => node.explored === true);
+    }).length;
 
     const repTiers = new Set(
         Object.values(afterState.reputation || {}).map(r => r?.tier)
@@ -1567,6 +1879,9 @@ function evaluateAethermoorAchievements(
         instance_100: stats.enteredInstanceIds.length >= 100,
         site_cleared: exhaustedInstances >= 1,
         off_the_charts: hiddenInstances >= 1,
+        cartographer_1: completedRegionMaps >= 1,
+        cartographer_3: completedRegionMaps >= 3,
+        cartographer_5: completedRegionMaps >= 5,
         rumor_1: investigatedRumors >= 1,
         rumor_10: investigatedRumors >= 10,
         rumor_50: investigatedRumors >= 50,

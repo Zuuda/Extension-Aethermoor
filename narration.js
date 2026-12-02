@@ -1175,15 +1175,16 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
 
 export function questOfferNarrationPacket(quest, state = null) {
     const sourceText =
-        quest.seed?.channel === 'instance'
-            ? 'Examining the ruin clue revealed an old Pre-Calamity lead (no living town sponsor).'
-            : {
-                rumor: 'Following the rumor revealed a local concern.',
-                pack_drop: 'Following the pack breadcrumb revealed a lead.',
-                social: 'A local concern was discovered.',
-                debug_test: 'A test trigger created this offer.'
-            }[quest.seed?.source] ||
-              'A local concern has been established.';
+        quest.seed?.source === 'pack_drop'
+            ? 'Clearing the pack triggered a System-dropped Pre-Calamity lead (no living town sponsor).'
+            : quest.seed?.channel === 'instance'
+                ? 'Examining the ruin clue revealed an old Pre-Calamity lead (no living town sponsor).'
+                : {
+                    rumor: 'Following the rumor revealed a local concern.',
+                    social: 'A local concern was discovered.',
+                    debug_test: 'A test trigger created this offer.'
+                }[quest.seed?.source] ||
+                  'A local concern has been established.';
 
     return [
         '**QUEST OFFERED!**',
@@ -1744,22 +1745,18 @@ export function combatNarrationPacket(result, actions) {
             );
         }
 
-        if (
-            result.rewards.packDrop?.result ===
-            'diegetic_quest_breadcrumb'
+         if (
+            result.rewards.packDrop?.result === 'system_quest_drop' &&
+            result.rewards.packDrop.quest
         ) {
             lines.push(
-                'The cleared pack left a visible quest breadcrumb.',
-                `Breadcrumb reference: ${
-                    result.rewards.packDrop.breadcrumbId
-                }.`,
-                'Give it a modest, setting-fitting physical form. ' +
-                    'Do not invent its eventual quest, sponsor, objective, ' +
-                    'destination, or reward.',
-                'Finding it is not the decision to pursue it. Leave ' +
-                    'that choice to the protagonists.'
+                questOfferNarrationPacket(
+                    result.rewards.packDrop.quest,
+                    result.state || null
+                )
             );
         }
+
         lines.push(
             ...xpProgressNarrationLines(
                 result.state?.crew,
@@ -1834,7 +1831,7 @@ export function combatNarrationPacket(result, actions) {
     return lines.join('\n');
 }
 
-export function combatRecapPrompt(receipt) {
+export function combatRecapPrompt(receipt, state = null) {
     const lines = [
         'Please narrate the completed fight as a concise, cinematic scene.',
         'Use only the actions and events listed below. Do not add attacks, injuries, enemy behavior, decisions, or outcomes.',
@@ -1873,22 +1870,12 @@ export function combatRecapPrompt(receipt) {
     }
 
     if (
-        receipt.packDrop?.result ===
-        'diegetic_quest_breadcrumb'
+        receipt.packDrop?.result === 'system_quest_drop' &&
+        receipt.packDrop.quest
     ) {
-        if (receipt.packDrop.breadcrumbId) {
-            lines.push(
-                'The cleared pack left a visible quest breadcrumb.',
-                `Breadcrumb reference: ${receipt.packDrop.breadcrumbId}.`,
-                'Give it a modest, setting-fitting physical form. ' +
-                    'Do not invent its eventual quest, sponsor, objective, ' +
-                    'destination, or reward.',
-                'Finding it is not the decision to pursue it. Leave ' +
-                    'that choice to the protagonists.'
-            );
-        } else {
-            lines.push('A quest breadcrumb was found.');
-        }
+        lines.push(
+            questOfferNarrationPacket(receipt.packDrop.quest, state)
+        );
     }
 
     if (receipt.xpProgress) {

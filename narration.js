@@ -1,5 +1,10 @@
 // This is the start of narration.js
 import {
+    INSTANCE_ARCHETYPES,
+    ZONE_SPINE_AXES
+} from './data.js';
+import {
+    worldChoice,
     nextXp,
     zoneDisplayName,
     SHADOW_TYPE_LABELS,
@@ -1035,13 +1040,19 @@ export function discoveryNarrationPacket(encounter, state = null) {
     const regionLabel = state
         ? zoneDisplayName(state, encounter.zone)
         : 'the current region';
+    const instanceArchetype = encounter.instanceId
+        ? INSTANCE_ARCHETYPES[state?.instances?.[encounter.instanceId]?.archetypeId] || null
+        : null;
+    const ecologyLine = instanceArchetype
+        ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Never frame combat encounters as peaceful wildlife protecting young or ordinary bystanders going about their lives.`
+        : 'Threat ecology: For wilderness encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local faction tension explicitly calls for humanoids. Never frame combat encounters as peaceful wildlife protecting young or ordinary bystanders going about their lives.';
 
     return [
         'A new encounter has been discovered.',
         `Region: ${regionLabel}.`,
         `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
         'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a beast pack’s backline threat can be a fast flanker rather than a spitter; a construct’s sustainer can be a repair unit). Keep the opponent count consistent.',
-        'Threat ecology: For wilderness and ruin/dungeon encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local faction tension explicitly calls for humanoids. Never frame combat encounters as peaceful wildlife protecting young or ordinary bystanders going about their lives.',
+        ecologyLine,
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id !== 'none'
             ? [
@@ -2044,6 +2055,11 @@ export function zoneSpineRequestPacket(state, targetZone) {
     const zoneRecord = state.world?.zones?.[targetZone];
     const flavor = zoneRecord?.flavor;
     const isCurrentZone = targetZone === state.zone;
+    const axisKeys = Object.keys(ZONE_SPINE_AXES);
+    const axisId = state?.world?.seed
+        ? worldChoice(state.world, `spine-axis:${targetZone}`, axisKeys)
+        : 'faction_friction';
+    const axis = ZONE_SPINE_AXES[axisId] || ZONE_SPINE_AXES.faction_friction;
 
     return [
         'PRIVATE ZONE SPINE REQUEST — do not recite or discuss in prose.',
@@ -2053,9 +2069,11 @@ export function zoneSpineRequestPacket(state, targetZone) {
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
             : []),
+        `Spine Axis: ${axis.label} — ${axis.guidance}`,
         'Return ONE JSON object inside <plan> using this exact tag:',
-        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the open local conflict or pressure locals talk about","hiddenTruth":"One sentence describing the deeper secret or real driver behind it (kept private until later chapters)","keyFactions":["Faction 1","Faction 2"],"bossConcept":"Short concept for the region's climactic Zone Boss (person, construct, or creature)"}</AETHERMOOR:ZONE_SPINE>`,
-        'Keep stakes grounded and regional (town-level prize, turf war, failing Imperial infrastructure, or local menace—not world-ending). Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
+        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the open local conflict or pressure locals talk about","hiddenTruth":"One sentence describing the deeper secret or real driver behind it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's climactic Zone Boss (person, construct, or creature)"}</AETHERMOOR:ZONE_SPINE>`,
+        `For keyFactions, list ${axis.forcesPrompt} (1–3 entries).`,
+        'Keep stakes grounded and regional (not world-ending). Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
     ].join('\n');
 }
 

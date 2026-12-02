@@ -275,10 +275,10 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('rumor_100', 'Every Tavern’s Story', 'Investigate 100 traveler rumors.', 'A hundred rumors chased down. Half the gossip is about you now.', { hp: 15, luk: 2 }, 'rumors'),
 
     // Contracts & Standing
-    achDef('humble_start', 'Humble Start', 'Complete your first Rank F contract.', 'Everyone starts with somebody’s chores. Silver still spends.', { hp: 5 }, 'quest_rank'),
-    achDef('rank_d', 'Moving Up', 'Complete a Rank D contract.', 'Past the errand work and into jobs with actual teeth.', { atk: 1 }, 'quest_rank'),
-    achDef('rank_c', 'Serious Work', 'Complete a Rank C contract.', 'When a town has a real problem, they stop calling rookies.', { hp: 10, atk: 1 }, 'quest_rank'),
-    achDef('rank_b', 'High Priority', 'Complete a Rank B contract.', 'Region-scale trouble handled without breaking stride.', { hp: 15, atk: 2 }, 'quest_rank'),
+    achDef('humble_start', 'Humble Start', 'Complete your first Local Contract.', 'Everyone starts with somebody’s problems. Silver still spends.', { hp: 5 }, 'quest_rank'),
+    achDef('rank_d', 'Site Breaker', 'Complete your first Site Contract.', 'Cleared out a fortified nest and walked out in one piece.', { atk: 1 }, 'quest_rank'),
+    achDef('rank_c', 'Problem Solver', 'Complete 3 Site Contracts.', 'When a region has a real mess, people start asking for your names.', { hp: 10, atk: 1 }, 'quest_rank'),
+    achDef('rank_b', 'Regional Pillar', 'Complete a region’s Main Story Climax.', 'You broke the biggest threat in the region and kept moving.', { hp: 15, atk: 2 }, 'quest_rank'),
     achDef('quest_1', 'First Contract', 'Complete your first contract.', 'Congratulations! You fulfilled your first contract—here is to a hundred more!', { hp: 5 }, 'quests'),
     achDef('quest_5', 'Reliable Hands', 'Complete 5 contracts.', 'Five jobs done right. Word travels fast in small towns.', { hp: 10 }, 'quests'),
     achDef('quest_20', 'Veteran Contractors', 'Complete 20 contracts.', 'You have left a trail of people who know your name—and owe you a drink.', { atk: 1, luk: 1 }, 'quests'),

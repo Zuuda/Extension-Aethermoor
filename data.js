@@ -557,3 +557,108 @@ export const QUEST_ARCHETYPES_BY_CHANNEL = {
         'dormant_hazard'
     ])
 };
+
+export const INSTANCE_ARCHETYPES = {
+    bandit_camp: {
+        id: 'bandit_camp',
+        label: 'Outpost / Bandit Camp',
+        ecology: 'Hostile humanoids (bandits, raiders, deserters, or hired thugs), with optional guard beasts or scavenged traps.',
+        roomRoles: {
+            entrance: 'outer watchpost or perimeter gate',
+            chamber: 'guarded camp yard, barracks, or supply post',
+            inner_chamber: 'leader’s quarters or command tent',
+            vault_chamber: 'locked strongbox shed or stash room',
+            lore: 'abandoned side shack with local papers or loot records',
+            scenic: 'quiet lookout, campfire clearing, or overlook'
+        }
+    },
+    cult_compound: {
+        id: 'cult_compound',
+        label: 'Cultist / Syndicate Compound',
+        ecology: 'Hostile cultists, syndicate operatives, rogue mages, or bound thralls and constructs.',
+        roomRoles: {
+            entrance: 'warded threshold or outer gatehouse',
+            chamber: 'guarded hall, workroom, or patrol corridor',
+            inner_chamber: 'inner sanctum or ringleader’s chamber',
+            vault_chamber: 'locked treasury or relic locker',
+            lore: 'side study, ledger room, or ritual alcove',
+            scenic: 'quiet courtyard, shrine nook, or observation gallery'
+        }
+    },
+    abandoned_hamlet: {
+        id: 'abandoned_hamlet',
+        label: 'Abandoned / Haunted Settlement',
+        ecology: 'Shades, restless spirits, ruthless scavengers, or aether-warped creatures nesting in the empty buildings.',
+        roomRoles: {
+            entrance: 'overgrown village gate or ruined lane',
+            chamber: 'contested square, ruined inn, or boarded-up hall',
+            inner_chamber: 'manor hall, belltower, or heart of the haunt',
+            vault_chamber: 'sealed root cellar or buried strongroom',
+            lore: 'abandoned cottage, chapel, or ledger house',
+            scenic: 'still courtyard, collapsed bridge, or reclaimed garden'
+        }
+    },
+    pre_calamity_ruin: {
+        id: 'pre_calamity_ruin',
+        label: 'Pre-Calamity Ruin / Vault',
+        ecology: 'Rogue Pre-Calamity constructs, aether-warped beasts, or shades haunting the old machinery.',
+        roomRoles: {
+            entrance: 'breached Imperial threshold or airlock',
+            chamber: 'guarded conduit gallery or security bay',
+            inner_chamber: 'core chamber or central control room',
+            vault_chamber: 'sealed Imperial vault or paymaster strongroom',
+            lore: 'side archive, maintenance closet, or terminal alcove',
+            scenic: 'flooded atrium, dead-machinery overlook, or crystalline fissure'
+        }
+    },
+    wilderness_den: {
+        id: 'wilderness_den',
+        label: 'Wilderness Den / Lair',
+        ecology: 'Clearly hostile beasts, apex monsters, or territorial monster-folk and mutated wildlife.',
+        roomRoles: {
+            entrance: 'marked trailhead, cave mouth, or thicket breach',
+            chamber: 'contested hunting ground, burrow, or nesting ledge',
+            inner_chamber: 'alpha’s den or deepest hollow',
+            vault_chamber: 'bone-strewn cache or drowned hollow with old salvage',
+            lore: 'weathered hunter’s camp or old waystation alcove',
+            scenic: 'mossy grotto, waterfall ledge, or sunlit clearing'
+        }
+    },
+    smuggler_worksite: {
+        id: 'smuggler_worksite',
+        label: 'Worksite / Smuggler Hold',
+        ecology: 'Hostile smugglers, ruthless claim-jumpers, corrupt guards, or monsters that overran the worksite.',
+        roomRoles: {
+            entrance: 'loading dock, quarry mouth, or hidden slipway',
+            chamber: 'guarded sorting floor, timber-yard, or warehouse bay',
+            inner_chamber: 'foreman’s office, dock-vault, or boss’s hold',
+            vault_chamber: 'hidden contraband cache or locked tool-crib',
+            lore: 'side manifest office or abandoned bunkroom',
+            scenic: 'quiet sluiceway, crane catwalk, or riverside nook'
+        }
+    }
+};
+
+export const ZONE_SPINE_AXES = {
+    faction_friction: {
+        id: 'faction_friction',
+        label: 'Faction / Town Friction',
+        guidance:
+            'Two or more local factions, guilds, syndicates, or settlement authorities are clashing over territory, trade, or leverage.',
+        forcesPrompt: '2–3 competing local factions or authorities'
+    },
+    hardware_crisis: {
+        id: 'hardware_crisis',
+        label: 'Pre-Calamity Hardware Crisis',
+        guidance:
+            'Failing or unstable Imperial infrastructure (a cracked reactor, rogue weather-spire, stuck transit lock, or runaway defense grid) is threatening the region while locals or salvagers scramble to contain, exploit, or shut it down.',
+        forcesPrompt: '1–3 involved forces (e.g., the failing Imperial system plus any salvage crew, wardens, or locals reacting to it)'
+    },
+    regional_ecology: {
+        id: 'regional_ecology',
+        label: 'Regional Ecology / Monster-Folk Pressure',
+        guidance:
+            'A non-humanoid or monster-folk pressure (apex migration, territorial monster-girl clan, mana-blight nest, or awakened regional terror) is reshaping the territory and squeezing routes or settlements.',
+        forcesPrompt: '1–3 involved forces (e.g., the dominant monster/monster-folk group plus any local hunters, settlers, or rival packs)'
+    }
+};

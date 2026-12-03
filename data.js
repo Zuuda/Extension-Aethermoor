@@ -1,4 +1,4 @@
-// The start of data.js
+// This is the start of data.js
 /*
  * Static campaign catalogs for Aethermoor.
  * Pure data only — no runtime state, RNG, or imports from other modules.
@@ -666,4 +666,4 @@ export const ZONE_SPINE_AXES = {
         forcesPrompt: '1–3 involved forces (e.g., the dominant monster/monster-folk group plus any local hunters, settlers, or rival packs)'
     }
 };
-// The end of data.js
+// This is the end of data.js

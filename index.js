@@ -131,7 +131,7 @@ function nextCandidateProfiles(zoneRecord) {
     return filtered.length > 0 ? filtered : [...geo.next];
 }
 
-function pickFlavoredCardsForTerrain(world, nextZoneNumber, profile, excludeIds, count) {
+function pickFlavoredCardsForTerrain(world, nextZoneNumber, profile, excludeIds, count, slotKey = 0) {
     const history = world.flavorHistory || {};
     const eligible = Object.values(WORLD_FLAVORS).filter(card =>
         card.id !== 'frontier' &&
@@ -156,7 +156,7 @@ function pickFlavoredCardsForTerrain(world, nextZoneNumber, profile, excludeIds,
     for (let index = 0; index < count && remaining.length > 0; index++) {
         const chosen = worldChoice(
             world,
-            `flavor:${nextZoneNumber}:${profile}:${index}`,
+            `flavor:${nextZoneNumber}:${profile}:${slotKey}:${index}`,
             remaining
         );
         picked.push(chosen);
@@ -179,7 +179,13 @@ function buildOnwardOptions(world, fromZoneNumber) {
         ONWARD_DIRECTIONS[(dirShift + 2) % ONWARD_DIRECTIONS.length]
     ];
 
-    const frontierProfile = candidates[0];
+    const shuffledProfiles = [...candidates];
+    for (let i = shuffledProfiles.length - 1; i > 0; i--) {
+        const j = worldHash(`${world.seed}:terrain-shuffle:${fromZoneNumber}:${i}`) % (i + 1);
+        [shuffledProfiles[i], shuffledProfiles[j]] = [shuffledProfiles[j], shuffledProfiles[i]];
+    }
+
+    const frontierProfile = shuffledProfiles[0];
     const usedFlavors = new Set(['frontier']);
     if (fromZone.flavor?.id) {
         usedFlavors.add(fromZone.flavor.id);
@@ -200,17 +206,16 @@ function buildOnwardOptions(world, fromZoneNumber) {
     }];
 
     for (let slot = 1; slot <= 2; slot++) {
-        const profile = candidates[
-            (slot + worldHash(`${world.seed}:terrain:${fromZoneNumber}:${slot}`)) %
-            candidates.length
-        ];
+        const profile = shuffledProfiles[slot % shuffledProfiles.length];
         const [card] = pickFlavoredCardsForTerrain(
             world,
             nextZoneNumber,
             profile,
             usedFlavors,
-            1
+            1,
+            slot
         );
+
         const chosen = card || WORLD_FLAVORS.frontier;
         usedFlavors.add(chosen.id);
 

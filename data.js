@@ -15,7 +15,7 @@ export const WORLD_FLAVOR_COOLDOWN = 6;
  * gradually along `next` edges without immediately backtracking.
  */
 export const WORLD_GEOGRAPHY = {
-    valley: { label: 'river valley', next: ['marsh_edge', 'rising_hills'] },
+    valley: { label: 'river valley', next: ['marsh_edge', 'rising_hills', 'hills'] },
     marsh_edge: { label: 'marsh outskirts', next: ['marsh', 'valley'] },
     marsh: { label: 'deep marsh', next: ['karst', 'marsh_edge'] },
     karst: { label: 'karst caverns', next: ['hills'] },
@@ -132,14 +132,14 @@ export const WORLD_FLAVORS = {
         label: 'Dead-Empire Megalopolis',
         hook: 'Towering, hollow Pre-Calamity skyline where scavenger-clans camp in the lobbies and Immortals raid the upper floors.',
         rumor: 'Treasure-hunters say an intact dead-empire skyline rises beyond the next ridge, full of hollow towers and deep salvage.',
-        terrains: ['valley', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast']
+        terrains: ['valley', 'marsh_edge', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast']
     },
     witnesses_enclave: {
         id: 'witnesses_enclave',
         label: "The Witnesses' Enclave",
         hook: 'Long-lived or adapted peoples who actually remember what the Calamity broke—hoarding intact archives and guarding sealed vaults.',
         rumor: 'Old-timers speak of a guarded enclave ahead held by folk who still remember the Calamity and keep the old archives locked tight.',
-        terrains: ['valley', 'marsh', 'karst', 'high_mountain', 'underwater', 'archipelago']
+        terrains: ['valley', 'marsh_edge', 'marsh', 'karst', 'high_mountain', 'underwater', 'archipelago']
     },
     mana_blight_basin: {
         id: 'mana_blight_basin',
@@ -153,7 +153,7 @@ export const WORLD_FLAVORS = {
         label: "Flesh-Sculptors' Spire",
         hook: 'Still-functioning Imperial medical and chimera labs run by eccentric healers, alchemists, and body-modders.',
         rumor: 'Rumors point to an old Imperial apothecary spire ahead where eccentric alchemists and body-modders trade strange tonics.',
-        terrains: ['marsh', 'karst', 'mountain', 'coastal_uplands', 'underwater']
+        terrains: ['marsh_edge', 'marsh', 'karst', 'mountain', 'coastal_uplands', 'underwater']
     },
     chronos_observatory: {
         id: 'chronos_observatory',

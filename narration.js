@@ -812,8 +812,9 @@ function socialSeedNarrationLines(social) {
     ];
 }
 
-export function travelNarrationPacket(result) {
-    const regionLabel = zoneDisplayName(result.state, result.zone);
+export function travelNarrationPacket(result, state = null) {
+    const effectiveState = state || result.state || null;
+    const regionLabel = zoneDisplayName(effectiveState, result.zone);
     const lines = [
         result.regionMove
             ? `Overland movement resolved in ${regionLabel} (arrived at ${result.destinationLabel || 'new ground'}).`
@@ -862,6 +863,10 @@ export function travelNarrationPacket(result) {
                 ? 'Tansy’s shadow-weasels or the crew uncovered the concealed entrance to a rare, one-time hidden site right here (e.g., a collapsed smuggling tunnel, sealed Pre-Calamity cellar, forgotten vault, or hidden shrine). They are standing at its entrance and may enter or leave it for later.'
                 : 'Along the route, the crew spotted the concealed entrance to a rare, one-time hidden site tucked off the path. Its location is now recorded for a future visit while their current journey continues.',
             'Do NOT enter the site, start combat, or grant loot automatically.'
+        );
+    } else if (result.event === 'quest_hook' && result.questOffer) {
+        lines.push(
+            questOfferNarrationPacket(result.questOffer, effectiveState)
         );
     } else if (result.event === 'environmental_sign') {
         lines.push(
@@ -1268,6 +1273,7 @@ export function questOfferNarrationPacket(quest, state = null) {
                 ? 'Examining the ruin clue revealed an old Pre-Calamity lead (no living town sponsor).'
                 : {
                     rumor: 'Following the rumor revealed a local concern.',
+                    overland: 'Exploring this stretch of the region turned up an active local concern or frontier lead.',
                     social: 'A local concern was discovered.',
                     debug_test: 'A test trigger created this offer.'
                 }[quest.seed?.source] ||

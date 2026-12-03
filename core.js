@@ -323,6 +323,11 @@ export function rollTrinketFromState(
 }
 
 export const SHADOW_UNLOCK_LEVEL = 10;
+export const QTIK_AWAKENING_LEVEL = 10;
+
+export function qtikMaxStunCharges(level = 1) {
+    return Number(level || 1) >= QTIK_AWAKENING_LEVEL ? 2 : 1;
+}
 
 export const SHADOW_SOURCE_ROLE_MAP = {
     archer: 'archer',

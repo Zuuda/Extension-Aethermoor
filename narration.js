@@ -7,6 +7,8 @@ import {
     worldChoice,
     nextXp,
     zoneDisplayName,
+    SHADOW_UNLOCK_LEVEL,
+    QTIK_AWAKENING_LEVEL,
     SHADOW_TYPE_LABELS,
     shadowSummaryText,
     formatAchievementBonus,
@@ -196,6 +198,17 @@ export function xpProgressCardHtml(crew, levelUps = []) {
             ? `<div>• <b>Summons:</b> Shadow-Weasels ${beforeSlots} → <b style="color:#4ade80;">${afterSlots}</b> (+${gainedSlots} ${gainedSlots === 1 ? 'slot' : 'slots'})</div>`
             : '';
 
+        const awakenings = [];
+        if (oldLevel < SHADOW_UNLOCK_LEVEL && crew.level >= SHADOW_UNLOCK_LEVEL) {
+            awakenings.push('Tansy: Raise Shadow');
+        }
+        if (oldLevel < QTIK_AWAKENING_LEVEL && crew.level >= QTIK_AWAKENING_LEVEL) {
+            awakenings.push("Q'tik: Stun ×2 & Enhanced Bodyguard");
+        }
+        const awakeningLine = awakenings.length > 0
+            ? `<div>• <b style="color:#ffd166;">First Awakening:</b> ${escapeSystemLogHtml(awakenings.join(' | '))}</div>`
+            : '';
+
         return systemLogCardHtml({
             accent: '#4ade80',
             heading: 'System Log // Level-Up',
@@ -203,7 +216,8 @@ export function xpProgressCardHtml(crew, levelUps = []) {
             bodyHtml:
                 `<div>• <b>Vitality:</b> Q'tik ${before.qtikMaxHp} → <b style="color:#4ade80;">${after.qtikMaxHp} HP</b> | Tansy ${before.tansyMaxHp} → <b style="color:#4ade80;">${after.tansyMaxHp} HP</b>${regenPart}</div>` +
                 `<div>• <b>Parameters:</b> ATK ${before.atk} → <b style="color:#4ade80;">${after.atk}</b> | DEF ${before.def} → <b style="color:#4ade80;">${after.def}</b> | LUK ${before.luk} → <b style="color:#4ade80;">${after.luk}</b></div>` +
-                summonsLine,
+                summonsLine +
+                awakeningLine,
             buttons: ['close']
         });
     }
@@ -1743,7 +1757,7 @@ export function combatNarrationPacket(result, actions) {
     }
 
     const qtikActions = {
-        fire_melee: 'Fire Melee',
+        fire_melee: 'Ice Melee',
         bodyguard: 'Bodyguard',
         stun: 'Stun',
         ice_patch: 'Ice Patch',

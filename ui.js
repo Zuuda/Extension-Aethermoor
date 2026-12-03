@@ -4180,8 +4180,8 @@ export function createAethermoorUi(api) {
             const minY = Math.min(...ys);
             const maxY = Math.max(...ys);
 
-            const step = 46;
-            const pad = 26;
+            const step = 36;
+            const pad = 22;
             const svgWidth = Math.max(180, (maxX - minX) * step + pad * 2);
             const svgHeight = Math.max(120, (maxY - minY) * step + pad * 2);
             const svgEl = (tag, attrs = {}, text = null) => {
@@ -4273,9 +4273,9 @@ export function createAethermoorUi(api) {
                 const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
                 if (canMoveHere) {
                     group.append(
-                        svgEl('circle', { cx, cy, r: 17, fill: 'transparent' }),
+                        svgEl('circle', { cx, cy, r: 15, fill: 'transparent' }),
                         svgEl('circle', {
-                            cx, cy, r: isQueued ? 15 : 14, fill: 'none',
+                            cx, cy, r: isQueued ? 13 : 12, fill: 'none',
                             stroke: isQueued ? '#ffd166' : '#4da6ff',
                             'stroke-opacity': isQueued ? 0.95 : 0.45,
                             'stroke-width': isQueued ? 2 : 1
@@ -4286,7 +4286,7 @@ export function createAethermoorUi(api) {
 
                 const labelEl = svgEl('text', {
                     x: cx, y: cy + 3.5, 'text-anchor': 'middle', fill: stroke,
-                    'font-size': 11, 'font-family': 'Consolas, monospace', 'font-weight': '700'
+                    'font-size': 10, 'font-family': 'Consolas, monospace', 'font-weight': '700'
                 }, glyph);
                 labelEl.style.pointerEvents = 'none';
 
@@ -4309,7 +4309,7 @@ export function createAethermoorUi(api) {
 
                 group.append(
                     svgEl('circle', {
-                        class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 12.5 : 10.5,
+                        class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 11 : 9.5,
                         fill, stroke,
                         'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
                         'stroke-dasharray': !node.explored && !isQueued ? '3 2' : null

@@ -35,6 +35,8 @@ import {
     trinketBudget,
     rollTrinketFromState,
     SHADOW_UNLOCK_LEVEL,
+    QTIK_AWAKENING_LEVEL,
+    qtikMaxStunCharges,
     SHADOW_TYPE_LABELS,
     shadowTierFromLevel,
     shadowSummaryText,
@@ -3006,7 +3008,7 @@ function combatNarrativeTurn(
     const foeLabelOrFallback = id => labels.get(id) || 'An opponent';
 
     const actionLabels = {
-        fire_melee: 'Fire Melee',
+        fire_melee: 'Ice Melee',
         bodyguard: 'Bodyguard',
         stun: 'Stun',
         ice_patch: 'Ice Patch',
@@ -3340,8 +3342,12 @@ function resolveTurn({ state, actions, rolls }) {
         return actions.tansy === 'recall' ? 0 : 2 * c.weasels.active * summonDamageMultiplier;
     }
 
-    encounter.used ||= { stun: false, icePatch: false, surge: false };
+    const maxStuns = qtikMaxStunCharges(c.level);
+    encounter.used ||= { stun: false, stunCount: 0, icePatch: false, surge: false };
     encounter.used.surge ??= false;
+    encounter.used.stunCount = Number.isInteger(encounter.used.stunCount)
+        ? encounter.used.stunCount
+        : (encounter.used.stun ? 1 : 0);
     encounter.hexStacks ||= {};
     encounter.trinketFeats ||= {};
     encounter.exposed = Number(encounter.exposed || 0);
@@ -3374,9 +3380,14 @@ function resolveTurn({ state, actions, rolls }) {
     let activeTelegraphs = eliteBossFoes.map(foe => ({ foe, effect: telegraphEffects(foe) }));
 
     if (actions.qtik === 'stun') {
-        assert(!encounter.used.stun, 'Stun has already been used this fight');
-        encounter.used.stun = true;
-
+        assert(
+            encounter.used.stunCount < maxStuns,
+            maxStuns > 1
+                ? `Stun has already been used ${maxStuns} times this fight`
+                : 'Stun has already been used this fight'
+        );
+        encounter.used.stunCount += 1;
+        encounter.used.stun = encounter.used.stunCount >= maxStuns;
         const stunnedEliteBoss = eliteBossFoes.find(foe => foe.id === stunTargetId);
         if (stunnedEliteBoss?.nextTelegraph) {
             turnEffects.push(`Stun cancelled ${telegraphLabel(stunnedEliteBoss.nextTelegraph)}`);
@@ -3750,6 +3761,7 @@ function resolveTurn({ state, actions, rolls }) {
         let backlineDamage = 0;
         let enemyHitCount = 0;
         let shadowWarderSavedTansy = false;
+        let bodyguardFullInterceptUsed = false;
 
         if (!enemyMiss) {
             const castingBuffer = live(s).find(
@@ -3819,12 +3831,19 @@ function resolveTurn({ state, actions, rolls }) {
                 if (foe.role === 'archer') {
                     const amount = (3 * tier + foe.level) * (e === 6 ? 2 : 1);
                     if (bodyguardActive) {
-                        const redirected = Math.ceil(amount / 2);
-                        const toTansy = amount - redirected;
-                        frontlineDamage += redirected;
-                        backlineDamage += toTansy;
-                        enemyHitCount++;
-                        effects.push(`Bodyguard split ${foe.id}'s shot (${redirected} to Q'tik, ${toTansy} to Tansy)`);
+                        if (c.level >= QTIK_AWAKENING_LEVEL && !bodyguardFullInterceptUsed) {
+                            bodyguardFullInterceptUsed = true;
+                            frontlineDamage += amount;
+                            enemyHitCount++;
+                            effects.push(`Bodyguard intercepted ${foe.id}'s shot (${amount} to Q'tik)`);
+                        } else {
+                            const redirected = Math.ceil(amount / 2);
+                            const toTansy = amount - redirected;
+                            frontlineDamage += redirected;
+                            backlineDamage += toTansy;
+                            enemyHitCount++;
+                            effects.push(`Bodyguard split ${foe.id}'s shot (${redirected} to Q'tik, ${toTansy} to Tansy)`);
+                        }
                     } else {
                         backlineDamage += amount;
                         enemyHitCount++;
@@ -4395,7 +4414,7 @@ function spawnNormalPack({ zone, bracket = 'mid', composition = 2, encounterId =
             lootSeed: null,
             questSeed: null,
             rewards: lockedRewards,
-            used: { stun: false, icePatch: false, surge: false },
+            used: { stun: false, stunCount: 0, icePatch: false, surge: false },
             hexStacks: {},
             exposed: 0
         },
@@ -4558,7 +4577,7 @@ function spawnEncounter(test) {
                 id, status: 'active', turn: 0, zone: test.zone, type: 'declared',
                 enemyTier: ZONES[test.zone].tier, foes,
                 packDropRoll: null, curiosityRoll: null, rumorRoll: null, lootSeed: null, questSeed: null,
-                rewards, used: { stun: false, icePatch: false, surge: false }, hexStacks: {}, exposed: 0
+                rewards, used: { stun: false, stunCount: 0, icePatch: false, surge: false }, hexStacks: {}, exposed: 0
             },
             rewards
         };
@@ -4626,7 +4645,7 @@ function spawnEncounter(test) {
                 enemyTier: enemyTier(level), foes: [foe],
                 packDropRoll: null, curiosityRoll: null, rumorRoll: null, lootSeed: null, questSeed: null,
                 rewards: encounterRewards,
-                used: { stun: false, icePatch: false, surge: false }, hexStacks: {}, exposed: 0,
+                used: { stun: false, stunCount: 0, icePatch: false, surge: false }, hexStacks: {}, exposed: 0,
                 spawnRolls: { encounterTypeRoll, passiveRoll, bracketRoll }
             },
             rewards: encounterRewards

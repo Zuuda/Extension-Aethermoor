@@ -718,36 +718,95 @@ const REGION_DIRECTION_VECTORS = {
     West:      { dx: -1, dy: 0  }
 };
 
+const REGION_FLANK_DIRECTIONS = [
+    { name: 'South',     dx: 0,  dy: 1  },
+    { name: 'Southwest', dx: -1, dy: 1  },
+    { name: 'Southeast', dx: 1,  dy: 1  },
+    { name: 'West',      dx: -1, dy: 0  },
+    { name: 'East',      dx: 1,  dy: 0  },
+    { name: 'Northwest', dx: -1, dy: -1 },
+    { name: 'Northeast', dx: 1,  dy: -1 },
+    { name: 'North',     dx: 0,  dy: -1 }
+];
+
 const REGION_POCKET_LABELS = [
     'Off-Road Hollow',
     'Back-Country Spur',
     'Overgrown Rise',
     'Side Clearing',
     'Quiet Ridge',
-    'Sheltered Pocket'
+    'Sheltered Pocket',
+    'Sunken Track',
+    'Windbreak Slope',
+    'Old Cutback',
+    'Broken Flats'
 ];
 
+function canAutoUpgradeRegionalMap(state, zone, settlement, existingMap) {
+    if (!existingMap?.nodes || existingMap.version === 2) return false;
+    if (state.zone !== zone) return false;
+    if (state.currentLocationId !== settlement.locationId) return false;
+    if (state.currentJourney || state.activeInstanceId) return false;
+
+    const existingIds = new Set(Object.keys(existingMap.nodes));
+    for (const node of Object.values(existingMap.nodes)) {
+        if (node.kind !== 'settlement' && node.explored === true) return false;
+    }
+
+    const activeQuests = [
+        ...(state.quests?.offered || []),
+        ...(state.quests?.accepted || [])
+    ];
+    if (activeQuests.some(q => existingIds.has(q?.destinationId))) return false;
+
+    const hasAnchoredSite = Object.values(state.instances || {}).some(
+        inst =>
+            inst?.zone === zone &&
+            (inst.kind === 'hidden' || inst.kind === 'quest') &&
+            existingIds.has(inst.entranceId)
+    );
+    if (hasAnchoredSite) return false;
+
+    const hasOpenRumor = Object.values(state.leads || {}).some(
+        lead => lead?.kind === 'rumor' && lead.status === 'known' && existingIds.has(lead.targetId)
+    );
+    if (hasOpenRumor) return false;
+
+    return true;
+}
+
 /*
- * Builds a deterministic 11–13 node regional overland graph for a zone
- * using worldHash (zero combat RNG consumed). The settlement sits at (0,0),
- * 3 onward branches radiate toward the 3 Onward Crossroads border exits,
- * and 3–4 off-road pockets sprout orthogonally (guaranteed zero crossings).
+ * Builds a deterministic 26–30 node pre-seeded regional overland graph
+ * using worldHash (zero combat RNG consumed). The settlement sits near
+ * the center (0,0), 3 onward roads stretch 4–5 hops to Border exits,
+ * 3 flank wilderness spurs extend into unoccupied compass sectors, and
+ * orthogonal side branches + 1–2 backroad cross-links fill out the region.
+ *
+ * Ordinary wild nodes receive lightweight seededEvent tags from a bounded
+ * zone deck; encounters, caches, quests, and sites still materialize only
+ * on first entry so combat/loot RNG and crew-level scaling stay intact.
  */
 function ensureRegionalMap(state, zone = state.zone) {
     const zoneRecord = state.world?.zones?.[zone];
     if (!zoneRecord) return false;
-    if (zoneRecord.regionMap?.nodes && Object.keys(zoneRecord.regionMap.nodes).length > 0) {
-        return false;
-    }
 
     ensureOnwardOptions(state, zone);
     const settlement = savedPrimarySettlement(state, zone);
+    const existingMap = zoneRecord.regionMap;
+
+    if (existingMap?.nodes && Object.keys(existingMap.nodes).length > 0) {
+        if (!canAutoUpgradeRegionalMap(state, zone, settlement, existingMap)) {
+            return false;
+        }
+    }
+
     const options = Array.isArray(zoneRecord.onwardOptions) ? zoneRecord.onwardOptions : [];
-    const seed = `${state.world.seed}:region-map:${zone}`;
+    const seed = `${state.world.seed}:region-map-v2:${zone}`;
 
     const nodes = {};
     const usedCoords = new Set();
     const coordKey = (x, y) => `${x},${y}`;
+    const inBounds = (x, y) => Math.abs(x) <= 5 && Math.abs(y) <= 4;
 
     function addNode(node) {
         nodes[node.id] = node;
@@ -782,16 +841,20 @@ function ensureRegionalMap(state, zone = state.zone) {
         explored: true,
         instanceId: null,
         onwardOptionId: null,
+        seededEvent: null,
+        seededConsumed: false,
         featureNote: null
     });
 
     let seq = 1;
-    const midBranchIds = [];
-    let branchNodeCount = 0;
+    const usedOnwardDirs = new Set();
 
+    // 1. Three Onward Border roads (4 hops, or 5 hops if cardinal East/West fits bounds).
     options.forEach((option, branchIdx) => {
+        usedOnwardDirs.add(option.direction);
         const vec = REGION_DIRECTION_VECTORS[option.direction] || { dx: 1, dy: 0 };
-        const length = 2 + (worldHash(`${seed}:branch-len:${branchIdx}`) % 2); // 2 or 3
+        const maxSteps = vec.dy === 0 ? 5 : 4;
+        const length = Math.min(maxSteps, 4 + (worldHash(`${seed}:branch-len:${branchIdx}`) % 2));
         let prevId = settlement.locationId;
         let cx = 0;
         let cy = 0;
@@ -799,7 +862,7 @@ function ensureRegionalMap(state, zone = state.zone) {
         for (let step = 1; step <= length; step++) {
             cx += vec.dx;
             cy += vec.dy;
-            if (usedCoords.has(coordKey(cx, cy))) break;
+            if (!inBounds(cx, cy) || usedCoords.has(coordKey(cx, cy))) break;
 
             const isBorder = step === length;
             const nodeId = `region-z${zone}-n${seq++}`;
@@ -807,7 +870,9 @@ function ensureRegionalMap(state, zone = state.zone) {
                 ? `${option.direction} Border`
                 : step === 1
                     ? `${option.direction} Road`
-                    : `Outer ${option.direction} Road`;
+                    : step === length - 1
+                        ? `Outer ${option.direction} Road`
+                        : `${option.direction} Stretch`;
 
             addNode({
                 id: nodeId,
@@ -819,44 +884,82 @@ function ensureRegionalMap(state, zone = state.zone) {
                 explored: false,
                 instanceId: null,
                 onwardOptionId: isBorder ? option.id : null,
+                seededEvent: isBorder ? 'passing_vignette' : null,
+                seededConsumed: false,
                 featureNote: null
             });
             linkNodes(prevId, nodeId);
-            if (!isBorder) midBranchIds.push(nodeId);
             prevId = nodeId;
-            branchNodeCount++;
         }
     });
 
-    // Sprout 3–4 orthogonal dead-end pockets so total nodes land cleanly at 11–13.
-    const targetTotal = Math.max(11, Math.min(13, 1 + branchNodeCount + 3));
-    const pocketTarget = Math.max(3, targetTotal - (1 + branchNodeCount));
+    // 2. Three multi-hop wilderness spurs into unused flanks (south/west/etc.) so town sits inside the map.
+    const freeFlanks = REGION_FLANK_DIRECTIONS.filter(dir => !usedOnwardDirs.has(dir.name));
+    const flankSpurs = freeFlanks.slice(0, 3);
+    flankSpurs.forEach((vec, spurIdx) => {
+        const length = 2 + (worldHash(`${seed}:flank-len:${spurIdx}`) % 2); // 2 or 3 hops
+        let prevId = settlement.locationId;
+        let cx = 0;
+        let cy = 0;
+
+        for (let step = 1; step <= length; step++) {
+            cx += vec.dx;
+            cy += vec.dy;
+            if (!inBounds(cx, cy) || usedCoords.has(coordKey(cx, cy))) break;
+
+            const nodeId = `region-z${zone}-n${seq++}`;
+            const label = step === 1
+                ? `${vec.name} Trail`
+                : `${vec.name} Wilds`;
+
+            addNode({
+                id: nodeId,
+                x: cx,
+                y: cy,
+                kind: 'wild',
+                label,
+                exits: [],
+                explored: false,
+                instanceId: null,
+                onwardOptionId: null,
+                seededEvent: null,
+                seededConsumed: false,
+                featureNote: null
+            });
+            linkNodes(prevId, nodeId);
+            prevId = nodeId;
+        }
+    });
+
+    // 3. Sprout orthogonal wilderness branches until total nodes reach 26–30.
+    const targetTotal = 26 + (worldHash(`${seed}:target-total`) % 5);
     const orthoDirs = [
         { dx: 0, dy: 1 },
         { dx: -1, dy: 0 },
         { dx: 1, dy: 0 },
         { dx: 0, dy: -1 }
     ];
-    const pocketIds = [];
-    const candidateParents = [settlement.locationId, ...midBranchIds];
 
-    for (let attempt = 0; attempt < 32 && pocketIds.length < pocketTarget; attempt++) {
-        const parentId = candidateParents[
-            worldHash(`${seed}:pocket-parent:${attempt}`) % candidateParents.length
-        ];
-        const parent = nodes[parentId];
-        if (!parent) continue;
+    for (let attempt = 0; attempt < 160 && Object.keys(nodes).length < targetTotal; attempt++) {
+        const candidates = Object.values(nodes).filter(
+            node => node.kind !== 'border' && node.exits.length <= 3
+        );
+        if (candidates.length === 0) break;
 
-        const dirShift = worldHash(`${seed}:pocket-dir:${attempt}`) % orthoDirs.length;
+        const lowDegree = candidates.filter(node => node.kind === 'wild' && node.exits.length <= 2);
+        const pool = lowDegree.length > 0 && (attempt % 3 !== 0) ? lowDegree : candidates;
+        const parent = pool[worldHash(`${seed}:spur-parent:${attempt}`) % pool.length];
+
+        const dirShift = worldHash(`${seed}:spur-dir:${attempt}`) % orthoDirs.length;
         for (let d = 0; d < orthoDirs.length; d++) {
             const dir = orthoDirs[(dirShift + d) % orthoDirs.length];
             const nx = parent.x + dir.dx;
             const ny = parent.y + dir.dy;
-            if (usedCoords.has(coordKey(nx, ny))) continue;
+            if (!inBounds(nx, ny) || usedCoords.has(coordKey(nx, ny))) continue;
 
             const nodeId = `region-z${zone}-n${seq++}`;
             const label = REGION_POCKET_LABELS[
-                (pocketIds.length + worldHash(`${seed}:pocket-lbl:${attempt}`)) %
+                (seq + worldHash(`${seed}:spur-lbl:${attempt}`)) %
                 REGION_POCKET_LABELS.length
             ];
             addNode({
@@ -869,20 +972,109 @@ function ensureRegionalMap(state, zone = state.zone) {
                 explored: false,
                 instanceId: null,
                 onwardOptionId: null,
+                seededEvent: null,
+                seededConsumed: false,
                 featureNote: null
             });
-            linkNodes(parentId, nodeId);
-            pocketIds.push(nodeId);
+            linkNodes(parent.id, nodeId);
             break;
         }
     }
 
-    const knownInstancePool = pocketIds.length > 0 ? pocketIds : midBranchIds;
-    const knownInstanceNodeId = knownInstancePool.length > 0
-        ? knownInstancePool[worldHash(`${seed}:known-instance-node`) % knownInstancePool.length]
+    // 4. Add 1–2 orthogonal backroad cross-links (Manhattan distance 1, guaranteed zero crossings).
+    const crossCandidates = [];
+    const wildList = Object.values(nodes).filter(n => n.kind === 'wild');
+    for (let i = 0; i < wildList.length; i++) {
+        for (let j = i + 1; j < wildList.length; j++) {
+            const a = wildList[i];
+            const b = wildList[j];
+            if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1 && !a.exits.includes(b.id)) {
+                crossCandidates.push([a.id, b.id]);
+            }
+        }
+    }
+    const maxCrossLinks = Math.min(2, crossCandidates.length);
+    for (let c = 0; c < maxCrossLinks; c++) {
+        const pickIdx = worldHash(`${seed}:cross:${c}`) % crossCandidates.length;
+        const [aId, bId] = crossCandidates.splice(pickIdx, 1)[0];
+        linkNodes(aId, bId);
+    }
+
+    // 5. Compute hop distances from town for spatial pacing.
+    const dist = { [settlement.locationId]: 0 };
+    const bfsQueue = [settlement.locationId];
+    while (bfsQueue.length > 0) {
+        const cur = bfsQueue.shift();
+        for (const nextId of nodes[cur].exits) {
+            if (dist[nextId] === undefined) {
+                dist[nextId] = dist[cur] + 1;
+                bfsQueue.push(nextId);
+            }
+        }
+    }
+
+    const allWildIds = Object.values(nodes)
+        .filter(n => n.kind === 'wild')
+        .map(n => n.id);
+    const farWildIds = allWildIds.filter(id => (dist[id] ?? 0) >= 2);
+    const knownPool = farWildIds.length > 0 ? farWildIds : allWildIds;
+    const knownInstanceNodeId = knownPool.length > 0
+        ? knownPool[worldHash(`${seed}:known-instance-node`) % knownPool.length]
         : null;
 
+    // 6. Pre-seed the zone event deck onto remaining wild nodes (zero combat RNG).
+    const seedableIds = allWildIds.filter(id => id !== knownInstanceNodeId);
+    const hiddenCount = 1 + (worldHash(`${seed}:deck:hidden`) % 2); // 1–2
+    const hiddenIds = new Set();
+    const blockedFromHidden = new Set(knownInstanceNodeId ? [knownInstanceNodeId] : []);
+    if (knownInstanceNodeId) {
+        for (const adj of nodes[knownInstanceNodeId].exits) blockedFromHidden.add(adj);
+    }
+
+    for (let h = 0; h < hiddenCount; h++) {
+        const preferred = seedableIds.filter(
+            id => !hiddenIds.has(id) && (dist[id] ?? 0) >= 2 && !blockedFromHidden.has(id)
+        );
+        const fallback = seedableIds.filter(id => !hiddenIds.has(id));
+        const pool = preferred.length > 0 ? preferred : fallback;
+        if (pool.length === 0) break;
+
+        const chosenId = pool[worldHash(`${seed}:hidden-node:${h}`) % pool.length];
+        hiddenIds.add(chosenId);
+        nodes[chosenId].seededEvent = 'hidden_instance';
+        blockedFromHidden.add(chosenId);
+        for (const adj of nodes[chosenId].exits) blockedFromHidden.add(adj);
+    }
+
+    const remainingIds = seedableIds.filter(id => !hiddenIds.has(id));
+    const deck = [];
+    const pushCount = (tag, count) => {
+        for (let i = 0; i < count; i++) deck.push(tag);
+    };
+
+    pushCount('wild_encounter',     3 + (worldHash(`${seed}:deck:wild`) % 2));   // 3–4
+    pushCount('quest_hook',         1 + (worldHash(`${seed}:deck:quest`) % 2));  // 1–2
+    pushCount('hidden_cache',       2 + (worldHash(`${seed}:deck:cache`) % 2));  // 2–3
+    pushCount('point_of_interest',  2 + (worldHash(`${seed}:deck:poi`) % 2));    // 2–3
+    pushCount('environmental_sign', 2 + (worldHash(`${seed}:deck:sign`) % 2));   // 2–3
+    pushCount('social_opportunity', 2 + (worldHash(`${seed}:deck:social`) % 2)); // 2–3
+
+    while (deck.length < remainingIds.length) {
+        deck.push(deck.length % 2 === 0 ? 'passing_vignette' : 'quiet_travel');
+    }
+    deck.length = remainingIds.length;
+
+    for (let i = deck.length - 1; i > 0; i--) {
+        const j = worldHash(`${seed}:deck-shuffle:${i}`) % (i + 1);
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+
+    remainingIds.forEach((id, idx) => {
+        nodes[id].seededEvent = deck[idx];
+    });
+
     zoneRecord.regionMap = {
+        version: 2,
         zone,
         hubId: settlement.locationId,
         knownInstanceNodeId,
@@ -975,6 +1167,25 @@ function pickRumorTargetNode(state, zone = state.zone) {
         !busyRumors.has(node.id)
     );
     const unexplored = eligible.filter(node => !node.explored);
+
+    if (regionMap.version === 2 && unexplored.length > 0) {
+        const poiTags = new Set(['hidden_instance', 'quest_hook', 'hidden_cache']);
+        const seededPois = unexplored.filter(
+            node => !node.seededConsumed && poiTags.has(node.seededEvent)
+        );
+        const quietNodes = unexplored.filter(
+            node => !node.seededConsumed && !poiTags.has(node.seededEvent)
+        );
+        // 75% point to a real unexplored seeded POI; 25% point to a quiet stretch (rumor dud).
+        const wantsPoi = roll(state, 4) <= 3;
+        const pool = wantsPoi && seededPois.length > 0
+            ? seededPois
+            : quietNodes.length > 0
+                ? quietNodes
+                : unexplored;
+        return pool[roll(state, pool.length) - 1];
+    }
+
     const pool = unexplored.length > 0 ? unexplored : eligible;
     if (pool.length === 0) return null;
 
@@ -1007,6 +1218,19 @@ function ensureKnownInstance(state) {
         regionMap?.knownInstanceNodeId && regionMap.nodes?.[regionMap.knownInstanceNodeId]
             ? regionMap.knownInstanceNodeId
             : null;
+    let changed = false;
+
+    if (
+        mapAnchorId &&
+        state.instances[id] &&
+        !regionMap.nodes[state.instances[id].entranceId] &&
+        state.activeInstanceId !== id &&
+        state.currentLocationId !== state.instances[id].entranceId
+    ) {
+        state.instances[id].entranceId = mapAnchorId;
+        changed = true;
+    }
+
     const entranceId = state.instances[id]?.entranceId || mapAnchorId || `${id}-entrance`;
     const anchor = savedPrimarySettlement(state, zone);
     const label = cosmeticStockName(
@@ -1015,8 +1239,7 @@ function ensureKnownInstance(state) {
         `Regional site (${zoneDisplayName(state, zone)})`,
         zone
     );
-    let changed = false;
-
+ 
     if (!state.instances[id]) {
         const packCount = 3 + (
             worldHash(
@@ -4858,17 +5081,40 @@ function resolveArrivedRumors(stateInput) {
                     `Invalid locked inquiry: ${key}`
                 );
             } else {
-                const value = roll(state, 10);
                 const regionMap = state.world?.zones?.[state.zone]?.regionMap;
-                const nodeHasInstance = Boolean(
-                    regionMap?.nodes?.[place.id]?.instanceId || place.instanceId
-                );
-                const result =
-                    value <= 2 ? 'travelogue_flub_benign_oddity' :
-                    value === 3 ? 'already_cleared_by_other_immortals' :
-                    value <= 6 ? 'hidden_cache' :
-                    value <= 8 ? (nodeHasInstance ? 'genuine_unclaimed_quest_or_dungeon_hook' : 'hidden_instance') :
-                    'genuine_unclaimed_quest_or_dungeon_hook';
+                const mapNode = regionMap?.nodes?.[place.id] || null;
+                const nodeHasInstance = Boolean(mapNode?.instanceId || place.instanceId);
+                let value;
+                let result;
+
+                if (regionMap?.version === 2 && mapNode && mapNode.seededEvent && !mapNode.seededConsumed) {
+                    const seeded = mapNode.seededEvent;
+                    mapNode.seededConsumed = true;
+
+                    if (seeded === 'hidden_instance' && !nodeHasInstance) {
+                        value = 8;
+                        result = 'hidden_instance';
+                    } else if (seeded === 'hidden_cache') {
+                        value = 5;
+                        result = 'hidden_cache';
+                    } else if (seeded === 'quest_hook') {
+                        value = 10;
+                        result = 'genuine_unclaimed_quest_or_dungeon_hook';
+                    } else {
+                        value = roll(state, 3);
+                        result = value <= 2
+                            ? 'travelogue_flub_benign_oddity'
+                            : 'already_cleared_by_other_immortals';
+                    }
+                } else {
+                    value = roll(state, 10);
+                    result =
+                        value <= 2 ? 'travelogue_flub_benign_oddity' :
+                        value === 3 ? 'already_cleared_by_other_immortals' :
+                        value <= 6 ? 'hidden_cache' :
+                        value <= 8 ? (nodeHasInstance ? 'genuine_unclaimed_quest_or_dungeon_hook' : 'hidden_instance') :
+                        'genuine_unclaimed_quest_or_dungeon_hook';
+                }
 
                 record = {
                     id: leadId,
@@ -6314,16 +6560,24 @@ function resolveTravelStep(test) {
         };
 
         if (!alreadyExplored && !hasAuthoredAnchor) {
-            const travelRoll = roll(state, 100);
-            const event =
-                travelRoll <= 22 ? 'quiet_travel' :
-                travelRoll <= 49 ? 'passing_vignette' :
-                travelRoll <= 57 ? 'hidden_cache' :
-                travelRoll <= 67 ? 'environmental_sign' :
-                travelRoll <= 76 ? 'point_of_interest' :
-                travelRoll <= 84 ? 'wild_encounter' :
-                travelRoll <= 97 ? 'social_opportunity' :
-                'hidden_instance';
+            let travelRoll = null;
+            let event;
+
+            if (targetNode.seededEvent && !targetNode.seededConsumed) {
+                event = targetNode.seededEvent;
+                targetNode.seededConsumed = true;
+            } else {
+                travelRoll = roll(state, 100);
+                event =
+                    travelRoll <= 22 ? 'quiet_travel' :
+                    travelRoll <= 49 ? 'passing_vignette' :
+                    travelRoll <= 57 ? 'hidden_cache' :
+                    travelRoll <= 67 ? 'environmental_sign' :
+                    travelRoll <= 76 ? 'point_of_interest' :
+                    travelRoll <= 84 ? 'wild_encounter' :
+                    travelRoll <= 97 ? 'social_opportunity' :
+                    'hidden_instance';
+            }
 
             outcome.travelRoll = travelRoll;
             outcome.event = event;
@@ -6341,6 +6595,33 @@ function resolveTravelStep(test) {
                     label: created.label,
                     atEntrance: true
                 };
+            } else if (event === 'quest_hook') {
+                const issuer = questIssuerSettlement(state);
+                const inquiryId = `overland-${test.stepId}`;
+                state.inquiries[`rumor:${inquiryId}`] = {
+                    id: inquiryId,
+                    type: 'rumor',
+                    zone: state.zone,
+                    roll: 10,
+                    result: 'genuine_unclaimed_quest_or_dungeon_hook',
+                    lootSeed: null,
+                    questSeed: {
+                        source: 'overland',
+                        roll: 10,
+                        result: 'genuine_unclaimed_quest_or_dungeon_hook'
+                    },
+                    questSeedConsumed: false
+                };
+                const offered = resolveQuestSeed({
+                    state,
+                    inquiryId,
+                    zone: state.zone,
+                    settlementId: issuer.id
+                });
+                state = offered.state;
+                outcome.questOffer = clone(offered.quest);
+                const updatedNode = state.world?.zones?.[state.zone]?.regionMap?.nodes?.[targetNode.id];
+                if (updatedNode) updatedNode.featureNote = 'Quest Lead';
             } else if (event === 'environmental_sign') {
                 const signs = [
                     'fresh tracks cross the route',
@@ -7528,10 +7809,19 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
 
     if (basePool.length === 0) return null;
 
+    const protectedSeeds = new Set(['hidden_instance', 'hidden_cache', 'quest_hook']);
+    const isProtected = node =>
+        !node.explored && !node.seededConsumed && protectedSeeds.has(node.seededEvent);
+    const isQuietSeed = node =>
+        ['quiet_travel', 'passing_vignette', null, undefined].includes(node.seededEvent);
+
     const freeFromQuests = basePool.filter(node => !activeQuestDestinations.has(node.id));
-    const tier1 = freeFromQuests.filter(node => !node.explored);
-    const tier2 = freeFromQuests.length > 0 ? freeFromQuests : basePool.filter(node => !node.explored);
-    const pool = tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : basePool;
+    const safeFree = freeFromQuests.filter(node => !isProtected(node));
+    const tier1Quiet = safeFree.filter(node => !node.explored && isQuietSeed(node));
+    const tier1 = tier1Quiet.length > 0 ? tier1Quiet : safeFree.filter(node => !node.explored);
+    const tier2 = safeFree.filter(node => node.explored);
+    const tier3 = freeFromQuests.length > 0 ? freeFromQuests : basePool.filter(node => !node.explored);
+    const pool = tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : tier3.length > 0 ? tier3 : basePool;
 
     return pool[roll(state, pool.length) - 1];
 }
@@ -10560,7 +10850,7 @@ function zoneExplorationProgress(state, zone = state.zone) {
     const denom = totalNodes > 0 ? totalNodes : 10;
     const effective = Math.min(
         1,
-        (exploredNodes + nonMsqInstancesCleared * 1.25 + sideQuestsCompleted * 0.75) / denom
+        (exploredNodes + nonMsqInstancesCleared * 2.5 + sideQuestsCompleted * 1.25) / denom
     );
 
     return {
@@ -13447,7 +13737,7 @@ async function runStoredMechanic(args) {
                             oneCase?.kind === 'travel' &&
                             caseResult.created
                         )
-                            ? [travelNarrationPacket(caseResult)]
+                            ? [travelNarrationPacket(caseResult, nextState)]
                             : []
                     ),
                     ...(
@@ -13533,7 +13823,7 @@ async function runStoredMechanic(args) {
             : batch &&
               oneCase?.kind === 'travel' &&
               caseResult.created
-                ? travelNarrationPacket(caseResult)
+                ? travelNarrationPacket(caseResult, nextState)
 
             : batch &&
               oneCase?.kind === 'sync_location' &&
@@ -14822,7 +15112,8 @@ globalThis.aethermoorMechanicsInterceptor =
                             'environmental_sign',
                             'point_of_interest',
                             'wild_encounter',
-                            'social_opportunity'
+                            'social_opportunity',
+                            'quest_hook'
                         ].includes(travelRes.event) ||
                         (Array.isArray(travelRes.rumorArrivals) && travelRes.rumorArrivals.length > 0)
                     )

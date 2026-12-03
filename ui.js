@@ -19,6 +19,8 @@ import {
     equippedTrinket,
     trinketBudget,
     SHADOW_UNLOCK_LEVEL,
+    QTIK_AWAKENING_LEVEL,
+    qtikMaxStunCharges,
     SHADOW_TYPE_LABELS,
     shadowTierFromLevel,
     shadowSummaryText,
@@ -861,7 +863,7 @@ export function createAethermoorUi(api) {
                     bonusText ? ` — ${bonusText}` : ''
                 )
                 : null,
-            el('div', { className: 'aethermoor-contract-popup-actions' }, accept, decl1n3, later)
+            el('div', { className: 'aethermoor-contract-popup-actions' }, accept, decline, later)
         );
 
         document.body.appendChild(popup);
@@ -2710,8 +2712,8 @@ export function createAethermoorUi(api) {
         const savedBagScrollTop = existingPanel?.querySelector('.aethermoor-charsheet-bag-scroll')?.scrollTop || 0;
         const statCards = [
             {
-                label: 'Crew ATK', value: String(stats.atk), sub: `Fire Melee: +${fireBonus}/exch`, accent: '#ef4444',
-                tooltip: `CREW ATTACK (${stats.atk})\n• Base (2 × Lv ${level}): +${baseAtk}\n• Active Weasels (${crew.weasels.active} × 2): +${weaselAtk}\n• Active Shadows: +${shadows.attack}\n• Tansy Gear: +${gearAtk}\n• Achievements: +${ach.atk}\n\nEFFECTS:\n• Physical Hit: (Effective ATK − Target DEF + 1d6)\n• Fire Melee Bonus: +${fireBonus} Fire dmg/exch (max(3, floor(ATK / 5)), ignores ATK debuffs)\n• Boss Gear Check: Must exceed Boss DEF to deal damage.`
+                label: 'Crew ATK', value: String(stats.atk), sub: `Ice Melee: +${fireBonus}/exch`, accent: '#ef4444',
+                tooltip: `CREW ATTACK (${stats.atk})\n• Base (2 × Lv ${level}): +${baseAtk}\n• Active Weasels (${crew.weasels.active} × 2): +${weaselAtk}\n• Active Shadows: +${shadows.attack}\n• Tansy Gear: +${gearAtk}\n• Achievements: +${ach.atk}\n\nEFFECTS:\n• Physical Hit: (Effective ATK − Target DEF + 1d6)\n• Ice Melee Bonus: +${fireBonus} Frost dmg/exch (max(3, floor(ATK / 5)), ignores ATK debuffs)\n• Boss Gear Check: Must exceed Boss DEF to deal damage.`
             },
             {
                 label: 'Frontline DEF', value: String(stats.def), sub: `Bodyguard: +${bodyguardDef} DEF`, accent: '#38bdf8',
@@ -2790,15 +2792,27 @@ export function createAethermoorUi(api) {
             );
         }
 
+        const qtikAwakened = level >= QTIK_AWAKENING_LEVEL;
         const titanCore = el('div', {
             className: 'aethermoor-doll-slot',
             dataset: { passive: 'true' },
-            title: "ELEMENTAL TITAN PHYSIOLOGY\nQ'tik's symbiote-bonded frame cannot wear standard human armor, weapons, or boots.\nShe equips 4 high-scaling accessory slots (Amulet, Wrist Cuffs, Ring 1, Ring 2) tuned for Bulwark (+2 DEF/Stat) or Vitality (+15 HP/Stat)."
+            title:
+                "ELEMENTAL TITAN PHYSIOLOGY\n" +
+                "Q'tik cannot wear standard human armor, weapons, or boots.\n" +
+                "She equips 4 high-scaling accessory slots (Amulet, Wrist Cuffs, Ring 1, Ring 2) tuned for Bulwark (+2 DEF/Stat) or Vitality (+15 HP/Stat).\n\n" +
+                (qtikAwakened
+                    ? "FIRST AWAKENING (ACTIVE):\n• Stun: 2 charges per encounter\n• Bodyguard: Intercepts 1st Skirmisher 100% each exchange, splits extras 50/50"
+                    : `FIRST AWAKENING (LV ${QTIK_AWAKENING_LEVEL}):\n• Stun: 2 charges per encounter\n• Bodyguard: Intercepts 1st Skirmisher 100% each exchange, splits extras 50/50`)
         },
             el('div', { className: 'aethermoor-doll-slot-header', text: 'Titan Core' }),
             el('div', { className: 'aethermoor-doll-slot-name', style: { color: '#38bdf8' }, text: 'Symbiote Frame' }),
-            el('div', { className: 'aethermoor-doll-slot-bonus', text: '+25 HP & +1 DEF / Lv' })
+            el('div', { className: 'aethermoor-doll-slot-bonus', text: '+25 HP & +1 DEF / Lv' }),
+            el('div', {
+                style: { color: qtikAwakened ? '#ffd166' : '#6e7f91', fontSize: '10px', marginTop: '2px' },
+                text: qtikAwakened ? '★ First Awakening' : `Awakens Lv ${QTIK_AWAKENING_LEVEL}`
+            })
         );
+
 
         const tansyLayout = [
             ['neck', 'headgear', null],
@@ -5210,6 +5224,27 @@ export function createAethermoorUi(api) {
         );
     }
 
+    function qtikCombatOptionsFor(state) {
+        const maxStuns = qtikMaxStunCharges(state?.crew?.level);
+        if (maxStuns <= 1) return QTIK_COMBAT_OPTIONS;
+
+        const inCombat = state?.encounter?.status === 'active';
+        const used = state?.encounter?.used || {};
+        const stunUsed = Number.isInteger(used.stunCount)
+            ? used.stunCount
+            : (used.stun ? 1 : 0);
+        const remaining = Math.max(0, maxStuns - stunUsed);
+
+        return QTIK_COMBAT_OPTIONS.map(option =>
+            option.value === 'stun'
+                ? {
+                    ...option,
+                    detail: inCombat ? `${remaining}/${maxStuns} left` : `${maxStuns}/fight`
+                }
+                : option
+        );
+    }
+
     function tansyCombatOptionsFor(state) {
         if (shadowUiUnlocked(state)) return TANSY_COMBAT_OPTIONS;
         return TANSY_COMBAT_OPTIONS.filter(
@@ -5328,12 +5363,17 @@ export function createAethermoorUi(api) {
 
     function updateCombatAbilityButtons(panel, state) {
         const used = state.encounter?.used || {};
+        const maxStuns = qtikMaxStunCharges(state.crew?.level);
+        const stunUsed = Number.isInteger(used.stunCount)
+            ? used.stunCount
+            : (used.stun ? 1 : 0);
+        const stunExhausted = stunUsed >= maxStuns || (maxStuns === 1 && Boolean(used.stun));
         const potionUses = normalizeEncounterPotionUses(state.encounter);
         const hasPotions = potionOptionsFor(state).length > 0;
         const canRaiseShadow = raiseShadowOptionsFor(state).length > 0;
         const canUnfuseShadow = unfuseShadowOptionsFor(state).length > 0;
 
-        if (used.stun && combatSelections.qtik === 'stun') combatSelections.qtik = 'fire_melee';
+        if (stunExhausted && combatSelections.qtik === 'stun') combatSelections.qtik = 'fire_melee';
         if (used.icePatch && combatSelections.qtik === 'ice_patch') combatSelections.qtik = 'fire_melee';
         if (used.surge && combatSelections.tansy === 'surge') combatSelections.tansy = 'visor';
         if ((!hasPotions || potionUses.qtik >= 4) && combatSelections.qtik === 'drink') combatSelections.qtik = 'fire_melee';
@@ -5349,7 +5389,7 @@ export function createAethermoorUi(api) {
             const value = button.dataset.value;
 
             const exhausted =
-                (group === 'qtik' && value === 'stun' && used.stun) ||
+                (group === 'qtik' && value === 'stun' && stunExhausted) ||
                 (group === 'qtik' && value === 'ice_patch' && used.icePatch) ||
                 (group === 'tansy' && value === 'surge' && used.surge) ||
                 (group === 'qtik' && value === 'drink' && (!hasPotions || potionUses.qtik >= 4)) ||
@@ -5366,7 +5406,9 @@ export function createAethermoorUi(api) {
                         ? 'No bound shadow can be fused right now (need an unbound role or 3 free/weasel slots)'
                         : value === 'unfuse_shadow'
                             ? 'No active shadows to unfuse'
-                            : 'Already used in this encounter'
+                            : value === 'stun' && maxStuns > 1
+                                ? `Already used ${maxStuns} times in this encounter`
+                                : 'Already used in this encounter'
                 : '';
 
             button.disabled = false;
@@ -5695,22 +5737,28 @@ export function createAethermoorUi(api) {
         const summons = crew.weasels.active + shadows.slots;
         const fire = Math.max(3, Math.floor(stats.atk / 5));
         const vitalsPierce = Math.floor(summons / 2);
+        const qtikAwakened = (crew.level || 1) >= QTIK_AWAKENING_LEVEL;
+        const maxStuns = qtikMaxStunCharges(crew.level);
 
         const descriptions = {
             qtik: {
                 fire_melee:
-                    `Adds ${fire} Fire damage per exchange ` +
+                    `Adds ${fire} Frost damage per exchange ` +
                     '(max(3, floor(derived ATK / 5)), unaffected by ATK debuffs) ' +
                     'and shreds target DEF by max(2, 2 × Target Tier) for the turn. ' +
                     'Carapace can reflect Q’tik’s personal damage.',
                 bodyguard:
-                    `Hunkers down to protect Tansy: redirects 50% of all Skirmisher damage ` +
-                    `onto Q’tik, completely blocks Sweeping Cleave splash to Tansy, ` +
+                    `Hunkers down to protect Tansy: ${
+                        qtikAwakened
+                            ? 'intercepts 100% of the first Skirmisher’s shot each exchange and redirects 50% of any additional Skirmishers onto Q’tik'
+                            : `redirects 50% of all Skirmisher damage onto Q’tik (Lv ${QTIK_AWAKENING_LEVEL}: intercepts 1st Skirmisher 100%)`
+                    }, completely blocks Sweeping Cleave splash to Tansy, ` +
                     `adds +${Math.max(2, Math.floor(stats.def / 3))} frontline DEF, ` +
                     'and reduces Base Bleed by 1 (min 1). Forfeits Q’tik’s personal attack ' +
                     'this turn (and takes no Carapace reflection).',
                 stun:
-                    'Once per encounter. The stunned foe loses its first ' +
+                    `${maxStuns > 1 ? `Up to ${maxStuns} times per encounter (First Awakening).` : `Once per encounter (2/encounter at Lv ${QTIK_AWAKENING_LEVEL}).`} ` +
+                    'The stunned foe loses its first ' +
                     'exchange response and has DEF reduced by 4 × its Tier ' +
                     'for the turn. Cancels its current Elite/Boss telegraph. ' +
                     'A guarding Brute may intercept.',
@@ -5727,7 +5775,7 @@ export function createAethermoorUi(api) {
                     'Choose a stocked potion below. Four potions per ' +
                     'character per encounter, including cleansing tonics. ' +
                     'Healing/cleansing occurs before exchanges. Ordinary ' +
-                    'attack rolls continue, but Fire/Bodyguard bonuses do not.'
+                    'attack rolls continue, but Ice Melee/Bodyguard bonuses do not.'
             },
             tansy: {
                 visor:
@@ -5834,7 +5882,7 @@ export function createAethermoorUi(api) {
                 label: 'Withering Lethargy',
                 describe: (stacks, tier) =>
                     `−${2 * tier * stacks} Crew ATK (−${2 * tier} per stack). ` +
-                    'Effective attack is clamped to zero. Fire bonus is unaffected.'
+                    'Effective attack is clamped to zero. Ice Melee bonus is unaffected.'
             },
             {
                 key: 'serrated_bleed',
@@ -5884,7 +5932,7 @@ export function createAethermoorUi(api) {
     }
 
     const QTIK_COMBAT_OPTIONS = [
-        { value: 'fire_melee', label: 'Fire Melee' },
+        { value: 'fire_melee', label: 'Ice Melee' },
         { value: 'bodyguard', label: 'Bodyguard' },
         { value: 'stun', label: 'Stun' },
         { value: 'ice_patch', label: 'Ice Patch' },
@@ -6090,7 +6138,7 @@ export function createAethermoorUi(api) {
         const currentStats = derived(state.crew);
         const controls = el('div', { className: 'aethermoor-combat-controls' },
             el('div', { className: 'aethermoor-ui-text', text: 'Commands locked outside active combat — hover for ability details.' }),
-            makeChoiceGroup(`Q'tik (${state.crew.qtik.hp}/${currentStats.qtikMaxHp} HP)`, 'qtik', QTIK_COMBAT_OPTIONS, null, () => {}),
+            makeChoiceGroup(`Q'tik (${state.crew.qtik.hp}/${currentStats.qtikMaxHp} HP)`, 'qtik', qtikCombatOptionsFor(state), null, () => {}),
             makeChoiceGroup(`Tansy (${state.crew.tansy.hp}/${currentStats.tansyMaxHp} HP)`, 'tansy', tansyCombatOptionsFor(state), null, () => {})
         );
 
@@ -6262,7 +6310,7 @@ export function createAethermoorUi(api) {
         const qtikGroup = makeChoiceGroup(
             `Q'tik (${state.crew.qtik.hp}/${currentStats.qtikMaxHp} HP)`,
             'qtik',
-            QTIK_COMBAT_OPTIONS,
+            qtikCombatOptionsFor(state),
             combatSelections.qtik,
             value => { combatSelections.qtik = value; showSelectedSubGroups(); refreshComboForecast(); }
         );

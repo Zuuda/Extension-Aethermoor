@@ -123,9 +123,6 @@ export function createAethermoorUi(api) {
         const oldOffers = new Set(
             oldJournal.offered.map(quest => quest.id)
         );
-        const oldCompleted = new Set(
-            oldJournal.completed.map(quest => quest.id)
-        );
         const oldAccepted = new Map(
             oldJournal.accepted.map(quest => [quest.id, quest])
         );
@@ -1655,92 +1652,6 @@ export function createAethermoorUi(api) {
             `Queued: ${parsed.label}. Send your next message to move.`,
             'Aethermoor'
         );
-    }
-
-    function renderCrewKnowledge(state) {
-        const entries = Object.values(state.discoveries || {}).filter(
-            entry => entry && typeof entry.id === 'string' && typeof entry.summary === 'string'
-        );
-
-        const groups = {};
-        const section = el('details', { className: 'aethermoor-knowledge' },
-            el('summary', { className: 'aethermoor-ui-heading', text: `CREW KNOWLEDGE · ${entries.length}` }),
-            [['unverified', 'Unverified'], ['established', 'Established']].map(([key, label]) => {
-                const count = entries.filter(
-                    entry => (entry.certainty === 'engine_established' ? 'established' : 'unverified') === key
-                ).length;
-                const group = el('details', { className: 'aethermoor-knowledge-group' },
-                    el('summary', { text: `${label} · ${count}` }),
-                    count === 0 ? el('div', { className: 'aethermoor-ui-text', text: 'No records yet.' }) : null
-                );
-                groups[key] = group;
-                return group;
-            })
-        );
-
-        function locationLabel(locationId) {
-            if (!locationId) return 'Location not recorded';
-            const place = state.places?.[locationId];
-            if (place?.label) return place.label;
-            const settlement = Object.values(state.world?.settlements || {}).find(e => e.locationId === locationId);
-            return settlement?.label || locationId;
-        }
-
-        const rumorSummaries = {
-            travelogue_flub_benign_oddity: 'This rumor concluded as a mistaken claim or benign oddity.',
-            already_cleared_by_other_immortals: 'Others had already cleared the subject of this rumor.',
-            hidden_cache: 'Following this rumor uncovered a hidden stash of goods.',
-            hidden_instance: 'Following this rumor uncovered a concealed one-time delve site.',
-            genuine_unclaimed_quest_or_dungeon_hook: 'Following this rumor revealed a genuine opportunity.'
-        };
-
-        const typeLabels = { testimony: 'Testimony', observation: 'Observation', confirmed_fact: 'Confirmed fact' };
-        const certaintyLabels = { unverified_claim: 'Unverified claim', engine_established: 'Established result' };
-
-        for (const entry of entries) {
-            const sourceId = entry.source?.id;
-            const sourceLead = state.leads?.[sourceId];
-            const sourceQuest = entry.source?.type === 'quest'
-                ? Object.values(state.quests || {}).flatMap(b => Array.isArray(b) ? b : []).find(q => q?.id === sourceId)
-                : null;
-            const testRecord = sourceLead?.testOnly === true ||
-                entry.source?.type === 'debug_rumor_fixture' ||
-                state.places?.[entry.learnedAtLocationId]?.testOnly === true;
-
-            const finding = sourceLead?.arrivalResolution?.finding || sourceLead?.finding;
-            const summary = entry.kind === 'rumor_resolution' && rumorSummaries[finding]
-                ? rumorSummaries[finding]
-                : entry.summary;
-            const sourceLabel = entry.source?.type === 'debug_rumor_fixture'
-                ? 'Debug rumor fixture'
-                : entry.source?.type === 'traveler'
-                    ? 'Traveler'
-                    : sourceQuest?.title || sourceLead?.label || sourceLead?.claim || sourceId || 'Source not recorded';
-
-            const lines = [
-                summary,
-                '',
-                certaintyLabels[entry.certainty] || 'Certainty not classified',
-                `Source: ${sourceLabel}`,
-                `Learned at: ${locationLabel(entry.learnedAtLocationId)}` +
-                    (Number.isInteger(entry.learnedAtZone)
-                        ? ` · ${zoneDisplayName(state, entry.learnedAtZone)} (z${entry.learnedAtZone})`
-                        : ''),
-                ...(entry.knowledgeType === 'testimony'
-                    ? ['This records what was said; the claim itself is not confirmed.']
-                    : [])
-            ];
-
-            const card = makeAethermoorSection(
-                `${testRecord ? 'TEST · ' : ''}${typeLabels[entry.knowledgeType] || 'Recorded knowledge'}`,
-                lines.join('\n'),
-                'world'
-            );
-            card.title = `Knowledge: ${entry.id}\nSource: ${sourceId || 'unknown'}`;
-            groups[entry.certainty === 'engine_established' ? 'established' : 'unverified'].appendChild(card);
-        }
-
-        return section;
     }
 
     async function readFreeSettlementState(shopLabel) {
@@ -3745,11 +3656,11 @@ export function createAethermoorUi(api) {
             style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
         },
             svg,
-            el('div', {
-                className: 'aethermoor-vendor-detail',
-                style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
-                text: '● You · ⚔ Threat · ✦ Chest · ✧ Lore/Scenic · ✓ Cleared · ? Unvisited · Click any reachable room to move'
-            })
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
+                    text: '● You · ⌂ Town · ◆ Site · ★ Quest · ! Rumor · » Border · ? Unexplored · Click highlighted nodes to move'
+                })
         );
 
         const section = makeAethermoorSection(
@@ -4270,115 +4181,10 @@ export function createAethermoorUi(api) {
         }
 
         appendQuestsDrawer(host, state, movementBlocked);
-        const leads = Object.values(state.leads || {})
-            .filter(lead =>
-                lead &&
-                lead.status === 'known' &&
-                lead.targetType === 'place' &&
-                (!lead.testOnly || lead.arrivalTest === true) &&
-                !lead.id?.startsWith('debug-destination-') &&
-                state.places?.[lead.targetId]
-            );
-
-        const rumors = leads.filter(lead =>
-            lead.kind === 'rumor' &&
-            lead.testOnly !== true &&
-            Number(state.places[lead.targetId]?.zone) === state.zone
-        );
-
-        if (rumors.length > 0) {
-            const rumorSection = makeAethermoorSection(
-                `RUMORS · CURRENT ZONE (${rumors.length})`,
-                'Known rumors and their destinations in this zone.',
-                'world'
-            );
-
-            for (const lead of rumors) {
-                const place = state.places[lead.targetId];
-                rumorSection.appendChild(el('div', {
-                    className: 'aethermoor-ui-text',
-                    text: `${place.label}\n${lead.claim || lead.label || lead.id}`
-                }));
-
-                if (lead.targetId === currentLocationId) {
-                    rumorSection.appendChild(el('div', {
-                        className: 'aethermoor-ui-text',
-                        text: 'The crew is here. A confirmed arrival resolves this rumor; check its saved result or any resulting quest offer.'
-                    }));
-                } else {
-                    addTravelAction(rumorSection, `Travel to ${place.label}`, lead.targetId);
-                }
-            }
-
-            host.appendChild(rumorSection);
-        } else {
-            host.appendChild(el('details', { className: 'aethermoor-knowledge' },
-                el('summary', { className: 'aethermoor-ui-heading', text: 'RUMORS · CURRENT ZONE · 0' }),
-                el('div', { className: 'aethermoor-ui-text', style: { marginTop: '6px' }, text: 'No open rumors in this zone.' })
-            ));
-        }
-
-        const olderRumors = Object.values(state.leads || {}).filter(lead => {
-            const place = state.places?.[lead?.targetId];
-            return lead?.kind === 'rumor' && lead.testOnly !== true && place &&
-                Number.isInteger(Number(place.zone)) && Number(place.zone) < state.zone;
-        });
-
-        if (olderRumors.length > 0) {
-            host.appendChild(el('details', { className: 'aethermoor-knowledge' },
-                el('summary', { className: 'aethermoor-ui-heading', text: `EARLIER-ZONE RUMORS · ${olderRumors.length}` }),
-                olderRumors.map(lead => {
-                    const place = state.places[lead.targetId];
-                    return el('div', {
-                        className: 'aethermoor-ui-text',
-                        style: { marginTop: '8px' },
-                        text: `${zoneDisplayName(state, place.zone)} (z${place.zone}) · ${place.label} · ` +
-                            `${lead.status === 'known' ? 'Unresolved' : 'Investigated'}\n${lead.claim || lead.label || lead.id}`
-                    });
-                })
-            ));
-        }
-
         const nextZone = world.zones?.[state.zone + 1];
         const nextSettlement = nextZone
             ? world.settlements?.[nextZone.primarySettlementId]
             : null;
-
-        const settlements = Object.values(world.settlements || {})
-            .filter(settlement => {
-                if (!settlement?.locationId) return false;
-                if (settlement.locationId === currentLocationId) return false;
-                if (settlement.locationId === journey?.destinationId) return false;
-                if (settlement.locationId === nearbySettlement?.locationId) return false;
-                if (settlement.locationId === nextSettlement?.locationId) return false;
-                if (Number(settlement.zone) < state.zone) return false;
-
-                const hasKnownPlace = Boolean(state.places?.[settlement.locationId]);
-                const hasKnownLead = leads.some(lead => lead.targetId === settlement.locationId);
-                return hasKnownPlace || hasKnownLead;
-            });
-
-        const settlementSection = makeAethermoorSection(
-            'KNOWN SETTLEMENTS',
-            settlements.length
-                ? 'Settlements the crew knows about.'
-                : 'No other known settlements.',
-            'world'
-        );
-
-        for (const settlement of settlements) {
-            const place = state.places?.[settlement.locationId];
-            const label = place?.label || settlement.label;
-
-            addTravelAction(
-                settlementSection,
-                `Travel to ${label}`,
-                settlement.locationId
-            );
-        }
-
-        host.appendChild(settlementSection);
-        host.appendChild(renderCrewKnowledge(state));
 
         if (!journey && !regionMap?.nodes) {
             const exploreSection = makeAethermoorSection(

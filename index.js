@@ -10824,9 +10824,9 @@ function resolveZoneSpine(test) {
     );
 
     const textLimits = {
-        publicTension: [10, 280],
-        hiddenTruth: [10, 280],
-        bossConcept: [5, 180]
+        publicTension: [10, 600],
+        hiddenTruth: [10, 600],
+        bossConcept: [5, 350]
     };
 
     for (const [key, [minLen, maxLen]] of Object.entries(textLimits)) {
@@ -14344,6 +14344,62 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
         entries: queue
     };
 }
+function crewLocationStatusLine(state) {
+    const regionName = zoneDisplayName(state, state.zone);
+    const zoneRecord = state.world?.zones?.[state.zone];
+    const primarySettlement = zoneRecord
+        ? state.world?.settlements?.[zoneRecord.primarySettlementId]
+        : null;
+    const hubLabel = primarySettlement?.label || 'town';
+
+    if (state.activeInstanceId) {
+        const inst = state.instances?.[state.activeInstanceId];
+        const room = inst?.rooms?.[inst.currentRoomId];
+        const instLabel = inst?.label || 'an instance';
+        const roomLabel = room?.label ? ` — ${room.label}` : '';
+        return `**Location:** Inside ${instLabel}${roomLabel} (${regionName}). Do not leave the site or return to ${hubLabel} in prose without an engine move.`;
+    }
+
+    if (state.currentJourney) {
+        return `**Location:** Traveling on the road toward ${state.currentJourney.destinationLabel || 'the next destination'} (${regionName}). Do not arrive or return to ${hubLabel} in prose without an engine move.`;
+    }
+
+    const locId = state.currentLocationId;
+    const settlement = Object.values(state.world?.settlements || {}).find(
+        entry => entry.locationId === locId && entry.zone === state.zone
+    );
+    if (settlement) {
+        return `**Location:** ${settlement.label} (settlement, ${regionName}).`;
+    }
+
+    const regionMap = zoneRecord?.regionMap;
+    const placeLabel = regionMap?.nodes?.[locId]
+        ? regionNodeDisplayLabel(state, regionMap, locId)
+        : (state.places?.[locId]?.label || 'the wilds');
+
+    let distanceText = '';
+    if (regionMap?.nodes?.[locId] && regionMap.hubId && regionMap.nodes[regionMap.hubId]) {
+        const dist = { [regionMap.hubId]: 0 };
+        const queue = [regionMap.hubId];
+        while (queue.length > 0) {
+            const cur = queue.shift();
+            if (cur === locId) break;
+            for (const nextId of regionMap.nodes[cur]?.exits || []) {
+                if (dist[nextId] === undefined) {
+                    dist[nextId] = dist[cur] + 1;
+                    queue.push(nextId);
+                }
+            }
+        }
+        if (Number.isInteger(dist[locId]) && dist[locId] > 0) {
+            const hops = dist[locId];
+            distanceText = ` — ${hops} ${hops === 1 ? 'stretch' : 'stretches'} out from ${hubLabel}`;
+        }
+    }
+
+    return `**Location:** ${placeLabel} (${regionName}${distanceText}). Do not march the crew back to ${hubLabel} or change locations in prose without an engine move.`;
+}
+
 function makeAethermoorHandoffMessage(entries, state = null) {
     const hasCombatHandoff = entries.some(entry => entry.type === 'combat');
 
@@ -14405,6 +14461,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         const statusLines = [
             '## CREW STATUS',
             statusLine,
+            crewLocationStatusLine(state),
             ...(hasCombatHandoff
                 ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her)."]
                 : []),

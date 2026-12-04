@@ -13487,10 +13487,39 @@ function appendAethermoorHandoff(queue, entry, revision) {
         id: `${revision}-${queue.length + 1}`,
         type: entry.type,
         packet: entry.packet,
+        ...(entry.subtype
+            ? { subtype: entry.subtype }
+            : {}),
         ...(entry.encounterId
             ? { encounterId: entry.encounterId }
             : {})
     });
+}
+
+function encounterLocationSummary(state) {
+    const regionName = zoneDisplayName(state, state.zone);
+    if (state.activeInstanceId) {
+        const inst = state.instances?.[state.activeInstanceId];
+        const room = inst?.rooms?.[inst.currentRoomId];
+        const instLabel = inst?.label || 'an instance';
+        const roomLabel = room?.label ? ` — ${room.label}` : '';
+        return `Inside ${instLabel}${roomLabel} (${regionName})`;
+    }
+    if (state.currentJourney) {
+        return `On the road toward ${state.currentJourney.destinationLabel || 'the next destination'} (${regionName})`;
+    }
+    const locId = state.currentLocationId;
+    const settlement = Object.values(state.world?.settlements || {}).find(
+        entry => entry.locationId === locId && entry.zone === state.zone
+    );
+    if (settlement) {
+        return `${settlement.label} (${regionName})`;
+    }
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    const placeLabel = regionMap?.nodes?.[locId]
+        ? regionNodeDisplayLabel(state, regionMap, locId)
+        : (state.places?.[locId]?.label || 'the wilds');
+    return `${placeLabel} (${regionName})`;
 }
 
 async function runStoredMechanic(args) {
@@ -13744,22 +13773,30 @@ async function runStoredMechanic(args) {
                 ? nextState.encounter.victoryReceipt
                 : null;
 
+        const fightLocation = isCombatTurn
+            ? encounterLocationSummary(savedState)
+            : null;
+
         const narrationPacket = completedFightReceipt
             ? [
                 'PRIVATE COMPLETED FIGHT — narrate in this reply; do not recite this heading.',
+                `Fight location: ${fightLocation} (if the crew also moved to a new location this turn, narrate finishing this fight here before narrating their departure and arrival).`,
                 'Continue directly from the player’s fictional decision to engage.',
                 'The UI has already resolved the entire encounter. Do not ask',
                 'whether to fight, restart combat, or resolve another turn.',
                 combatRecapPrompt(completedFightReceipt, nextState)
             ].join('\n')
             : isCombatTurn
-                ? combatNarrationPacket(
-                    {
-                        ...caseResult,
-                        summary: stateSummary(nextState, revision)
-                    },
-                    batch ? oneCase.actions : args.actions
-                )
+                ? [
+                    `Fight location: ${fightLocation}.`,
+                    combatNarrationPacket(
+                        {
+                            ...caseResult,
+                            summary: stateSummary(nextState, revision)
+                        },
+                        batch ? oneCase.actions : args.actions
+                    )
+                ].join('\n')
                 : null;
 
         const questActionPacket =
@@ -13794,44 +13831,14 @@ async function runStoredMechanic(args) {
             ['active', 'spotted'].includes(nextEncounter?.status) &&
             nextEncounter.id !== previousEncounter?.id;
 
-        const discoveryPacket =
-            batch &&
-            oneCase?.kind === 'quest_reveal_terminal' &&
-            caseResult.created !== false
-                ? [
-                    discoveryNarrationPacket(nextState.encounter, nextState),
-                    questTerminalNarrationPacket(
-                        nextState.encounter,
-                        findQuestById(
-                            nextState,
-                            nextState.encounter.questTerminal.questId
-                        )
-                    )
-                ].join('\n\n')
-
-            : batch &&
-              oneCase?.kind === 'instance' &&
-              oneCase.action === 'open_chest' &&
-              caseResult.created
-                ? instanceChestNarrationPacket(caseResult)
-
-            : batch &&
-              oneCase?.kind === 'instance' &&
-              ['enter', 'move', 'exit'].includes(oneCase.action) &&
-              caseResult.created
-                ? [
-                    instanceNarrationPacket(caseResult),
-                    ...(caseResult.encounter
-                        ? [
-                            discoveryNarrationPacket(
-                                nextState.encounter,
-                                nextState
-                            )
-                        ]
-                        : [])
-                ].join('\n\n')
-
-            : beganNewEncounter
+        const encounterDiscoveryPacket =
+            beganNewEncounter ||
+            (
+                batch &&
+                oneCase?.kind === 'quest_reveal_terminal' &&
+                caseResult.created !== false &&
+                nextEncounter
+            )
                 ? [
                     discoveryNarrationPacket(nextEncounter, nextState),
                     ...(nextEncounter.questTerminal
@@ -13844,39 +13851,22 @@ async function runStoredMechanic(args) {
                                 )
                             )
                         ]
-                        : []),
-                    ...(batch &&
-                        oneCase?.kind === 'quest_event' &&
-                        caseResult.created &&
-                        caseResult.questGate
-                        ? [
-                            questDiscoveryNarrationPacket(
-                                caseResult,
-                                findQuestById(
-                                    nextState,
-                                    caseResult.questId
-                                )
-                            )
-                        ]
-                        : []),
-                    ...(
-                        caseResult.journey ||
-                        (
-                            batch &&
-                            oneCase?.kind === 'travel' &&
-                            caseResult.created
-                        )
-                            ? [travelNarrationPacket(caseResult, nextState)]
-                            : []
-                    ),
-                    ...(
-                        batch &&
-                        oneCase?.kind === 'investigate_sign' &&
-                        caseResult.created
-                            ? [trailSignInvestigationNarrationPacket(caseResult)]
-                            : []
-                    )
+                        : [])
                 ].join('\n\n')
+                : null;
+
+        const discoveryPacket =
+            batch &&
+            oneCase?.kind === 'instance' &&
+            oneCase.action === 'open_chest' &&
+            caseResult.created
+                ? instanceChestNarrationPacket(caseResult)
+
+            : batch &&
+              oneCase?.kind === 'instance' &&
+              ['enter', 'move', 'exit'].includes(oneCase.action) &&
+              caseResult.created
+                ? instanceNarrationPacket(caseResult)
 
             : batch &&
               oneCase?.kind === 'shadows' &&
@@ -13949,9 +13939,14 @@ async function runStoredMechanic(args) {
               caseResult.created
                 ? trailSignInvestigationNarrationPacket(caseResult)
 
-            : batch &&
-              oneCase?.kind === 'travel' &&
-              caseResult.created
+            : (
+                caseResult.journey ||
+                (
+                    batch &&
+                    oneCase?.kind === 'travel' &&
+                    caseResult.created
+                )
+            )
                 ? travelNarrationPacket(caseResult, nextState)
 
             : batch &&
@@ -13989,14 +13984,21 @@ async function runStoredMechanic(args) {
 
         /*
          * Only the latest report for this encounter should reach the
-         * next GM reply. On victory, that report contains the saved
-         * full-fight recap. Do not discard handoffs for other encounters
-         * or unrelated quest, travel, and discovery results.
+         * next GM reply. When an encounter is fought or avoided before
+         * its initial spotted announcement was narrated, prune that
+         * superseded "spotted, not engaged" handoff as well.
          */
-        if (narrationPacket && nextState.encounter?.id) {
+        const resolvesSpottedEncounter =
+            Boolean(narrationPacket) ||
+            (batch && oneCase?.kind === 'avoid' && caseResult.created);
+
+        if (resolvesSpottedEncounter && nextState.encounter?.id) {
             for (let index = handoffQueue.length - 1; index >= 0; index--) {
                 if (
-                    handoffQueue[index].type === 'combat' &&
+                    (
+                        handoffQueue[index].type === 'combat' ||
+                        handoffQueue[index].subtype === 'encounter_spotted'
+                    ) &&
                     handoffQueue[index].encounterId ===
                         nextState.encounter.id
                 ) {
@@ -14022,6 +14024,19 @@ async function runStoredMechanic(args) {
                 {
                     type: 'discovery',
                     packet: discoveryPacket
+                },
+                revision
+            );
+        }
+
+        if (encounterDiscoveryPacket) {
+            appendAethermoorHandoff(
+                handoffQueue,
+                {
+                    type: 'discovery',
+                    subtype: 'encounter_spotted',
+                    encounterId: nextEncounter?.id,
+                    packet: encounterDiscoveryPacket
                 },
                 revision
             );
@@ -15686,12 +15701,13 @@ globalThis.aethermoorMechanicsInterceptor =
                 id: 'narrative-encounter-request-context',
                 type: 'narrative_encounter_request',
                 packet:
-                    'The extension cannot see the fiction. If someone or something ' +
-                    'tries to fight the crew in the scene, tell the extension inside ' +
+                    'The extension cannot see the fiction. Random overland and site encounters are already rolled by the engine—do NOT invent unprovoked ambushes on quiet turns. ' +
+                    'ONLY when the crew’s own actions, a failed negotiation, or an already-established threat in the scene directly leads to a confrontation, tell the extension inside ' +
                     '<plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> or ' +
                     '<AETHERMOOR:REQUEST_ENCOUNTER type="elite">. The extension rolls the foes and leaves them spotted, not engaged.'
             });
         }
+
         if (contextState && contextState.encounter?.status !== 'active') {
             const savedUserPosition = lastUserIndex >= 0
                 ? chat.slice(0, lastUserIndex).filter(item => item?.is_system !== true).length

@@ -618,7 +618,7 @@ export const INSTANCE_ARCHETYPES = {
     wilderness_den: {
         id: 'wilderness_den',
         label: 'Wilderness Den / Lair',
-        ecology: 'Clearly hostile beasts, apex monsters, or territorial monster-folk and mutated wildlife.',
+        ecology: 'Clearly hostile predators, apex monsters, mutated wildlife, or aggressive monster-folk war-bands (never peaceful wildlife with young or civilian camps).',
         roomRoles: {
             entrance: 'marked trailhead, cave mouth, or thicket breach',
             chamber: 'contested hunting ground, burrow, or nesting ledge',
@@ -662,8 +662,131 @@ export const ZONE_SPINE_AXES = {
         id: 'regional_ecology',
         label: 'Regional Ecology / Monster-Folk Pressure',
         guidance:
-            'A non-humanoid or monster-folk pressure (apex migration, territorial monster-girl clan, mana-blight nest, or awakened regional terror) is reshaping the territory and squeezing routes or settlements.',
+            'A non-humanoid or monster-folk pressure (apex migration, aggressive monster-folk war-band, mana-blight terror, or awakened regional menace) is reshaping the territory and squeezing routes or settlements.',
         forcesPrompt: '1–3 involved forces (e.g., the dominant monster/monster-folk group plus any local hunters, settlers, or rival packs)'
+    }
+};
+
+export const ZONE_SPINE_LOCI = {
+    wilds_autonomous: {
+        id: 'wilds_autonomous',
+        label: 'Wilds & Outlands (Unrelated to Town)',
+        guidance:
+            'The conflict takes place entirely out in the wilds, ruins, or borderlands. The local settlement is just a normal trade stop and safe harbor—do NOT tie the crisis to town governance, taxes, or local merchants.'
+    },
+    infrastructure_core: {
+        id: 'infrastructure_core',
+        label: 'Pre-Calamity System / Site',
+        guidance:
+            'Centered on a major Pre-Calamity installation, transit network, conduit grid, or sealed complex whose failure, activation, or breach threatens the region.'
+    },
+    frontier_converging: {
+        id: 'frontier_converging',
+        label: 'External Surge / Outsider Friction',
+        guidance:
+            'Driven by outside arrivals—rival Immortal expeditions, invading monster forces, or cross-border war-bands—disrupting the region from beyond its normal routine.'
+    },
+    settlement_civic: {
+        id: 'settlement_civic',
+        label: 'Settlement-Centered',
+        guidance:
+            'Anchored directly around the local settlement’s survival, defenses, trade lifelines, or competing local powers.'
+    }
+};
+
+export const ZONE_SPINE_POPULACES = {
+    nonhuman_settlement: {
+        id: 'nonhuman_settlement',
+        label: 'Non-Human Aethermoor Settlement',
+        guidance:
+            'The region’s settlement and residents are predominantly a non-human Aethermoor people suited to the geography (e.g., scaled riverfolk, subterranean carapace-kin, cliff-dwelling winged folk, amphibious deep-dwellers, or beastkin) rather than humans.'
+    },
+    monsterfolk_clans: {
+        id: 'monsterfolk_clans',
+        label: 'Monster-Folk War-Clans / Outland Territories',
+        guidance:
+            'Sapient monster-folk factions or armed war-bands hold territory outside the settlement with their own rivalries and ambitions. Keep hostile actors strictly to armed fighters and war-parties—never civilian villages or families.'
+    },
+    mixed_frontier: {
+        id: 'mixed_frontier',
+        label: 'Mixed Frontier & Reckless Immortals',
+        guidance:
+            'A lively mix of Aethermoor species, frontier locals, and loud or overconfident Immortal crews/guilds meddling in regional sites.'
+    },
+    imperial_remnants: {
+        id: 'imperial_remnants',
+        label: 'Imperial Automata, Wards & Legacy Custodians',
+        guidance:
+            'Still-active Pre-Calamity constructs, automated wards, or eccentric legacy custodian orders still enforcing old Imperial protocols across the territory.'
+    },
+    human_frontier: {
+        id: 'human_frontier',
+        label: 'Grounded Settlers & Frontier Trades',
+        guidance:
+            'Ordinary frontier settlers, surveyors, craft guilds, and caravan outfits making a living around the region’s Imperial bones.'
+    }
+};
+
+export const ZONE_SPINE_DRIVERS = {
+    rogue_hardware: {
+        id: 'rogue_hardware',
+        label: 'Runaway / Malfunctioning Imperial Hardware',
+        guidance:
+            'A Pre-Calamity reactor, defense grid, weather-spire, or warden system is destabilizing or running a lethal purge loop—impersonal, dangerous, and impossible to negotiate with.'
+    },
+    blight_apex: {
+        id: 'blight_apex',
+        label: 'Mutated / Blight-Maddened Monster Menace',
+        guidance:
+            'An aether-warped terror, mana-blight apex, or corrupted monster pack is rampaging or spreading corruption—unambiguously hostile and destructive (never a starving animal or protective nesting mother).'
+    },
+    warband_aggressors: {
+        id: 'warband_aggressors',
+        label: 'Hostile Raiders, War-Party, or Ruthless Syndicate',
+        guidance:
+            'An armed, predatory fighting force (raider war-band, ruthless monster-folk war-chief, rogue Immortal PK/mercenary crew, or brutal syndicate enforcers) actively preying on the region. Strictly armed combatants—no non-combatants or families.'
+    },
+    awakened_guardian: {
+        id: 'awakened_guardian',
+        label: 'Unsealed Vault Threat / Rogue Warden or Chimera',
+        guidance:
+            'An Imperial security warden, war-construct, bound chimera, or hostile revenant broke loose from a breached vault or tripped seal and attacks anything in its expanding perimeter.'
+    },
+    rival_escalation: {
+        id: 'rival_escalation',
+        label: 'Destructive Clash of Armed Forces',
+        guidance:
+            'Two aggressive armed factions (e.g., rival monster-folk war-parties, clashing mercenary crews, or raiders fighting over an Imperial weapon) are tearing up the region, centered on an aggressive warlord or hijacked war-engine.'
+    }
+};
+
+export const ZONE_SPINE_APPROACHES = {
+    indirect_countermeasure: {
+        id: 'indirect_countermeasure',
+        label: 'Indirect Preparation / Countermeasure Hunt',
+        guidance:
+            'The climax threat cannot simply be rushed head-on (shielded, sealed, runaway core, or overwhelming edge). Early chapters recover specific countermeasures—Imperial shutdown manuals, dampening rods, bypass keys, or disabling outer relays—so the climactic showdown becomes winnable.'
+    },
+    weaken_network: {
+        id: 'weaken_network',
+        label: 'Dismantle Outer Anchors',
+        guidance:
+            'Early chapters knock out the threat’s outer supports—relay pylons, forward camps, supply caches, or lieutenant strongholds—stripping its backing or forcing the boss into the open.'
+    },
+    race_for_leverage: {
+        id: 'race_for_leverage',
+        label: 'Expedition / Race for Access',
+        guidance:
+            'Escalating instability or hostile rivals create urgency around a sealed regional prize or core site; early chapters track routes, recover access keys/intel, or cut off rival teams before the climactic breach.'
+    },
+    trail_of_escalation: {
+        id: 'trail_of_escalation',
+        label: 'Escalating Trail of Incidents',
+        guidance:
+            'Outlying disruptions (wrecked waystations, strange anomalies, stranded scouts, or skirmishes) gradually trace inward to the true source, culminating in a decisive confrontation at its heart.'
+    }
+};
+
     }
 };
 // This is the end of data.js

@@ -132,6 +132,12 @@ export function contractOfferedCardHtml(quest) {
     const salvageHtml = salvage?.name
         ? `<div><b>Salvage:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(formatGearLabel(salvage))}</b></div>`
         : '';
+    const displayTitle = quest.labelEstablished === true
+        ? quest.title
+        : '[Quest Title]';
+    const displayObjective = quest.labelEstablished === true
+        ? (quest.currentGate?.objective || '')
+        : '[Short Objective]';
 
     return systemLogCardHtml({
         accent: isMsq ? '#c084fc' : '#d99b26',
@@ -140,11 +146,12 @@ export function contractOfferedCardHtml(quest) {
             : 'System Log // Contract Offered',
         rightHtml: rightBadge,
         bodyHtml:
-            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(quest.title)}</b> — ${escapeSystemLogHtml(quest.currentGate?.objective || '')}</div>` +
+            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(displayTitle)}</b> — ${escapeSystemLogHtml(displayObjective)}</div>` +
             `<div style="margin-top:4px;"><b>Payout:</b> <b style="color:#4ade80;">${quest.payout.xp} XP</b> | <b style="color:#ffd166;">${quest.payout.silver}s</b> | <b style="color:#38bdf8;">+${quest.payout.repSteps} Rep</b></div>` +
             salvageHtml,
-        buttons: ['accept', 'decl1n3', 'close']
+        buttons: ['accept', 'decline', 'close']
     });
+
 }
 
 export function contractCompleteCardHtml({ title, rank = null, contractType = null, rewards, isMsq = false }) {
@@ -944,6 +951,21 @@ export function travelNarrationPacket(result, state = null) {
         }
     }
 
+    if (result.autoEnteredInstance) {
+        const site = result.autoEnteredInstance;
+        const exits = (site.knownExits || []).map(exit =>
+            exit.blocked
+                ? `${exit.label} (blocked until this room is cleared)`
+                : exit.label
+        ).join(', ') || 'none';
+
+        lines.push(
+            `Upon reaching the site, the crew stepped directly inside ${site.label} (${site.roomLabel}).`,
+            'The entrance area has no combat threat. Describe the architecture, atmosphere, and threshold naturally without adding extra loot, quests, or encounters.',
+            `Visible passages deeper inside: ${exits}.`
+        );
+    }
+
     for (const questGate of result.questGates || []) {
         const questLabel = questGate.questId
             ? ` for quest ${questGate.questId}`
@@ -1214,6 +1236,14 @@ const SYSTEM_REWARD_BOUNDARY_LINES = [
     '- The NPC voices only the local problem, need, or urgency.'
 ];
 
+function questLabelInstructionLines(quest) {
+    if (!quest?.id || quest.labelEstablished === true) return [];
+    return [
+        '- **Diegetic Quest Label:** Invent a short, grounded title (3–60 chars) and a concise 1-sentence objective matching the scene. Replace ONLY [Quest Title] and [Short Objective] in the HTML card below, and register the exact same values in `<plan>` with:',
+        `<AETHERMOOR:QUEST_LABEL id="${quest.id}">{"title":"Quest Title","objective":"Short Objective"}</AETHERMOOR:QUEST_LABEL>`
+    ];
+}
+
 export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
     const zone = quest.msq?.zone ?? quest.seed?.zone ?? state?.zone;
     const spine = state?.world?.zones?.[zone]?.spine;
@@ -1272,6 +1302,7 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
         `- **Objective:** ${quest.currentGate.objective}`,
         '',
         ...SYSTEM_REWARD_BOUNDARY_LINES,
+        ...questLabelInstructionLines(quest),
         '- Do NOT mention total chapter count or meta story structure.',
         '- Portray the in-world hook first, then display this exact System HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
         '',
@@ -1302,12 +1333,12 @@ export function questOfferNarrationPacket(quest, state = null) {
         `- **First Objective:** ${quest.currentGate.objective}`,
         '',
         ...SYSTEM_REWARD_BOUNDARY_LINES,
+        ...questLabelInstructionLines(quest),
         '- Portray the concern in-world first, then display this exact System offer HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
         '',
         contractOfferedCardHtml(quest)
     ].join('\n');
 }
-
 
 export function inventoryActionNarrationPacket(result, action) {
     if (action === 'equip') {
@@ -2152,6 +2183,7 @@ export function settlementWorkContextPacket(state, settlement) {
         `- **Objective:** ${quest.currentGate.objective}`,
         '',
         ...SYSTEM_REWARD_BOUNDARY_LINES,
+        ...questLabelInstructionLines(quest),
         '',
         '**Follow these steps in order:**',
         '1. **In-world beat first:** Show a specific request, remark, need, notice, or clue that makes this concern apparent to Q’tik and Tansy before showing the System window. If another quest in the scene sounds similar, make it clear this is separate work (never share a destination or trip).',

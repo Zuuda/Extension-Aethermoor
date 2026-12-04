@@ -325,11 +325,9 @@ export function createAethermoorUi(api) {
                     ? [`Current gate: ${quest.currentGate?.step || 1}/${quest.currentGate?.total || quest.gates}`]
                     : []),
                 `Objective: ${quest.currentGate?.objective || 'not established'}`,
-                ...(quest.instanceId
-                    ? ['Location: Hostile multi-room site marked on the regional map.']
-                    : quest.inTown === true
-                        ? ['Location: Inside the settlement (no travel required).']
-                        : [])
+                ...(quest.inTown === true
+                    ? ['Location: Inside the settlement (no travel required).']
+                    : [])
             );
         } else if (quest.status === 'abandoned') {
             lines.push(
@@ -416,13 +414,11 @@ export function createAethermoorUi(api) {
 .aethermoor-queued-move-cancel { padding:2px 7px; color:#f87171; background:#12161c; border:1px solid #f87171; border-radius:2px; cursor:pointer; font:inherit; flex-shrink:0; }
 .aethermoor-queued-move-cancel:hover, .aethermoor-queued-move-cancel:focus-visible { color:#ffffff; background:#2b181c; }
 .aethermoor-panel-close { min-width:28px; padding:3px 8px; color:#9caab8; background:transparent; border:1px solid #2b3542; cursor:pointer; }
-.aethermoor-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:7px 8px; background:#101419; border-bottom:1px solid #1f2730; }
+.aethermoor-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:7px 8px; background:#101419; border-bottom:1px solid #1f2730; }
 .aethermoor-tab { min-width:0; padding:6px; color:#9caab8; background:#181d23; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font-size:11px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .aethermoor-tab.active { color:#ffffff; }
 .aethermoor-tab[data-tab="combat"].active { border-top:2px solid #ef4444; }
-.aethermoor-tab[data-tab="quests"].active { border-top:2px solid #d99b26; }
 .aethermoor-tab[data-tab="world"].active { border-top:2px solid #4da6ff; }
-.aethermoor-tab[data-tab="instances"].active { border-top:2px solid #c084fc; }
 .aethermoor-tab[data-tab="inventory"].active { border-top:2px solid #4ade80; }
 .aethermoor-tab[data-tab="shops"].active { border-top:2px solid #ffd166; }
 .aethermoor-tab[data-tab="achievements"].active { border-top:2px solid #fbbf24; }
@@ -645,7 +641,7 @@ export function createAethermoorUi(api) {
         aethermoorTabViews = {};
 
         for (const tab of [
-            'combat', 'quests', 'world', 'instances', 'inventory', 'shops',
+            'combat', 'world', 'inventory', 'shops',
             'achievements', 'aethernet'
         ]) {
             const view = el('section', {
@@ -841,11 +837,6 @@ export function createAethermoorUi(api) {
                 })
             ),
             el('div', { className: 'aethermoor-contract-popup-title', text: quest.title }),
-            el('div', { text: quest.pitch || '' }),
-            el('div', {
-                style: { marginTop: '6px' },
-                text: `Objective: ${quest.currentGate?.objective || 'Not recorded'}`
-            }),
             el('div', { className: 'aethermoor-contract-popup-rewards' },
                 el('b', { style: { color: '#4ade80' }, text: `${quest.payout.xp} XP` }),
                 ' | ',
@@ -1071,9 +1062,7 @@ export function createAethermoorUi(api) {
                 toastr.info(successText, 'Aethermoor');
             }
 
-            if (tab === 'quests') {
-                await renderQuestTab(host);
-            } else if (tab === 'inventory') {
+            if (tab === 'inventory') {
                 await renderInventoryTab(host);
             } else if (tab === 'aethernet') {
                 await renderAetherNetTab(host);
@@ -1108,15 +1097,7 @@ export function createAethermoorUi(api) {
         }
     }
 
-    async function renderQuestTab(host) {
-        const snapshot = await loadTabSnapshot(host, 'QUEST JOURNAL', 'quest');
-        if (!snapshot) return;
-
-        const state = snapshot.state;
-        const movementBlocked =
-            Boolean(state.activeInstanceId) ||
-            ['active', 'spotted'].includes(state.encounter?.status);
-
+    function appendQuestsDrawer(host, state, movementBlocked) {
         const journal = ensureQuestJournal(state);
         const accepted = journal.accepted.filter(
             quest => quest.status === 'in_progress'
@@ -1125,8 +1106,21 @@ export function createAethermoorUi(api) {
             quest => quest.status === 'offered'
         );
 
-        host.replaceChildren();
-        markCampaignViewRendered(snapshot);
+        const statusParts = [];
+        if (accepted.length > 0) statusParts.push(`${accepted.length} in progress`);
+        if (offered.length > 0) statusParts.push(`${offered.length} delayed`);
+        const summaryLabel = statusParts.length > 0
+            ? `QUESTS · ${statusParts.join(' · ')}`
+            : 'QUESTS · None active';
+
+        const hasUrgentAction =
+            offered.length > 0 ||
+            accepted.some(q => q.deliveryReady === true);
+        const isOpen = renderWorldTab.questsOpen !== undefined
+            ? Boolean(renderWorldTab.questsOpen)
+            : hasUrgentAction;
+
+        const container = el('div', { className: 'aethermoor-quest-drawer-body' });
 
         function makeQuestDrawer(summaryText, bodyText, { isMsq = false, isHistory = false, open = true } = {}) {
             const body = el('div', { className: 'aethermoor-quest-drawer-body' },
@@ -1143,7 +1137,7 @@ export function createAethermoorUi(api) {
             return { drawer, body };
         }
 
-        function addQuestAction(container, quest, label, action) {
+        function addQuestAction(row, quest, label, action) {
             const button = makeAethermoorAction(
                 label,
                 'quest',
@@ -1153,7 +1147,7 @@ export function createAethermoorUi(api) {
                     try {
                         await runAethermoorPanelCase(
                             host,
-                            'quests',
+                            'world',
                             {
                                 name: `journal_quest_${action}`,
                                 kind: 'quest',
@@ -1176,7 +1170,7 @@ export function createAethermoorUi(api) {
                 }
             );
 
-            container.appendChild(button);
+            row.appendChild(button);
         }
 
         function renderAcceptedQuest(quest) {
@@ -1239,7 +1233,7 @@ export function createAethermoorUi(api) {
                         'combat',
                         () => runAethermoorPanelCase(
                             host,
-                            'quests',
+                            'world',
                             {
                                 name: 'reveal_quest_terminal',
                                 kind: 'quest_reveal_terminal',
@@ -1275,7 +1269,7 @@ export function createAethermoorUi(api) {
                         try {
                             await runAethermoorPanelCase(
                                 host,
-                                'quests',
+                                'world',
                                 {
                                     name: 'manual_quest_found',
                                     kind: 'quest_event',
@@ -1362,7 +1356,7 @@ export function createAethermoorUi(api) {
                             try {
                                 await runAethermoorPanelCase(
                                     host,
-                                    'quests',
+                                    'world',
                                     {
                                         name: 'manual_quest_delivery',
                                         kind: 'quest_delivery',
@@ -1399,69 +1393,6 @@ export function createAethermoorUi(api) {
                 );
             }
 
-            const destinationId =
-                bringingPersonToSafety || returningWithCargo
-                    ? quest.turnIn.locationId
-                    : quest.destinationId;
-
-            if (
-                destinationId &&
-                destinationId !== state.currentLocationId
-            ) {
-                const journey = state.currentJourney?.destinationId === destinationId
-                    ? state.currentJourney
-                    : null;
-
-                if (journey) {
-                    body.appendChild(el('div', {
-                        className: 'aethermoor-ui-text',
-                        text: `Journey: ${journey.completedSegments}/${journey.totalSegments} segments` +
-                            (journey.status === 'paused' ? ' · interrupted' : '')
-                    }));
-                }
-
-                if (journey?.status === 'paused' && hasLiveEncounter) {
-                    primaryRow.appendChild(
-                        makeAethermoorAction(
-                            'Fight!',
-                            'combat',
-                            () => openAethermoorTab('combat')
-                        )
-                    );
-                } else {
-                    const move = makeAethermoorAction(
-                        journey?.completedSegments === journey?.totalSegments
-                            ? 'Finish Journey'
-                            : journey
-                                ? 'Continue Journey'
-                                : bringingPersonToSafety
-                                    ? 'Bring to Safety'
-                                    : returningWithCargo
-                                        ? 'Return Cargo'
-                                        : 'Travel to Objective',
-                        'quest',
-                        () => copyAethermoorCommand(
-                            destinationCommand(destinationId)
-                        )
-                    );
-
-                    move.disabled = movementBlocked;
-                    primaryRow.appendChild(move);
-
-                    if (journey && state.trailSign && !movementBlocked) {
-                        const investigate = makeAethermoorAction(
-                            'Pause & Investigate',
-                            'world',
-                            () => copyAethermoorCommand(
-                                investigateSignCommand(state.trailSign.id)
-                            )
-                        );
-                        investigate.title = `Investigate: ${state.trailSign.sign}`;
-                        primaryRow.appendChild(investigate);
-                    }
-                }
-            }
-
             if (primaryRow.childElementCount > 0) {
                 body.appendChild(primaryRow);
             }
@@ -1470,15 +1401,15 @@ export function createAethermoorUi(api) {
             addQuestAction(dangerRow, quest, 'Fail Quest', 'fail');
             addQuestAction(dangerRow, quest, 'Cancel Quest', 'cancel');
             body.appendChild(dangerRow);
-            host.appendChild(drawer);
+            container.appendChild(drawer);
         }
 
         function renderOfferedQuest(quest) {
             const isMsq = quest.isMsq === true;
-            const prefix = isMsq ? 'MAIN STORY OFFER' : 'QUEST OFFER';
+            const prefix = isMsq ? 'MAIN STORY DELAYED' : 'QUEST DELAYED';
             const { drawer, body } = makeQuestDrawer(
                 `${prefix} · ${quest.title}`,
-                formatQuestStatus(quest) + '\n\n' + (quest.pitch || ''),
+                formatQuestStatus(quest),
                 { isMsq, open: true }
             );
 
@@ -1486,7 +1417,7 @@ export function createAethermoorUi(api) {
             addQuestAction(row, quest, 'Accept Quest', 'accept');
             addQuestAction(row, quest, 'Decline Quest', 'decline');
             body.appendChild(row);
-            host.appendChild(drawer);
+            container.appendChild(drawer);
         }
 
         const msqAccepted = accepted.filter(quest => quest.isMsq === true);
@@ -1500,24 +1431,18 @@ export function createAethermoorUi(api) {
         for (const quest of sideOffered) renderOfferedQuest(quest);
 
         if (accepted.length === 0 && offered.length === 0) {
-            host.appendChild(
-                makeAethermoorSection(
-                    'NO CURRENT QUESTS',
-                    'No offered or in-progress quests. Explore or follow rumors ' +
-                        'to discover new opportunities.',
-                    'quest'
-                )
-            );
+            container.appendChild(el('div', {
+                className: 'aethermoor-ui-text',
+                text: 'No active or delayed quests.'
+            }));
         }
 
         const historyCounts = [
             ['Completed', journal.completed.length],
             ['Failed', journal.failed.length],
             ['Declined', journal.declined.length],
-            ['Abandoned', journal.abandoned.length],
             ['Cancelled', journal.cancelled.length]
         ];
-
         const historyEntries = [
             ...[...journal.completed].reverse().map(quest =>
                 `• [Done] ${quest.isMsq ? '[MSQ] ' : ''}${quest.title}`
@@ -1526,17 +1451,21 @@ export function createAethermoorUi(api) {
                 `• [Failed] ${quest.isMsq ? '[MSQ] ' : ''}${quest.title}`
             )
         ];
-
-        const completedLines = historyEntries.length > 0
-            ? historyEntries.join('\n')
-            : 'No completed or failed quests yet.';
-
         const { drawer: historyDrawer } = makeQuestDrawer(
             `QUEST HISTORY · ${historyCounts.map(([l, c]) => `${l}: ${c}`).join(' · ')}`,
-            completedLines,
+            historyEntries.length > 0 ? historyEntries.join('\n') : 'No completed or failed quests yet.',
             { isHistory: true, open: false }
         );
-        host.appendChild(historyDrawer);
+        container.appendChild(historyDrawer);
+
+        host.appendChild(el('details', {
+            className: 'aethermoor-quest-drawer',
+            open: isOpen,
+            onToggle: e => { renderWorldTab.questsOpen = e.currentTarget.open; }
+        },
+            el('summary', { text: summaryLabel }),
+            container
+        ));
     }
     /*
      * Queued movement is stored in memory and scoped to the current chat's
@@ -1615,12 +1544,8 @@ export function createAethermoorUi(api) {
     function clearAethermoorQueuedMove() {
         aethermoorQueuedMove = null;
         updateAethermoorQueuedMoveBar();
-        if (aethermoorPanelOpen && aethermoorTabViews) {
-            if (aethermoorActiveTab === 'instances' && aethermoorTabViews.instances) {
-                void renderInstanceTab(aethermoorTabViews.instances);
-            } else if (aethermoorActiveTab === 'world' && aethermoorTabViews.world) {
-                void renderWorldTab(aethermoorTabViews.world);
-            }
+        if (aethermoorPanelOpen && aethermoorActiveTab === 'world' && aethermoorTabViews?.world) {
+            void renderWorldTab(aethermoorTabViews.world);
         }
     }
 
@@ -1723,12 +1648,8 @@ export function createAethermoorUi(api) {
         };
 
         updateAethermoorQueuedMoveBar();
-        if (aethermoorPanelOpen && aethermoorTabViews) {
-            if (aethermoorActiveTab === 'instances' && aethermoorTabViews.instances) {
-                void renderInstanceTab(aethermoorTabViews.instances);
-            } else if (aethermoorActiveTab === 'world' && aethermoorTabViews.world) {
-                void renderWorldTab(aethermoorTabViews.world);
-            }
+        if (aethermoorPanelOpen && aethermoorActiveTab === 'world' && aethermoorTabViews?.world) {
+            void renderWorldTab(aethermoorTabViews.world);
         }
         toastr.info(
             `Queued: ${parsed.label}. Send your next message to move.`,
@@ -3656,374 +3577,235 @@ export function createAethermoorUi(api) {
         }
     }
 
-    async function renderInstanceTab(host) {
-        const snapshot = await loadTabSnapshot(host, 'INSTANCE', 'world');
-        if (!snapshot) return;
-        const state = snapshot.state;
-        host.replaceChildren();
-        markCampaignViewRendered(snapshot);
-
-        const blocked = ['active', 'spotted']
-            .includes(state.encounter?.status);
-
-        if (state.activeInstanceId) {
-            const instance = state.instances?.[state.activeInstanceId];
-
-            if (!instance) {
-                host.appendChild(
-                    makeAethermoorSection(
-                        'INSTANCE',
-                        'Saved active instance is unavailable.',
-                        'world'
-                    )
-                );
-                return;
-            }
-
-            if (state.encounter?.instanceId === instance.id) {
-                appendEncounterCard(host, state, 'instances');
-            }
-
-            const room = instance.rooms?.[instance.currentRoomId];
-
-            if (!room) {
-                host.appendChild(
-                    makeAethermoorSection(
-                        'INSTANCE',
-                        'Saved instance room is unavailable.',
-                        'world'
-                    )
-                );
-                return;
-            }
-
-            const known = new Set();
-
-            for (const visited of Object.values(instance.rooms)) {
-                if (!visited.visited) continue;
-                known.add(visited.id);
-                for (const exitId of visited.exits) known.add(exitId);
-            }
-
-            const allRooms = Object.values(instance.rooms);
-            const pos = {};
-            allRooms.forEach((entry, index) => {
-                pos[entry.id] = {
-                    x: Number.isFinite(entry.x) ? entry.x : 0,
-                    y: Number.isFinite(entry.y) ? entry.y : index
-                };
-            });
-
-            const knownRooms = allRooms.filter(entry => known.has(entry.id));
-            const xs = knownRooms.map(entry => pos[entry.id].x);
-            const ys = knownRooms.map(entry => pos[entry.id].y);
-            const minX = Math.min(...xs);
-            const maxX = Math.max(...xs);
-            const minY = Math.min(...ys);
-            const maxY = Math.max(...ys);
-
-            const step = 42;
-            const pad = 24;
-            const svgWidth = Math.max(120, (maxX - minX) * step + pad * 2);
-            const svgHeight = Math.max(72, (maxY - minY) * step + pad * 2);
-            const svgEl = (tag, attrs = {}, text = null) => {
-                const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-                for (const [k, v] of Object.entries(attrs)) {
-                    if (v !== undefined && v !== null && v !== false) node.setAttribute(k, String(v));
-                }
-                if (text !== null) node.textContent = text;
-                return node;
-            };
-
-            const svg = svgEl('svg', { viewBox: `0 0 ${svgWidth} ${svgHeight}`, width: svgWidth, height: svgHeight });
-            Object.assign(svg.style, { display: 'block', maxWidth: '100%', height: 'auto', margin: '4px auto 2px' });
-
-            const toPx = id => ({
-                cx: pad + (pos[id].x - minX) * step + (svgWidth - ((maxX - minX) * step + pad * 2)) / 2,
-                cy: pad + (pos[id].y - minY) * step + (svgHeight - ((maxY - minY) * step + pad * 2)) / 2
-            });
-
-            const drawnEdges = new Set();
-            for (const entry of knownRooms) {
-                for (const exitId of entry.exits || []) {
-                    if (!known.has(exitId)) continue;
-                    const edgeKey = [entry.id, exitId].sort().join('--');
-                    if (drawnEdges.has(edgeKey)) continue;
-                    drawnEdges.add(edgeKey);
-
-                    const p1 = toPx(entry.id);
-                    const p2 = toPx(exitId);
-                    const isBlocked = (instance.rooms[exitId]?.requiresCleared || []).some(
-                        reqId => instance.rooms[reqId]?.threatStatus !== 'cleared'
-                    );
-
-                    svg.appendChild(svgEl('line', {
-                        x1: p1.cx, y1: p1.cy, x2: p2.cx, y2: p2.cy,
-                        stroke: isBlocked ? '#6e7f91' : '#3b4a5e',
-                        'stroke-width': 2,
-                        'stroke-dasharray': isBlocked ? '3 3' : null
-                    }));
-                }
-            }
-
-            const activeQueuedRoomId =
-                aethermoorQueuedMove?.metadata === getContext().chatMetadata &&
-                aethermoorQueuedMove.parsed?.kind === 'instance' &&
-                aethermoorQueuedMove.parsed.instanceId === instance.id &&
-                aethermoorQueuedMove.parsed.action === 'move'
-                    ? aethermoorQueuedMove.parsed.roomId
-                    : null;
-
-            for (const entry of knownRooms) {
-                const { cx, cy } = toPx(entry.id);
-                const isCurrent = entry.id === room.id;
-                const isQueued = entry.id === activeQueuedRoomId;
-                const unvisited = !entry.visited;
-                const hasThreat = entry.threatStatus === 'unresolved';
-                const hasChest = Boolean(entry.chest && !entry.chest.opened);
-                const isSide = Boolean(entry.feature);
-                const cleared = entry.threatStatus === 'cleared';
-                const unmet = (entry.requiresCleared || []).filter(
-                    requiredId => instance.rooms[requiredId]?.threatStatus !== 'cleared'
-                );
-                const path = !isCurrent && !blocked ? findInstancePath(instance, room.id, entry.id) : null;
-                const canMoveHere = Boolean(path);
-                const fill = isCurrent ? '#2d1b4e' : isQueued ? '#2a2312' : unvisited ? '#12161c'
-                    : hasThreat ? '#2b181c' : hasChest ? '#2a2312' : isSide ? '#132433' : '#181d23';
-                const stroke = isCurrent ? '#c084fc' : isQueued ? '#ffd166' : unvisited ? '#6e7f91'
-                    : hasThreat ? '#ef4444' : hasChest ? '#ffd166' : isSide ? '#38bdf8' : cleared ? '#4ade80' : '#4da6ff';
-                const glyph = unvisited ? '?' : hasThreat ? '⚔' : hasChest ? '✦'
-                    : isSide ? '✧' : isCurrent ? '●' : cleared ? '✓' : '·';
-
-                const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
-                if (canMoveHere) {
-                    group.append(
-                        svgEl('circle', { cx, cy, r: 16, fill: 'transparent' }),
-                        svgEl('circle', {
-                            cx, cy, r: isQueued ? 14.5 : 13.5, fill: 'none',
-                            stroke: isQueued ? '#ffd166' : '#4da6ff',
-                            'stroke-opacity': isQueued ? 0.95 : 0.45,
-                            'stroke-width': isQueued ? 2 : 1
-                        })
-                    );
-                    group.addEventListener('click', () => copyAethermoorCommand(instanceCommand(instance.id, 'move', entry.id)));
-                }
-
-                const labelEl = svgEl('text', {
-                    x: cx, y: cy + 3.5, 'text-anchor': 'middle', fill: stroke,
-                    'font-size': 10, 'font-family': 'Consolas, monospace'
-                }, glyph);
-                labelEl.style.pointerEvents = 'none';
-
-                const tactic = entry.threat?.tactic && entry.threat.tactic !== 'none'
-                    ? ` · ${packTacticDefinition(entry.threat.tactic).label}`
-                    : '';
-                const statusText = unvisited ? 'Unvisited exit'
-                    : hasThreat ? `Threat unresolved${tactic}`
-                    : hasChest ? 'Unopened chest'
-                    : isSide ? `${entry.feature === 'lore' ? 'Lore' : 'Scenic'} alcove`
-                    : cleared ? 'Cleared' : 'Visited';
-                const moveHint = canMoveHere
-                    ? (path.length > 2 ? '\nClick to retrace steps and move here' : '\nClick to move here')
-                    : !isCurrent && unmet.length > 0
-                        ? `\nBlocked — clear ${unmet.map(id => instance.rooms[id]?.label || id).join(', ')} first`
-                        : !isCurrent && blocked ? '\nResolve or avoid the encounter first' : '';
-
-                group.append(
-                    svgEl('circle', {
-                        class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 12 : 10, fill, stroke,
-                        'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
-                        'stroke-dasharray': unvisited && !isQueued ? '3 2' : null
-                    }),
-                    labelEl,
-                    svgEl('title', {}, `${entry.label}${isCurrent ? ' (Here)' : ''}\n${statusText}${moveHint}`)
-                );
-                svg.appendChild(group);
-            }
-
-            const mapWrap = el('div', {
-                style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
-            },
-                svg,
-                el('div', {
-                    className: 'aethermoor-vendor-detail',
-                    style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
-                    text: '● You · ⚔ Threat · ✦ Chest · ✧ Lore/Scenic · ✓ Cleared · ? Unvisited · Click any reachable room to move'
-                })
+    function appendActiveInstanceSection(host, state, blocked) {
+        const instance = state.instances?.[state.activeInstanceId];
+        if (!instance) {
+            host.appendChild(
+                makeAethermoorSection('INSTANCE', 'Saved active instance is unavailable.', 'world')
             );
-
-            const section = makeAethermoorSection(
-                `INSTANCE · ${instance.label}`,
-                `Current room: ${room.label}\n` +
-                    `Status: ${instance.status}` +
-                    (blocked
-                        ? '\n\nResolve or avoid the encounter before moving.'
-                        : ''),
-                'world'
-            );
-            section.appendChild(mapWrap);
-
-            if (room.chest && !room.chest.opened) {
-                const openChest = makeAethermoorAction(
-                    'Open Chest',
-                    'quest',
-                    async () => {
-                        openChest.disabled = true;
-
-                        try {
-                            const output = await runStoredMechanic({
-                                cases: [{
-                                    name: 'open_instance_chest',
-                                    kind: 'instance',
-                                    action: 'open_chest',
-                                    instanceId: instance.id
-                                }]
-                            });
-
-                            assert(
-                                output?.ok === true &&
-                                output.results?.[0]?.ok !== false,
-                                output?.results?.[0]?.error ||
-                                    'Could not open chest'
-                            );
-
-                            toastr.success(
-                                'Chest opened! Contents saved and queued for the GM.',
-                                'Aethermoor'
-                            );
-                            await renderInstanceTab(host);
-                        } catch (error) {
-                            openChest.disabled = false;
-                            toastr.error(
-                                error instanceof Error
-                                    ? error.message
-                                    : String(error),
-                                'Aethermoor'
-                            );
-                        }
-                    }
-                );
-
-                openChest.disabled =
-                    blocked || room.threatStatus === 'unresolved';
-                section.appendChild(openChest);
-            }
-
-            const leave = makeAethermoorAction(
-                room.id === 'entrance'
-                    ? 'Leave instance'
-                    : instance.status === 'exhausted'
-                        ? 'Leave instance (cleared)'
-                        : 'Leave instance (retrace out)',
-                'world',
-                () => copyAethermoorCommand(
-                    instanceCommand(instance.id, 'exit')
-                )
-            );
-            leave.disabled = blocked;
-            section.appendChild(leave);
-
-            host.appendChild(section);
             return;
         }
 
-        const zoneInstances = Object.values(state.instances || {})
-            .filter(site => site && site.zone === state.zone)
-            .sort((a, b) => {
-                const aKnown = a.id === `instance-z${state.zone}-known` ? 0 : 1;
-                const bKnown = b.id === `instance-z${state.zone}-known` ? 0 : 1;
-                return aKnown - bKnown;
-            });
-
-        const openInstances = zoneInstances.filter(
-            site => site.status !== 'exhausted'
-        );
-        const clearedInstances = zoneInstances.filter(
-            site => site.status === 'exhausted'
-        );
-
-        if (openInstances.length === 0) {
-            host.appendChild(
-                makeAethermoorSection(
-                    'INSTANCE',
-                    clearedInstances.length > 0
-                        ? 'All discovered instances in this zone are cleared.'
-                        : 'No known instance in the current zone.',
-                    'world'
-                )
-            );
+        if (state.encounter?.instanceId === instance.id) {
+            appendEncounterCard(host, state, 'world');
         }
 
-        for (const instance of openInstances) {
-            const atEntrance =
-                state.currentLocationId === instance.entranceId &&
-                !state.currentJourney;
-
-            const journey =
-                state.currentJourney?.destinationId === instance.entranceId
-                    ? state.currentJourney
-                    : null;
-
-            const heading = instance.kind === 'hidden'
-                ? 'HIDDEN INSTANCE (ONE-TIME)'
-                : 'REGIONAL INSTANCE';
-
-            const statusDetail = atEntrance
-                ? '\nThe crew is at its entrance.'
-                : journey
-                    ? `\nJourney: ${journey.completedSegments}/` +
-                        `${journey.totalSegments} segments` +
-                        (journey.status === 'paused'
-                            ? ' · interrupted'
-                            : '')
-                    : '';
-
-            const section = makeAethermoorSection(
-                heading,
-                `${instance.label}\nStatus: ${instance.status}${statusDetail}`,
-                'world'
+        const room = instance.rooms?.[instance.currentRoomId];
+        if (!room) {
+            host.appendChild(
+                makeAethermoorSection('INSTANCE', 'Saved instance room is unavailable.', 'world')
             );
+            return;
+        }
 
-            const command = atEntrance
-                ? instanceCommand(instance.id, 'enter')
-                : destinationCommand(instance.entranceId);
+        const known = new Set();
+        for (const visited of Object.values(instance.rooms)) {
+            if (!visited.visited) continue;
+            known.add(visited.id);
+            for (const exitId of visited.exits) known.add(exitId);
+        }
 
-            const pausedByFight =
-                journey?.status === 'paused' && blocked;
+        const allRooms = Object.values(instance.rooms);
+        const pos = {};
+        allRooms.forEach((entry, index) => {
+            pos[entry.id] = {
+                x: Number.isFinite(entry.x) ? entry.x : 0,
+                y: Number.isFinite(entry.y) ? entry.y : index
+            };
+        });
 
-            const button = pausedByFight
-                ? makeAethermoorAction(
-                    'Fight!',
-                    'combat',
-                    () => openAethermoorTab('combat')
-                )
-                : makeAethermoorAction(
-                    atEntrance
-                        ? 'Enter instance'
-                        : journey?.completedSegments === journey?.totalSegments
-                            ? 'Journey to instance'
-                            : journey
-                                ? 'Continue to instance'
-                                : 'Journey to instance',
-                    'world',
-                    () => copyAethermoorCommand(command)
+        const knownRooms = allRooms.filter(entry => known.has(entry.id));
+        const xs = knownRooms.map(entry => pos[entry.id].x);
+        const ys = knownRooms.map(entry => pos[entry.id].y);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+
+        const step = 42;
+        const pad = 24;
+        const svgWidth = Math.max(120, (maxX - minX) * step + pad * 2);
+        const svgHeight = Math.max(72, (maxY - minY) * step + pad * 2);
+        const svgEl = (tag, attrs = {}, text = null) => {
+            const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+            for (const [k, v] of Object.entries(attrs)) {
+                if (v !== undefined && v !== null && v !== false) node.setAttribute(k, String(v));
+            }
+            if (text !== null) node.textContent = text;
+            return node;
+        };
+
+        const svg = svgEl('svg', { viewBox: `0 0 ${svgWidth} ${svgHeight}`, width: svgWidth, height: svgHeight });
+        Object.assign(svg.style, { display: 'block', maxWidth: '100%', height: 'auto', margin: '4px auto 2px' });
+
+        const toPx = id => ({
+            cx: pad + (pos[id].x - minX) * step + (svgWidth - ((maxX - minX) * step + pad * 2)) / 2,
+            cy: pad + (pos[id].y - minY) * step + (svgHeight - ((maxY - minY) * step + pad * 2)) / 2
+        });
+
+        const drawnEdges = new Set();
+        for (const entry of knownRooms) {
+            for (const exitId of entry.exits || []) {
+                if (!known.has(exitId)) continue;
+                const edgeKey = [entry.id, exitId].sort().join('--');
+                if (drawnEdges.has(edgeKey)) continue;
+                drawnEdges.add(edgeKey);
+
+                const p1 = toPx(entry.id);
+                const p2 = toPx(exitId);
+                const isBlocked = (instance.rooms[exitId]?.requiresCleared || []).some(
+                    reqId => instance.rooms[reqId]?.threatStatus !== 'cleared'
                 );
 
-            button.disabled = pausedByFight ? false : blocked;
-            section.appendChild(button);
-            host.appendChild(section);
+                svg.appendChild(svgEl('line', {
+                    x1: p1.cx, y1: p1.cy, x2: p2.cx, y2: p2.cy,
+                    stroke: isBlocked ? '#6e7f91' : '#3b4a5e',
+                    'stroke-width': 2,
+                    'stroke-dasharray': isBlocked ? '3 3' : null
+                }));
+            }
         }
 
-        if (clearedInstances.length > 0) {
-            host.appendChild(el('details', { className: 'aethermoor-knowledge' },
-                el('summary', { className: 'aethermoor-ui-heading', text: `CLEARED SITES · ${clearedInstances.length}` }),
-                clearedInstances.map(instance => el('div', {
-                    className: 'aethermoor-ui-text',
-                    style: { marginTop: '6px' },
-                    text: `${instance.label} · ${instance.kind === 'hidden' ? 'Hidden site' : 'Known site'} · Cleared`
-                }))
-            ));
+        const activeQueuedRoomId =
+            aethermoorQueuedMove?.metadata === getContext().chatMetadata &&
+            aethermoorQueuedMove.parsed?.kind === 'instance' &&
+            aethermoorQueuedMove.parsed.instanceId === instance.id &&
+            aethermoorQueuedMove.parsed.action === 'move'
+                ? aethermoorQueuedMove.parsed.roomId
+                : null;
+
+        for (const entry of knownRooms) {
+            const { cx, cy } = toPx(entry.id);
+            const isCurrent = entry.id === room.id;
+            const isQueued = entry.id === activeQueuedRoomId;
+            const unvisited = !entry.visited;
+            const hasThreat = entry.threatStatus === 'unresolved';
+            const hasChest = Boolean(entry.chest && !entry.chest.opened);
+            const isSide = Boolean(entry.feature);
+            const cleared = entry.threatStatus === 'cleared';
+            const unmet = (entry.requiresCleared || []).filter(
+                requiredId => instance.rooms[requiredId]?.threatStatus !== 'cleared'
+            );
+            const path = !isCurrent && !blocked ? findInstancePath(instance, room.id, entry.id) : null;
+            const canMoveHere = Boolean(path);
+            const fill = isCurrent ? '#2d1b4e' : isQueued ? '#2a2312' : unvisited ? '#12161c'
+                : hasThreat ? '#2b181c' : hasChest ? '#2a2312' : isSide ? '#132433' : '#181d23';
+            const stroke = isCurrent ? '#c084fc' : isQueued ? '#ffd166' : unvisited ? '#6e7f91'
+                : hasThreat ? '#ef4444' : hasChest ? '#ffd166' : isSide ? '#38bdf8' : cleared ? '#4ade80' : '#4da6ff';
+            const glyph = unvisited ? '?' : hasThreat ? '⚔' : hasChest ? '✦'
+                : isSide ? '✧' : isCurrent ? '●' : cleared ? '✓' : '·';
+
+            const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
+            if (canMoveHere) {
+                group.append(
+                    svgEl('circle', { cx, cy, r: 16, fill: 'transparent' }),
+                    svgEl('circle', {
+                        cx, cy, r: isQueued ? 14.5 : 13.5, fill: 'none',
+                        stroke: isQueued ? '#ffd166' : '#4da6ff',
+                        'stroke-opacity': isQueued ? 0.95 : 0.45,
+                        'stroke-width': isQueued ? 2 : 1
+                    })
+                );
+                group.addEventListener('click', () => copyAethermoorCommand(instanceCommand(instance.id, 'move', entry.id)));
+            }
+
+            const labelEl = svgEl('text', {
+                x: cx, y: cy + 3.5, 'text-anchor': 'middle', fill: stroke,
+                'font-size': 10, 'font-family': 'Consolas, monospace'
+            }, glyph);
+            labelEl.style.pointerEvents = 'none';
+
+            const tactic = entry.threat?.tactic && entry.threat.tactic !== 'none'
+                ? ` · ${packTacticDefinition(entry.threat.tactic).label}`
+                : '';
+            const statusText = unvisited ? 'Unvisited exit'
+                : hasThreat ? `Threat unresolved${tactic}`
+                : hasChest ? 'Unopened chest'
+                : isSide ? `${entry.feature === 'lore' ? 'Lore' : 'Scenic'} alcove`
+                : cleared ? 'Cleared' : 'Visited';
+            const moveHint = canMoveHere
+                ? (path.length > 2 ? '\nClick to retrace steps and move here' : '\nClick to move here')
+                : !isCurrent && unmet.length > 0
+                    ? `\nBlocked — clear ${unmet.map(id => instance.rooms[id]?.label || id).join(', ')} first`
+                    : !isCurrent && blocked ? '\nResolve or avoid the encounter first' : '';
+
+            group.append(
+                svgEl('circle', {
+                    class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 12 : 10, fill, stroke,
+                    'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
+                    'stroke-dasharray': unvisited && !isQueued ? '3 2' : null
+                }),
+                labelEl,
+                svgEl('title', {}, `${entry.label}${isCurrent ? ' (Here)' : ''}\n${statusText}${moveHint}`)
+            );
+            svg.appendChild(group);
         }
+
+        const mapWrap = el('div', {
+            style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
+        },
+            svg,
+            el('div', {
+                className: 'aethermoor-vendor-detail',
+                style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
+                text: '● You · ⚔ Threat · ✦ Chest · ✧ Lore/Scenic · ✓ Cleared · ? Unvisited · Click any reachable room to move'
+            })
+        );
+
+        const section = makeAethermoorSection(
+            `SITE MAP · ${instance.label}`,
+            `Current room: ${room.label} · Status: ${instance.status}` +
+                (blocked ? '\nResolve or avoid the encounter before moving.' : ''),
+            'world'
+        );
+        section.appendChild(mapWrap);
+
+        const row = el('div', { className: 'aethermoor-action-row' });
+
+        if (room.chest && !room.chest.opened) {
+            const openChest = makeAethermoorAction(
+                'Open Chest',
+                'quest',
+                async () => {
+                    openChest.disabled = true;
+                    try {
+                        const output = await runStoredMechanic({
+                            cases: [{
+                                name: 'open_instance_chest',
+                                kind: 'instance',
+                                action: 'open_chest',
+                                instanceId: instance.id
+                            }]
+                        });
+                        assert(
+                            output?.ok === true && output.results?.[0]?.ok !== false,
+                            output?.results?.[0]?.error || 'Could not open chest'
+                        );
+                        toastr.success('Chest opened! Contents saved and queued for the GM.', 'Aethermoor');
+                        await renderWorldTab(host);
+                    } catch (error) {
+                        openChest.disabled = false;
+                        toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                    }
+                }
+            );
+            openChest.disabled = blocked || room.threatStatus === 'unresolved';
+            row.appendChild(openChest);
+        }
+
+        const leave = makeAethermoorAction(
+            room.id === 'entrance'
+                ? 'Leave site'
+                : instance.status === 'exhausted'
+                    ? 'Leave site (cleared)'
+                    : 'Leave site (retrace out)',
+            'world',
+            () => copyAethermoorCommand(instanceCommand(instance.id, 'exit'))
+        );
+        leave.disabled = blocked;
+        row.appendChild(leave);
+        section.appendChild(row);
+        host.appendChild(section);
     }
 
     async function renderWorldTab(host) {
@@ -4145,16 +3927,12 @@ export function createAethermoorUi(api) {
         }
 
         if (state.activeInstanceId) {
-            host.appendChild(
-                makeAethermoorSection(
-                    'INSIDE AN INSTANCE',
-                    'Open the Instance tab for the room map and exits. ' +
-                        'World destinations remain visible, but overland ' +
-                        'travel is unavailable until you leave.',
-                    'world'
-                )
-            );
-        } else if (movementBlocked) {
+            appendActiveInstanceSection(host, state, ['active', 'spotted'].includes(state.encounter?.status));
+            appendQuestsDrawer(host, state, movementBlocked);
+            return;
+        }
+
+        if (movementBlocked) {
             host.appendChild(
                 makeAethermoorSection(
                     'TRAVEL PAUSED',
@@ -4491,22 +4269,7 @@ export function createAethermoorUi(api) {
             host.appendChild(section);
         }
 
-        const journal = ensureQuestJournal(state);
-        const acceptedCount = journal.accepted.filter(
-            quest => quest?.status === 'in_progress'
-        ).length;
-
-        if (acceptedCount > 0) {
-            host.appendChild(
-                makeAethermoorSection(
-                    'QUEST DESTINATIONS',
-                    `${acceptedCount} quest(s) in progress. ` +
-                        'Open Quests for their objectives and travel commands.',
-                    'quest'
-                )
-            );
-        }
-
+        appendQuestsDrawer(host, state, movementBlocked);
         const leads = Object.values(state.leads || {})
             .filter(lead =>
                 lead &&
@@ -4796,8 +4559,7 @@ export function createAethermoorUi(api) {
         ]?.state;
 
         const shopsAvailable = Boolean(freeZoneSettlement(state));
-
-        if (tab === 'shops' && !shopsAvailable) {
+        if ((tab === 'shops' && !shopsAvailable) || tab === 'quests' || tab === 'instances') {
             tab = 'world';
             aethermoorActiveTab = 'world';
         }
@@ -4823,12 +4585,8 @@ export function createAethermoorUi(api) {
 
         if (tab === 'combat') {
             openCombatPanel(views.combat);
-        } else if (tab === 'quests') {
-            renderQuestTab(views.quests);
         } else if (tab === 'world') {
             renderWorldTab(views.world);
-        } else if (tab === 'instances') {
-            renderInstanceTab(views.instances);
         } else if (tab === 'inventory') {
             renderInventoryTab(views.inventory);
         } else if (tab === 'shops') {
@@ -5000,8 +4758,8 @@ export function createAethermoorUi(api) {
                 el('div', { className: 'aethermoor-queued-move', attrs: { 'aria-label': 'Queued movement' }, hidden: true }),
                 el('nav', { className: 'aethermoor-tabs' },
                     [
-                        ['combat', 'Combat'], ['quests', 'Quests'], ['world', 'World'], ['instances', 'Instance'],
-                        ['inventory', 'Inventory'], ['shops', 'Shops'], ['achievements', 'Achievements'], ['aethernet', 'Aether-Net']
+                        ['combat', 'Combat'], ['world', 'World'], ['inventory', 'Inventory'],
+                        ['shops', 'Shops'], ['achievements', 'Achievements'], ['aethernet', 'Aether-Net']
                     ].map(([tab, label]) => el('button', {
                         type: 'button',
                         className: 'aethermoor-tab',
@@ -5470,11 +5228,12 @@ export function createAethermoorUi(api) {
             if (
                 !aethermoorPanelOpen ||
                 aethermoorPanelElement?.hidden ||
-                !['quests', 'world', 'instances', 'inventory', 'shops', 'achievements', 'aethernet']
+                !['world', 'inventory', 'shops', 'achievements', 'aethernet']
                     .includes(aethermoorActiveTab) ||
                 aethermoorCampaignRefreshBusy ||
                 !aethermoorTabViews
             ) {
+
                 return;
             }
 
@@ -5495,19 +5254,15 @@ export function createAethermoorUi(api) {
             const host = aethermoorTabViews[aethermoorActiveTab];
 
             const refresh =
-                aethermoorActiveTab === 'quests'
-                    ? renderQuestTab(host)
-                    : aethermoorActiveTab === 'instances'
-                        ? renderInstanceTab(host)
-                        : aethermoorActiveTab === 'inventory'
-                            ? renderInventoryTab(host)
-                            : aethermoorActiveTab === 'shops'
-                                ? renderShopsTab(host)
-                                : aethermoorActiveTab === 'achievements'
-                                    ? renderAchievementsTab(host)
-                                    : aethermoorActiveTab === 'aethernet'
-                                        ? renderAetherNetTab(host)
-                                        : renderWorldTab(host);
+                aethermoorActiveTab === 'inventory'
+                    ? renderInventoryTab(host)
+                    : aethermoorActiveTab === 'shops'
+                        ? renderShopsTab(host)
+                        : aethermoorActiveTab === 'achievements'
+                            ? renderAchievementsTab(host)
+                            : aethermoorActiveTab === 'aethernet'
+                                ? renderAetherNetTab(host)
+                                : renderWorldTab(host);
 
             Promise.resolve(refresh)
                 .catch(error => {
@@ -6188,7 +5943,7 @@ export function createAethermoorUi(api) {
                             : 'Both crew members fell and returned to the settlement.',
                         'Aethermoor'
                     );
-                    openAethermoorTab(state.activeInstanceId && !result.death?.totalDefeat ? 'instances' : 'world');
+                    openAethermoorTab('world');
                 } else {
                     await refreshCombatViews();
                 }
@@ -6442,9 +6197,8 @@ export function createAethermoorUi(api) {
                 const statusAfter = result.summary?.encounter?.status;
                 if (statusAfter === 'fled' || statusAfter === 'dead') {
                     document.getElementById('aethermoor_combat_window')?.remove();
-                    const destination = state.activeInstanceId && !result.death?.totalDefeat ? 'instances' : 'world';
-                    aethermoorActiveTab = destination;
-                    if (aethermoorPanelOpen) renderAethermoorTab(destination);
+                    aethermoorActiveTab = 'world';
+                    if (aethermoorPanelOpen) renderAethermoorTab('world');
                 } else {
                     await refreshCombatViews();
                 }

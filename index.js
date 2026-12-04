@@ -10789,19 +10789,15 @@ function resolveZoneSpine(test) {
         `Unknown zone spine target: ${targetZone}`
     );
 
-    const atCurrentSettlement =
+    const inCurrentZone =
         targetZone === state.zone &&
-        !state.currentJourney &&
-        Object.values(state.world?.settlements || {}).some(entry =>
-            entry.locationId === state.currentLocationId &&
-            entry.zone === state.zone
-        );
+        !state.currentJourney;
 
     const prewarmingOnward = prewarmTargetZone(state) === targetZone;
 
     assert(
-        atCurrentSettlement || prewarmingOnward,
-        'Zone spine requires presence at its settlement or an active journey toward it'
+        inCurrentZone || prewarmingOnward,
+        'Zone spine requires presence in its zone or an active journey toward it'
     );
 
     const zoneRecord = state.world.zones[targetZone];
@@ -11229,32 +11225,12 @@ function resolveMsqAction(test) {
             entry.zone === zone
     );
     const zoneRecord = state.world?.zones?.[zone];
-    const axisId = zoneRecord?.spine?.axisId || 'faction_friction';
     const progress = zoneExplorationProgress(state, zone);
     const nextChapter = Number(msq.chapter || 0) + 1;
     const totalChapters = Number(msq.totalChapters || zoneRecord?.spine?.chapterCount || 3);
     const isClimax = nextChapter >= totalChapters;
     const threshold = msqChapterThreshold(nextChapter, totalChapters);
     const mapMostlyDone = progress.totalNodes > 0 && progress.mapRatio >= 0.85;
-
-    // Non-faction arcs can hook anywhere; faction arcs prefer town but
-    // catch up in the field if the crew keeps exploring without returning.
-    const locationEligible =
-        atSettlement ||
-        axisId !== 'faction_friction' ||
-        progress.effective >= threshold + 0.12 ||
-        (progress.totalNodes > 0 && progress.mapRatio >= 0.8);
-
-    if (!locationEligible) {
-        return {
-            ok: true,
-            created: false,
-            action: 'check',
-            quest: null,
-            state
-        };
-    }
-
     if (Number(msq.pendingBeatDelay || 0) > 0 && !mapMostlyDone) {
         return {
             ok: true,
@@ -15796,36 +15772,8 @@ globalThis.aethermoorMechanicsInterceptor =
                     });
                 }
 
-                const currentZoneRecord =
-                    contextState.world?.zones?.[contextState.zone];
-                const currentSpine = currentZoneRecord?.spine;
-
-                if (currentSpine?.established === true) {
-                    const msqCompleted =
-                        currentZoneRecord?.msq?.status === 'completed';
-                    const forcesLabel =
-                        currentSpine.axisId && currentSpine.axisId !== 'faction_friction'
-                            ? 'Key forces'
-                            : 'Active factions';
-
-                    entries.push({
-                        id: `zone-spine-ambient-${contextState.zone}`,
-                        type: 'zone_spine_context',
-                        packet: msqCompleted
-                            ? [
-                                `${zoneDisplayName(contextState, contextState.zone)} (Aftermath): ` +
-                                    `The main crisis—${currentSpine.publicTension}—was broken ` +
-                                    `when the crew defeated ${currentSpine.bossConcept}. ` +
-                                    'The defeated threat has not vanished overnight, but it is broken, ' +
-                                    'stabilized, or laying low while the crew finishes up in the region.',
-                                `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
-                            ].join('\n')
-                            : [
-                                `${zoneDisplayName(contextState, contextState.zone)} — Open tension: ${currentSpine.publicTension}`,
-                                `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
-                            ].join('\n')
-                    });
-                }
+                const currentSpineEstablished =
+                    contextState.world?.zones?.[contextState.zone]?.spine?.established === true;
 
                 const namingEntries =
                     stockNamingEntries(contextState, contextState.zone);
@@ -15850,16 +15798,8 @@ globalThis.aethermoorMechanicsInterceptor =
                             missingNamingEntries
                         )
                     });
-                } else if (currentSpine?.established !== true) {
-                    entries.push({
-                        id: `zone-spine-request-${contextState.zone}`,
-                        type: 'zone_spine_request',
-                        packet: zoneSpineRequestPacket(
-                            contextState,
-                            contextState.zone
-                        )
-                    });
                 } else if (
+                    currentSpineEstablished &&
                     !contextState.shopBriefedZones?.[contextState.zone]
                 ) {
                     entries.push({
@@ -15871,6 +15811,7 @@ globalThis.aethermoorMechanicsInterceptor =
                         )
                     });
                 } else if (
+                    currentSpineEstablished &&
                     (contextState.inventory?.curios || []).length > 0 &&
                     !contextState.curioBriefedForVisit
                 ) {
@@ -15885,6 +15826,52 @@ globalThis.aethermoorMechanicsInterceptor =
                             'Record this rule in a 1-line <template> note so it stays active during this visit.'
                     });
                 }
+            }
+
+            const currentZoneRecord =
+                contextState.world?.zones?.[contextState.zone];
+            const currentSpine = currentZoneRecord?.spine;
+
+            if (currentSpine?.established === true) {
+                const msqCompleted =
+                    currentZoneRecord?.msq?.status === 'completed';
+                const forcesLabel =
+                    currentSpine.axisId && currentSpine.axisId !== 'faction_friction'
+                        ? 'Key forces'
+                        : 'Active factions';
+
+                entries.push({
+                    id: `zone-spine-ambient-${contextState.zone}`,
+                    type: 'zone_spine_context',
+                    packet: msqCompleted
+                        ? [
+                            `${zoneDisplayName(contextState, contextState.zone)} (Aftermath): ` +
+                                `The main crisis—${currentSpine.publicTension}—was broken ` +
+                                `when the crew defeated ${currentSpine.bossConcept}. ` +
+                                'The defeated threat has not vanished overnight, but it is broken, ' +
+                                'stabilized, or laying low while the crew finishes up in the region.',
+                            `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
+                        ].join('\n')
+                        : [
+                            `${zoneDisplayName(contextState, contextState.zone)} — Open tension: ${currentSpine.publicTension}`,
+                            `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
+                        ].join('\n')
+                });
+            } else if (
+                !entries.some(
+                    entry =>
+                        entry.type === 'cosmetic_naming' ||
+                        entry.type === 'instance_theme_request'
+                )
+            ) {
+                entries.push({
+                    id: `zone-spine-request-${contextState.zone}`,
+                    type: 'zone_spine_request',
+                    packet: zoneSpineRequestPacket(
+                        contextState,
+                        contextState.zone
+                    )
+                });
             }
         }
 

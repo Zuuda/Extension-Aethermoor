@@ -10,8 +10,7 @@ import {
     AETHERMOOR_ACHIEVEMENTS,
     QUEST_ARCHETYPES,
     QUEST_ARCHETYPES_BY_CHANNEL,
-    INSTANCE_ARCHETYPES,
-    ZONE_SPINE_AXES
+    INSTANCE_ARCHETYPES
 } from './data.js';
 import {
     worldHash,
@@ -95,6 +94,7 @@ import {
     combatRecapPrompt,
     onwardRoadsContextPacket,
     settlementWorkContextPacket,
+    zoneSpineBlueprint,
     zoneSpineRequestPacket,
     stockNamingRequestPacket
 } from './narration.js';
@@ -6072,7 +6072,8 @@ function applyArrivalLocation(state, locationId, outcome) {
                 null,
             flavor: nextZoneRecord?.flavor
                 ? clone(nextZoneRecord.flavor)
-                : null
+                : null,
+            populace: clone(zoneSpineBlueprint(state.world, destinationZone).populace)
         };
     }
 
@@ -8599,7 +8600,10 @@ function prepareRetrievalQuestDiscovery(quest) {
             access: 'open-access',
             final: 'recovered-item',
             action: 'recover_item',
-            cargo: true
+            cargo: quest.requiresDelivery !== false,
+            ...(quest.requiresDelivery === false
+                ? { finalSig: 'Securing this component, manual, or countermeasure completes this chapter immediately—no town handover required.' }
+                : {})
         }
     };
 
@@ -10718,43 +10722,6 @@ function resolveInnAction(test) {
  * change item identity, stats, healing, price, rarity, or ownership.
  * This is also offered to an existing chat at its current settlement.
  */
-const ZONE_ARC_SHAPES = [
-    {
-        id: 'slow_burn',
-        label: 'The Slow Burn',
-        guidance:
-            'Start with small, seemingly mundane local friction that gradually ' +
-            'connects into a larger hidden conflict before the climax.'
-    },
-    {
-        id: 'open_turf_war',
-        label: 'Open Turf War',
-        guidance:
-            'Two local forces are already clashing openly; pragmatic jobs ' +
-            'pull the crew into retaliation, leverage, and breaking the deadlock.'
-    },
-    {
-        id: 'encroaching_pressure',
-        label: 'Encroaching Pressure',
-        guidance:
-            'An external or environmental threat (failing Imperial hardware, ' +
-            'rising menace, or resource squeeze) steadily escalates until containment breaks.'
-    },
-    {
-        id: 'expedition_heist',
-        label: 'The Expedition / Contest',
-        guidance:
-            'Locals and rivals are racing for access to a sealed or contested ' +
-            'regional prize; early chapters gather leverage/access before the final breach.'
-    },
-    {
-        id: 'rotten_core',
-        label: 'The Rotten Core',
-        guidance:
-            'A respected local authority or syndicate is leaning on residents; ' +
-            'ordinary work exposes cracks leading to open confrontation.'
-    }
-];
 
 function prewarmTargetZone(state) {
     if (!state?.currentJourney) return null;
@@ -10851,28 +10818,21 @@ function resolveZoneSpine(test) {
         'Zone spine requires at least 1 clean keyFaction or force'
     );
 
-    const axisId = worldChoice(
-        state.world,
-        `spine-axis:${targetZone}`,
-        Object.keys(ZONE_SPINE_AXES)
-    );
-    const arcShape = worldChoice(
-        state.world,
-        `arc-shape:${targetZone}`,
-        ZONE_ARC_SHAPES
-    );
+    const blueprint = zoneSpineBlueprint(state.world, targetZone);
     const chapterCount = 3 + (
         worldHash(`${state.world.seed}:arc-length:${targetZone}`) % 2
     );
 
     zoneRecord.spine = {
         established: true,
-        axisId,
+        locusId: blueprint.locus.id,
+        populaceId: blueprint.populace.id,
+        driverId: blueprint.driver.id,
+        approachId: blueprint.approach.id,
         publicTension: input.publicTension.trim(),
         hiddenTruth: input.hiddenTruth.trim(),
         keyFactions,
         bossConcept: input.bossConcept.trim(),
-        arcShape: arcShape.id,
         chapterCount
     };
 
@@ -10986,17 +10946,22 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     const gates = 1;
     let terminalThreat;
 
+    const locusId = spine.locusId || (spine.axisId === 'faction_friction' ? 'settlement_civic' : 'wilds_autonomous');
+    const driverId = spine.driverId || (spine.axisId === 'hardware_crisis' ? 'rogue_hardware' : spine.axisId === 'regional_ecology' ? 'blight_apex' : 'warband_aggressors');
+    const approachId = spine.approachId || 'trail_of_escalation';
+    const isSelfDirected = locusId !== 'settlement_civic';
+
     if (isClimax) {
         archetype = QUEST_ARCHETYPES.find(entry => entry.id === 'local_bounty');
         terminalThreat = { kind: 'boss', zone, roll: null };
     } else {
-        const axisId = spine.axisId || 'faction_friction';
-        const poolIds =
-            axisId === 'hardware_crisis'
-                ? ['dormant_hazard', 'field_job', 'courier_recovery', 'local_bounty']
-                : axisId === 'regional_ecology'
-                    ? ['local_bounty', 'missing_person', 'field_job', 'dormant_hazard']
-                    : ['local_bounty', 'field_job', 'courier_recovery', 'missing_person'];
+        const poolByApproach = {
+            indirect_countermeasure: ['sealed_cache', 'courier_recovery', 'field_job', 'dormant_hazard'],
+            weaken_network: ['local_bounty', 'dormant_hazard', 'field_job', 'courier_recovery'],
+            race_for_leverage: ['sealed_cache', 'courier_recovery', 'field_job', 'local_bounty'],
+            trail_of_escalation: ['field_job', 'missing_person', 'dormant_hazard', 'local_bounty']
+        };
+        const poolIds = poolByApproach[approachId] || poolByApproach.trail_of_escalation;
 
         const candidates = poolIds
             .map(id => QUEST_ARCHETYPES.find(entry => entry.id === id))
@@ -11009,13 +10974,20 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         terminalThreat = { kind: 'elite_escort', zone, roll: null };
     }
 
-    const scenarios = eligibleQuestScenarios(
+    const rawScenarios = eligibleQuestScenarios(
         state,
         archetype,
         zone,
         null,
         'overland'
     );
+    const nonHumanoidDriver = ['rogue_hardware', 'blight_apex', 'awakened_guardian'].includes(driverId);
+    const filteredScenarios =
+        archetype.id === 'missing_person' && nonHumanoidDriver
+            ? rawScenarios.filter(entry => entry.variantId === 'lost')
+            : rawScenarios;
+    const scenarios = filteredScenarios.length > 0 ? filteredScenarios : rawScenarios;
+
     const authored = buildQuestFacts(
         state,
         archetype,
@@ -11028,6 +11000,7 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         ['local_bounty', 'dormant_hazard'].includes(archetype.id) ||
         (archetype.id === 'missing_person' && authored.variantId === 'abducted');
     const inTown =
+        !isSelfDirected &&
         atSettlement &&
         !isSiteBeat &&
         archetype.id === 'field_job' &&
@@ -11036,13 +11009,33 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         authored.facts.place = issuerSettlement.label;
     }
 
+    if (isSelfDirected) {
+        delete authored.facts.sponsor;
+        if (archetype.id === 'field_job') {
+            authored.pitch =
+                'An on-site technical, investigative, or disruption step out in the region is needed to make headway against the regional threat.';
+        } else if (archetype.id === 'courier_recovery') {
+            authored.pitch =
+                'A needed key, manual, component, or countermeasure lies out in the region and must be secured before the climactic showdown.';
+            authored.facts.item = 'the needed key, manual, or countermeasure';
+        } else if (archetype.id === 'sealed_cache') {
+            authored.pitch =
+                'A sealed Pre-Calamity stash or compartment holds records, keys, or hardware useful against the regional crisis.';
+        } else if (archetype.id === 'local_bounty' && !isClimax) {
+            authored.pitch =
+                'An entrenched hostile element out in the region must be cleared to open the way forward.';
+        }
+    }
+
     if (archetype.id === 'local_bounty') {
         authored.facts.threat = isClimax
             ? spine.bossConcept
-            : 'the opposing force’s commander and escort';
+            : nonHumanoidDriver
+                ? 'the entrenched hostile force guarding the site'
+                : 'the opposing force’s commander and escort';
         if (isClimax) {
             authored.pitch =
-                `The regional conflict reaches its breaking point against ${spine.bossConcept}.`;
+                `The regional crisis reaches its breaking point against ${spine.bossConcept}.`;
         }
     }
 
@@ -11123,7 +11116,9 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         originSettlementId: issuerSettlement.id,
         originLocationId: issuerSettlement.locationId,
         repTierAtOffer: repRecord.tier,
-        requiresDelivery: !['sealed_cache', 'field_job'].includes(archetype.id)
+        requiresDelivery: archetype.id === 'courier_recovery'
+            ? !isSelfDirected
+            : !['sealed_cache', 'field_job'].includes(archetype.id)
     };
 
     quest.targetId = `quest-target-${quest.id}`;
@@ -13923,7 +13918,7 @@ async function runStoredMechanic(args) {
               oneCase?.kind === 'msq' &&
               caseResult.created &&
               caseResult.quest
-                ? msqOfferNarrationPacket(caseResult.quest, nextState, ZONE_ARC_SHAPES)
+                ? msqOfferNarrationPacket(caseResult.quest, nextState)
 
             : questDeliveryPacket
                 ? questDeliveryPacket
@@ -15835,10 +15830,14 @@ globalThis.aethermoorMechanicsInterceptor =
             if (currentSpine?.established === true) {
                 const msqCompleted =
                     currentZoneRecord?.msq?.status === 'completed';
-                const forcesLabel =
-                    currentSpine.axisId && currentSpine.axisId !== 'faction_friction'
-                        ? 'Key forces'
-                        : 'Active factions';
+                const isCivic = currentSpine.locusId
+                    ? currentSpine.locusId === 'settlement_civic'
+                    : currentSpine.axisId === 'faction_friction';
+                const forcesLabel = isCivic ? 'Active factions' : 'Key forces';
+                const locusNote =
+                    !msqCompleted && currentSpine.locusId === 'wilds_autonomous'
+                        ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
+                        : null;
 
                 entries.push({
                     id: `zone-spine-ambient-${contextState.zone}`,
@@ -15853,11 +15852,13 @@ globalThis.aethermoorMechanicsInterceptor =
                             `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
                         ].join('\n')
                         : [
-                            `${zoneDisplayName(contextState, contextState.zone)} — Open tension: ${currentSpine.publicTension}`,
-                            `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
+                            `${zoneDisplayName(contextState, contextState.zone)} — Open pressure: ${currentSpine.publicTension}`,
+                            `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`,
+                            ...(locusNote ? [locusNote] : [])
                         ].join('\n')
                 });
-            } else if (
+            }
+ else if (
                 !entries.some(
                     entry =>
                         entry.type === 'cosmetic_naming' ||

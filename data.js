@@ -787,6 +787,4 @@ export const ZONE_SPINE_APPROACHES = {
     }
 };
 
-    }
-};
 // This is the end of data.js

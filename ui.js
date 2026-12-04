@@ -153,15 +153,6 @@ export function createAethermoorUi(api) {
             }
         }
 
-        for (const quest of newJournal.completed) {
-            if (!oldCompleted.has(quest.id)) {
-                notices.push({
-                    type: 'complete',
-                    quest: clone(quest)
-                });
-            }
-        }
-
         const oldImprintId = before?.pendingShadowImprints?.encounterId || null;
         const newImprints = after?.pendingShadowImprints;
         if (

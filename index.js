@@ -14473,8 +14473,12 @@ function makeAethermoorHandoffMessage(entries, state = null) {
     return {
         is_user: false,
         is_system: true,
+        role: 'system',
         name: 'Aethermoor Mechanics',
         send_date: Date.now(),
+        extra: {
+            type: 'narrator'
+        },
         mes:
             `${AETHERMOOR_HANDOFF_MARKER}\n` +
             sections.join('\n\n---\n\n') +

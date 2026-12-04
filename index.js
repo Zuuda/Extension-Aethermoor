@@ -2001,6 +2001,15 @@ function evaluateAethermoorAchievements(
         }
     }
 
+    if (
+        oneCase?.kind === 'travel' &&
+        caseResult?.created &&
+        caseResult.autoEnteredInstance?.id &&
+        !stats.enteredInstanceIds.includes(caseResult.autoEnteredInstance.id)
+    ) {
+        stats.enteredInstanceIds.push(caseResult.autoEnteredInstance.id);
+    }
+
     if (oneCase?.kind === 'curio' && oneCase.action === 'sell') {
         stats.curiosSold += 1;
         stats.shopSilver += Number(caseResult?.silverGained || 0);
@@ -4348,8 +4357,8 @@ const PACK_COMPOSITIONS = {
 function packSizeOffsetForRoll(zone, sizeRoll10) {
     int(zone, 'pack zone', 1);
 
-    // Zone 1: 50% 3-foe / 50% 4-foe
-    if (zone === 1) return sizeRoll10 <= 5 ? 1 : 7;
+    // Zone 1: 100% 3-foe packs while the crew is still gearing up
+    if (zone === 1) return 1;
     // Zones 2–3: 20% 3-foe / 50% 4-foe / 30% 5-foe
     if (zone <= 3) return sizeRoll10 <= 2 ? 1 : sizeRoll10 <= 7 ? 7 : 13;
     // Zone 4+: 40% 4-foe / 60% 5-foe
@@ -6752,6 +6761,40 @@ function resolveTravelStep(test) {
             state = completeQuestArrivalGate(state, outcome, arrivalQuest.id);
         }
 
+        // Auto-enter non-exhausted Known and Quest instances on arrival;
+        // Hidden instances always stay outside until the player chooses to enter.
+        const siteAtNode = targetNode.instanceId
+            ? state.instances?.[targetNode.instanceId]
+            : null;
+        if (
+            siteAtNode &&
+            siteAtNode.kind !== 'hidden' &&
+            siteAtNode.status !== 'exhausted' &&
+            !state.activeInstanceId &&
+            !['active', 'spotted'].includes(state.encounter?.status)
+        ) {
+            state.activeInstanceId = siteAtNode.id;
+            siteAtNode.currentRoomId = 'entrance';
+            const entranceRoom = siteAtNode.rooms?.entrance || null;
+            if (entranceRoom) entranceRoom.visited = true;
+
+            outcome.autoEnteredInstance = {
+                id: siteAtNode.id,
+                label: siteAtNode.label,
+                roomId: entranceRoom?.id || 'entrance',
+                roomLabel: entranceRoom?.label || 'Entrance',
+                knownExits: entranceRoom
+                    ? entranceRoom.exits.map(id => ({
+                        id,
+                        label: siteAtNode.rooms[id].label,
+                        blocked: (siteAtNode.rooms[id].requiresCleared || []).some(
+                            reqId => siteAtNode.rooms[reqId]?.threatStatus !== 'cleared'
+                        )
+                    }))
+                    : []
+            };
+        }
+
         state.travelSteps[test.stepId] = clone(outcome);
         return { ok: true, created: true, ...outcome, state };
     }
@@ -7681,11 +7724,11 @@ function buildQuestV2Structure(family, gateCount, facts) {
             approach:
                 () => `Reach ${fact('destination')} safely.`,
             locate:
-                () => `Find the authored clue identifying where ${fact('item')} is held.`,
+                () => `Find where ${fact('item')} is held.`,
             reach_inner_site:
-                () => `Follow the established clue to the location of ${fact('item')}.`,
+                () => `Follow the lead to ${fact('item')}.`,
             find_access:
-                () => `Discover the authored means of accessing ${fact('item')}.`,
+                () => `Find a way to access ${fact('item')}.`,
             recover:
                 () => `Recover ${fact('item')} from ${fact('destination')}.`
         },
@@ -7693,11 +7736,11 @@ function buildQuestV2Structure(family, gateCount, facts) {
             approach:
                 () => `Reach ${fact('place')} safely.`,
             track:
-                () => `Follow the established signs of ${fact('person')}'s route.`,
+                () => `Track ${fact('person')}'s route.`,
             reach_lair:
-                () => `Find the way to where ${fact('person')} is held.`,
+                () => `Find where ${fact('person')} is held.`,
             find_person:
-                () => `Find ${fact('person')} and establish their situation.`,
+                () => `Find ${fact('person')} and assess their situation.`,
             defeat:
                 () => `Defeat the threat holding ${fact('person')}.`
         },
@@ -7705,13 +7748,13 @@ function buildQuestV2Structure(family, gateCount, facts) {
             approach:
                 () => `Reach ${fact('territory')} safely.`,
             track:
-                () => `Follow the authored evidence of ${fact('target')}'s route.`,
+                () => `Track ${fact('target')}'s route.`,
             reach_lair:
                 () => `Reach ${fact('target')}'s lair at ${fact('lair')}.`,
             find_target:
-                () => `Locate ${fact('target')} using the authored signs.`,
+                () => `Locate ${fact('target')}.`,
             defeat:
-                () => `Defeat the engine-linked threat: ${fact('target')}.`
+                () => `Defeat ${fact('target')}.`
         }
     }[family];
 
@@ -8347,7 +8390,7 @@ function resolveQuestSeed(test) {
     );
 
     const silverUnit = 10 * zone - 4;
-    const finalQuestXp = scaledContractXp(state.crew.level, isSiteContract ? 0.14 : 0.18);
+    const finalQuestXp = scaledContractXp(state.crew.level, isSiteContract ? 0.20 : 0.18);
     const silverPayout = silverUnit * (isSiteContract ? 3 : 2);
     const repSteps = isSiteContract ? 2 : 1;
 
@@ -12695,6 +12738,93 @@ function resolveSyncLocation(test) {
     };
 }
 
+/*
+ * Cosmetic GM-authored title and objective for an offered or accepted quest.
+ * Checks both the quest journal and any unpublished social pendingQuest so
+ * labels emitted on the same reply as a settlement offer land cleanly.
+ */
+function resolveQuestLabel(test) {
+    assert(
+        test.state && typeof test.state === 'object',
+        'Quest label update requires saved state'
+    );
+    assert(
+        typeof test.questId === 'string' && test.questId.length > 0,
+        'Quest label update requires questId'
+    );
+
+    const state = clone(test.state);
+    ensureQuestJournal(state);
+
+    let quest = findQuestById(state, test.questId);
+    if (!quest) {
+        for (const contact of Object.values(state.socialOpportunities?.contacts || {})) {
+            if (contact?.pendingQuest?.id === test.questId) {
+                quest = contact.pendingQuest;
+                break;
+            }
+        }
+    }
+
+    assert(quest, `Unknown quest for label update: ${test.questId}`);
+
+    if (quest.labelEstablished === true) {
+        return {
+            ok: true,
+            created: false,
+            action: 'quest_label',
+            questId: quest.id,
+            state
+        };
+    }
+
+    const input = test.label;
+    assert(
+        input && typeof input === 'object' && !Array.isArray(input),
+        'Quest label requires a JSON object with title and/or objective'
+    );
+
+    const cleanField = (val, maxLen) => {
+        if (typeof val !== 'string') return null;
+        const cleaned = val
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/[<>]/g, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+            .slice(0, maxLen);
+        return cleaned.length >= 3 ? cleaned : null;
+    };
+
+    const nextTitle = cleanField(input.title, 80);
+    const nextObjective = cleanField(input.objective, 180);
+
+    assert(
+        nextTitle || nextObjective,
+        'Quest label requires at least a valid title or objective'
+    );
+
+    if (nextTitle) quest.title = nextTitle;
+    if (nextObjective) {
+        if (quest.currentGate) quest.currentGate.objective = nextObjective;
+        const gateEntry = (quest.gatesData || []).find(
+            g => g.step === (quest.currentGate?.step || 1)
+        );
+        if (gateEntry) gateEntry.objective = nextObjective;
+    }
+
+    quest.labelEstablished = true;
+
+    return {
+        ok: true,
+        created: true,
+        action: 'quest_label',
+        questId: quest.id,
+        title: quest.title,
+        objective: quest.currentGate?.objective || null,
+        state
+    };
+}
+
 function resolveBatch(args) {
     assert(
         Array.isArray(args.cases) &&
@@ -12791,6 +12921,9 @@ function resolveBatch(args) {
                     break;
                 case 'quest_event':
                     result = resolveQuestEvent(test);
+                    break;
+                case 'quest_label':
+                    result = resolveQuestLabel(test);
                     break;
                 case 'quest_reveal_terminal': {
                     const state = clone(test.state);
@@ -13533,6 +13666,7 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'zone_spine' ||
                 oneCase.kind === 'msq' ||
                 oneCase.kind === 'quest_event' ||
+                oneCase.kind === 'quest_label' ||
                 oneCase.kind === 'quest_delivery' ||
                 (
                     oneCase.kind === 'social' &&
@@ -14560,6 +14694,25 @@ function extractAethermoorQuestEvents(text) {
                 name: match[2].trim()
             });
         }
+
+        const questLabelPattern =
+            /<AETHERMOOR:QUEST_LABEL\s+id=["']?([A-Za-z0-9._:-]+)["']?\s*>([\s\S]*?)<\/AETHERMOOR:QUEST_LABEL>/g;
+
+        for (const match of plan[1].matchAll(questLabelPattern)) {
+            try {
+                events.push({
+                    event: 'quest_label',
+                    questId: match[1],
+                    label: JSON.parse(match[2].trim())
+                });
+            } catch (error) {
+                reportAethermoorError(
+                    error,
+                    'Quest label JSON rejected',
+                    `quest-label-json:${worldHash(text)}:${match.index}`
+                );
+            }
+        }
     }
 
     const foundPattern =
@@ -14661,6 +14814,15 @@ async function processAethermoorAssistantEvents(data) {
                         action: 'rename',
                         curioId: event.curioId,
                         name: event.name
+                    }]
+                });
+            } else if (event.event === 'quest_label') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_quest_label',
+                        kind: 'quest_label',
+                        questId: event.questId,
+                        label: event.label
                     }]
                 });
             } else if (event.event === 'instance_theme') {

@@ -1,7 +1,11 @@
 // This is the start of narration.js
 import {
     INSTANCE_ARCHETYPES,
-    ZONE_SPINE_AXES
+    ZONE_SPINE_AXES,
+    ZONE_SPINE_LOCI,
+    ZONE_SPINE_POPULACES,
+    ZONE_SPINE_DRIVERS,
+    ZONE_SPINE_APPROACHES
 } from './data.js';
 import {
     worldChoice,
@@ -24,6 +28,52 @@ function findSavedQuest(state, questId) {
         if (match) return match;
     }
     return null;
+}
+
+/*
+ * Deterministically picks 4 orthogonal regional spine seeds using worldChoice
+ * (zero combat RNG consumed) while avoiding repeating the previous zone's picks.
+ * Zone 1 excludes nonhuman_settlement so Thornhaven remains grounded in starter lore.
+ */
+export function zoneSpineBlueprint(world, targetZone = 1) {
+    const zone = Number.isInteger(targetZone) && targetZone >= 1 ? targetZone : 1;
+    const savedPrev = zone > 1 ? world?.zones?.[zone - 1]?.spine : null;
+    const prev = zone > 1
+        ? (savedPrev?.locusId
+            ? {
+                locus: ZONE_SPINE_LOCI[savedPrev.locusId],
+                populace: ZONE_SPINE_POPULACES[savedPrev.populaceId],
+                driver: ZONE_SPINE_DRIVERS[savedPrev.driverId],
+                approach: ZONE_SPINE_APPROACHES[savedPrev.approachId]
+            }
+            : zoneSpineBlueprint(world, zone - 1))
+        : null;
+
+    const pick = (catalog, key, excludeIds = []) => {
+        const blocked = new Set(excludeIds.filter(Boolean));
+        const all = Object.values(catalog);
+        const pool = all.filter(entry => !blocked.has(entry.id));
+        const usable = pool.length > 0 ? pool : all;
+        return world?.seed
+            ? worldChoice(world, `spine-${key}:${zone}`, usable)
+            : usable[0];
+    };
+
+    const legacyPrevLocus =
+        !savedPrev?.locusId && savedPrev?.axisId === 'faction_friction'
+            ? 'settlement_civic'
+            : null;
+
+    return {
+        locus: pick(ZONE_SPINE_LOCI, 'locus', [prev?.locus?.id, legacyPrevLocus]),
+        populace: pick(
+            ZONE_SPINE_POPULACES,
+            'populace',
+            [prev?.populace?.id, zone === 1 ? 'nonhuman_settlement' : null]
+        ),
+        driver: pick(ZONE_SPINE_DRIVERS, 'driver', [prev?.driver?.id]),
+        approach: pick(ZONE_SPINE_APPROACHES, 'approach', [prev?.approach?.id])
+    };
 }
 
 /*
@@ -1055,6 +1105,9 @@ export function travelNarrationPacket(result, state = null) {
                         : [])
                 ]
                 : []),
+            ...(transition.populace
+                ? [`Regional folk / actors: ${transition.populace.label} — ${transition.populace.guidance}`]
+                : []),
             'Describe the geographic transition gradually. Do not treat the region change as a teleport.'
         );
     }
@@ -1141,9 +1194,9 @@ export function discoveryNarrationPacket(encounter, state = null) {
     const instanceArchetype = encounter.instanceId
         ? INSTANCE_ARCHETYPES[state?.instances?.[encounter.instanceId]?.archetypeId] || null
         : null;
-    const ecologyLine = instanceArchetype
-        ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Never frame combat encounters as peaceful wildlife protecting young or ordinary bystanders going about their lives.`
-        : 'Threat ecology: For wilderness encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local faction tension explicitly calls for humanoids. Never frame combat encounters as peaceful wildlife protecting young or ordinary bystanders going about their lives.';
+        const ecologyLine = instanceArchetype
+        ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.`
+        : 'Threat ecology: For wilderness encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local tension explicitly calls for armed humanoids. Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.';
 
     return [
         'A new encounter has been discovered.',
@@ -1200,12 +1253,15 @@ export function sidequestSpineGuidance(quest, state) {
         state?.world?.zones?.[zone]?.msq?.status === 'completed';
 
     if (quest.spineTieIn === 'fallout') {
+        const forceTerm = spine.locusId === 'settlement_civic' || spine.axisId === 'faction_friction'
+            ? 'active factions'
+            : 'key regional forces';
         return msqCompleted
             ? [
-                `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the aftermath of defeating ${spine.bossConcept} and breaking "${spine.publicTension}" — e.g. cleanup, power-vacuum friction, or weakened remnants among ${spine.keyFactions.join(', ')}.`
+                `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the aftermath of defeating ${spine.bossConcept} and breaking "${spine.publicTension}" — e.g. cleanup, lingering disruptions, or weakened remnants among ${spine.keyFactions.join(', ')}.`
             ]
             : [
-                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open tension ("${spine.publicTension}") and active factions (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, pressured workers, or local friction. Do NOT resolve the region’s main conflict or expose hidden conspiracies.`
+                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open pressure ("${spine.publicTension}") and ${forceTerm} (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, disrupted routes, or local strain. Do NOT prematurely resolve the region’s main crisis.`
             ];
     }
 
@@ -1243,50 +1299,69 @@ function questLabelInstructionLines(quest) {
         `<AETHERMOOR:QUEST_LABEL id="${quest.id}">{"title":"Quest Title","objective":"Short Objective"}</AETHERMOOR:QUEST_LABEL>`
     ];
 }
-
 export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
     const zone = quest.msq?.zone ?? quest.seed?.zone ?? state?.zone;
     const spine = state?.world?.zones?.[zone]?.spine;
-    const axis = spine?.axisId ? ZONE_SPINE_AXES[spine.axisId] : null;
-    const forcesLabel =
-        spine?.axisId && spine.axisId !== 'faction_friction'
-            ? 'Key Forces'
-            : 'Active Factions';
-    const shape = arcShapes.find(
-        entry => entry.id === spine?.arcShape
-    );
+    const locus = spine?.locusId ? ZONE_SPINE_LOCI[spine.locusId] : null;
+    const populace = spine?.populaceId ? ZONE_SPINE_POPULACES[spine.populaceId] : null;
+    const driver = spine?.driverId ? ZONE_SPINE_DRIVERS[spine.driverId] : null;
+    const approach = spine?.approachId ? ZONE_SPINE_APPROACHES[spine.approachId] : null;
+    const legacyAxis = !locus && spine?.axisId ? ZONE_SPINE_AXES[spine.axisId] : null;
+    const legacyShape = !approach && spine?.arcShape
+        ? arcShapes.find(entry => entry.id === spine.arcShape)
+        : null;
+    const isCivic = locus
+        ? locus.id === 'settlement_civic'
+        : spine?.axisId === 'faction_friction';
+    const forcesLabel = isCivic ? 'Active Factions' : 'Key Forces';
     const phase = quest.msq?.phase || 'opening';
     const offeredInField = quest.msq?.offeredAtSettlement === false;
 
     const secretLines = phase === 'finale'
         ? [
-            `- **HIDDEN TRUTH (CLIMAX):** ${spine?.hiddenTruth || ''}`,
+            `- **UNDERLYING CAUSE (CLIMAX):** ${spine?.hiddenTruth || ''}`,
             `- **ZONE BOSS CONCEPT:** ${spine?.bossConcept || ''}`,
-            '- This is the regional Main Story climax culminating in the Zone Boss showdown. Build directly on the NPCs, forces, and choices established in chat.'
+            '- This is the regional Main Story climax culminating in the Zone Boss showdown. Build directly on the clues, countermeasures, forces, and choices established in chat. Keep the Boss unambiguously dangerous and fightable—never morally grey, starving, or protecting young/non-combatants.'
         ]
         : phase === 'escalation'
             ? [
-                `- **HIDDEN TRUTH (NOW SURFACING):** ${spine?.hiddenTruth || ''}`,
-                '- The deeper root cause is now coming into focus. Weave this chapter directly out of what the crew has already done in chat. Do NOT spawn or reveal the Zone Boss yet.'
+                `- **UNDERLYING CAUSE (NOW SURFACING):** ${spine?.hiddenTruth || ''}`,
+                '- The deeper mechanism or true driver is now coming into focus. Weave this chapter directly out of what the crew has already done in chat. Do NOT spawn or reveal the Zone Boss yet.'
             ]
             : [
-                '- **EARLY CHAPTER:** Keep this grounded in the open local tension and everyday fallout. Do NOT reveal the hidden truth or Zone Boss yet.'
+                '- **EARLY CHAPTER:** Ground this in the visible regional pressure and first leads. Do NOT reveal the underlying cause or Zone Boss yet.'
             ];
 
-    const deliveryLines = offeredInField
-        ? [
-            '- **FIELD HOOK (NOT IN TOWN):** The crew is currently out in the region. Surface this hook right where they are—through physical signs, failing Pre-Calamity hardware/signals, monster-folk/ecological activity, or a scout/runner—NOT by teleporting them back to town.'
-        ]
-        : [];
+    const deliveryLines = [
+        ...(offeredInField
+            ? [
+                '- **FIELD HOOK (NOT IN TOWN):** The crew is currently out in the region. Surface this hook right where they are—through physical signs, failing Pre-Calamity hardware/signals, monster-folk/ecological activity, or a scout/runner—NOT by teleporting them back to town.'
+            ]
+            : []),
+        ...(!isCivic
+            ? [
+                '- **SELF-DIRECTED / NON-CIVIC LOCUS:** Do NOT force a town official or merchant to hire the crew—let the crew pursue this directly from regional signs, old records, or the threat itself unless an NPC is already organically involved in chat.'
+            ]
+            : []),
+        ...(phase !== 'finale' && approach?.id === 'indirect_countermeasure'
+            ? [
+                '- **INDIRECT BUILD-UP:** Frame this chapter as securing a concrete prerequisite, countermeasure, manual, or relay shutdown needed to weaken or reach the climactic threat later.'
+            ]
+            : [])
+    ];
 
     return [
         '**MAIN STORY CHAPTER OFFERED!**',
         `- **Region:** ${zoneDisplayName(state, zone)}.`,
-        ...(axis ? [`- **Spine Axis:** ${axis.label} — ${axis.guidance}`] : []),
-        ...(shape ? [`- **Arc Shape:** ${shape.label} — ${shape.guidance}`] : []),
+        ...(locus ? [`- **Story Locus:** ${locus.label} — ${locus.guidance}`] : []),
+        ...(populace ? [`- **Regional Folk / Actors:** ${populace.label} — ${populace.guidance}`] : []),
+        ...(driver ? [`- **Threat Driver:** ${driver.label} — ${driver.guidance}`] : []),
+        ...(approach ? [`- **Arc Approach:** ${approach.label} — ${approach.guidance}`] : []),
+        ...(legacyAxis ? [`- **Spine Axis:** ${legacyAxis.label} — ${legacyAxis.guidance}`] : []),
+        ...(legacyShape ? [`- **Arc Shape:** ${legacyShape.label} — ${legacyShape.guidance}`] : []),
         ...(spine
             ? [
-                `- **Open Tension:** ${spine.publicTension}`,
+                `- **Visible Regional Pressure:** ${spine.publicTension}`,
                 `- **${forcesLabel}:** ${spine.keyFactions.join(', ')}.`
             ]
             : []),
@@ -1491,11 +1566,18 @@ export function questDiscoveryContextPacket(quest, state) {
                             'delivery is required. Do NOT show a completion ' +
                             'window yet; emit <AETHERMOOR:FOUND> and the System ' +
                             'completion card will arrive on the next reply.'
-                        : '* **SPONSOR-FREE CACHE:** Opening or claiming this cache ' +
-                            'completes the contract immediately once reported—no ' +
-                            'town delivery is required. Do NOT show a completion ' +
-                            'window yet; emit <AETHERMOOR:FOUND> and the System ' +
-                            'completion card will arrive on the next reply.'
+                        : quest.archetype?.id === 'courier_recovery'
+                            ? '* **SELF-DIRECTED RECOVERY:** Securing this key item, ' +
+                                'manual, or countermeasure finishes this chapter ' +
+                                'immediately once reported—no town handover is required. ' +
+                                'Do NOT show a completion window yet; emit ' +
+                                '<AETHERMOOR:FOUND> and the System completion card ' +
+                                'will arrive on the next reply.'
+                            : '* **SPONSOR-FREE CACHE:** Opening or claiming this cache ' +
+                                'completes the contract immediately once reported—no ' +
+                                'town delivery is required. Do NOT show a completion ' +
+                                'window yet; emit <AETHERMOOR:FOUND> and the System ' +
+                                'completion card will arrive on the next reply.'
                 ]
                 : [
                     '* **RECOVERY IS NOT DELIVERY:** Once the required object ' +
@@ -1564,14 +1646,21 @@ export function questDiscoveryNarrationPacket(result, quest) {
 
         if (completion) {
             const isSealedCache = quest?.archetype?.id === 'sealed_cache';
+            const hasCacheSalvage = (completion.rewards?.loot || []).length > 0;
             const isFieldJob = quest?.archetype?.id === 'field_job';
             lines.push(
                 isSealedCache
-                    ? 'SEALED CACHE CLAIMED — The System completed the contract ' +
-                      'immediately. Portray the locked salvage item and silver below ' +
-                      'as physically resting inside the opened cache (while the System ' +
-                      'chimes XP and Rep). Display this exact System completion HTML ' +
-                      'card verbatim (visible to Q’tik and Tansy):'
+                    ? (hasCacheSalvage
+                        ? 'SEALED CACHE CLAIMED — The System completed the contract ' +
+                          'immediately. Portray the locked salvage item and silver below ' +
+                          'as physically resting inside the opened cache (while the System ' +
+                          'chimes XP and Rep). Display this exact System completion HTML ' +
+                          'card verbatim (visible to Q’tik and Tansy):'
+                        : 'SEALED CACHE CLAIMED — The System completed this chapter ' +
+                          'immediately. Portray the recovered records, components, or ' +
+                          'silver below as resting inside the opened cache (while the ' +
+                          'System chimes XP and Rep). Display this exact System ' +
+                          'completion HTML card verbatim (visible to Q’tik and Tansy):')
                     : isFieldJob
                         ? 'FIELD JOB COMPLETED — The System validated the on-site task ' +
                           'and completed the contract immediately. Display this exact ' +
@@ -2199,24 +2288,34 @@ export function zoneSpineRequestPacket(state, targetZone) {
     const zoneRecord = state.world?.zones?.[targetZone];
     const flavor = zoneRecord?.flavor;
     const isCurrentZone = targetZone === state.zone;
-    const axisKeys = Object.keys(ZONE_SPINE_AXES);
-    const axisId = state?.world?.seed
-        ? worldChoice(state.world, `spine-axis:${targetZone}`, axisKeys)
-        : 'faction_friction';
-    const axis = ZONE_SPINE_AXES[axisId] || ZONE_SPINE_AXES.faction_friction;
+    const blueprint = zoneSpineBlueprint(state.world, targetZone);
+    const allowCivicThugs =
+        blueprint.locus.id === 'settlement_civic' &&
+        blueprint.driver.id === 'warband_aggressors';
 
     return [
         'PRIVATE ZONE SPINE REQUEST — do not recite or discuss in prose.',
         isCurrentZone
-            ? `Establish the compact regional story spine for ${zoneDisplayName(state, targetZone)} (build naturally on any tensions, factions, or NPCs already established in chat).`
-            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its compact regional story spine before arrival.`,
+            ? `Synthesize a compact, original regional story spine for ${zoneDisplayName(state, targetZone)} (build naturally on anything already established in chat).`
+            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate a compact, original regional story spine before arrival.`,
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
             : []),
-        `Spine Axis: ${axis.label} — ${axis.guidance}`,
+        'Combine these 4 rolled regional seeds with the geography and flavor above (treat them as creative ingredients to mix, not a rigid template):',
+        `- Story Locus: ${blueprint.locus.label} — ${blueprint.locus.guidance}`,
+        `- Regional Folk / Actors: ${blueprint.populace.label} — ${blueprint.populace.guidance}`,
+        `- Threat Driver: ${blueprint.driver.label} — ${blueprint.driver.guidance}`,
+        `- Arc Approach: ${blueprint.approach.label} — ${blueprint.approach.guidance}`,
+        'HARD TONE RULES:',
+        '- Unambiguous Hostiles: The Zone Boss and enemy forces MUST be clearly dangerous and fightable in good conscience (a lethal/malfunctioning Imperial construct or system, a rampaging/blight-maddened monster, or ruthless armed aggressors). NEVER make the boss or hostiles morally grey or sympathetic (no starving animals, protective nesting mothers, or civilian villages/families with non-combatants).',
+        ...(allowCivicThugs
+            ? []
+            : [
+                '- Avoid Recycled Town Clichés: Do NOT tack on corrupt town officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.'
+            ]),
         'Return ONE JSON object inside <plan> using this exact tag:',
-        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the open local conflict or pressure locals talk about","hiddenTruth":"One sentence describing the deeper secret or real driver behind it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's climactic Zone Boss (person, construct, or creature)"}</AETHERMOOR:ZONE_SPINE>`,
-        `For keyFactions, list ${axis.forcesPrompt} (1–3 entries).`,
+        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the visible regional disruption, threat, or pressure","hiddenTruth":"One sentence describing the underlying cause, mechanism, or what must be overcome to stop it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's unambiguously hostile climactic Zone Boss (construct, mutated monster, or ruthless armed leader)"}</AETHERMOOR:ZONE_SPINE>`,
+        'For keyFactions, list 1–3 involved forces, systems, clans, or groups fitting the rolled seeds.',
         'Keep stakes grounded and regional (not world-ending). Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
     ].join('\n');
 }
@@ -2224,6 +2323,9 @@ export function zoneSpineRequestPacket(state, targetZone) {
 export function stockNamingRequestPacket(state, targetZone, missingNamingEntries) {
     const zoneRecord = state.world?.zones?.[targetZone];
     const flavor = zoneRecord?.flavor;
+    const blueprint = targetZone > 1 || zoneRecord?.nameSource !== 'established'
+        ? zoneSpineBlueprint(state.world, targetZone)
+        : null;
 
     return [
         'PRIVATE COSMETIC STOCK NAMING REQUEST.',
@@ -2242,6 +2344,9 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
                     ]
                     : [])
             ]
+            : []),
+        ...(blueprint
+            ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
             : []),
         'In this reply, return one JSON object containing ' +
             'exactly these keys and fictional item names:',

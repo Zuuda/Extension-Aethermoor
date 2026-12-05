@@ -2104,98 +2104,115 @@ export function createAethermoorUi(api) {
     async function openAethermoorInnWindow() {
         const { state, settlement } = await readFreeSettlementState('inn services');
         const discount = settlementRepDiscount(state, settlement);
-        const displayServices = INN_SERVICES.map(s => ({
-            ...s,
-            displayName: cosmeticStockName(state, `inn:${s.id}`, s.label)
-        }));
-        const quantities = new Map();
-        const serviceById = id => displayServices.find(s => s.id === id);
-        const roomIds = ['common_room', 'private_room', 'luxurious_room'];
-        const controls = [];
+        const roomDescriptions = {
+            common_room: 'Shared common-room bunk · Restores full HP immediately',
+            private_room: 'Private room for the crew · Restores full HP immediately',
+            luxurious_room: 'Extravagant suite · Restores full HP immediately'
+        };
         const repNote = discount.innFlatOff > 0
-            ? ` · ${discount.tier} (−${discount.innFlatOff}s on bills of 3s+)`
+            ? ` · ${discount.tier} (−${discount.innFlatOff}s on rooms of 3s+)`
             : '';
+
+        let selectedRoomId = null;
+        const roomButtons = [];
+
+        const costForRoom = service => {
+            if (!service) return { rawCost: 0, off: 0, cost: 0 };
+            const rawCost = service.price;
+            const off = rawCost >= 3 ? discount.innFlatOff : 0;
+            return { rawCost, off, cost: rawCost - off };
+        };
 
         const { panel, header, close, columns, ledger } = createShopShell({
             id: 'aethermoor_inn_window',
             extraClass: 'aethermoor-inn-window',
-            ariaLabel: 'Inn services',
-            titleText: `System Log // Inn Services · ${settlement.label}`,
-            confirmText: 'Queue',
-            summaryText: `Purse: ${state.crew.purse}s${repNote}\nMeals are expenses only. Renting a room restores full HP after at least a 2-hour nap or overnight rest.\nChoose services, then click Queue to apply on your next message.`,
-            onConfirm: (_confirm, win) => {
-                const choices = [...quantities].map(([id, quantity]) => ({ id, quantity }));
-                if (choices.length === 0) {
-                    toastr.warning('Select at least one service first.', 'Aethermoor');
+            ariaLabel: 'Inn lodging',
+            titleText: `System Log // Inn Lodging · ${settlement.label}`,
+            confirmText: 'Confirm',
+            summaryText:
+                `Purse: ${state.crew.purse}s${repNote}\n` +
+                'Renting a room restores full HP immediately and notifies the GM of the payment only (so you can eat and chat before heading to bed).\n' +
+                'Meals, drinks, breakfasts, and baths are billed automatically from roleplay.',
+            onConfirm: async (confirm, win) => {
+                const service = INN_SERVICES.find(s => s.id === selectedRoomId);
+                if (!service) {
+                    toastr.warning('Select a room first.', 'Aethermoor');
                     return;
                 }
-                const rawCost = choices.reduce((sum, c) => sum + (serviceById(c.id)?.price || 0) * c.quantity, 0);
-                const off = rawCost >= 3 ? discount.innFlatOff : 0;
-                const cost = rawCost - off;
-                const hasRoom = choices.some(c => roomIds.includes(c.id));
-                queueAethermoorInnOrder(choices, `Inn Services (−${cost}s${hasRoom ? ' · Full HP rest)' : ')'}`);
-                win.remove();
+                const { cost } = costForRoom(service);
+                confirm.disabled = true;
+                try {
+                    const committed = await runStoredMechanic({
+                        cases: [{
+                            name: 'commit_inn_services',
+                            kind: 'inn',
+                            action: 'commit',
+                            basket: { choices: [{ id: service.id, quantity: 1 }] }
+                        }]
+                    });
+                    assert(
+                        committed?.ok === true && committed.results?.[0]?.ok !== false,
+                        committed?.results?.[0]?.error || 'Could not rent room'
+                    );
+                    clearAethermoorQueuedInn();
+                    const updated = getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
+                    if (updated) updateAethermoorStatusStrip(updated);
+                    toastr.success(
+                        `Rented ${service.label} (−${cost}s · Full HP restored).`,
+                        'Aethermoor'
+                    );
+                    win.remove();
+                    if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
+                } catch (error) {
+                    confirm.disabled = false;
+                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                }
             }
         });
 
+        columns.style.gridTemplateColumns = '1fr';
+        const column = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'LODGING (PER NIGHT)' }));
+
         function refresh() {
-            const rawCost = INN_SERVICES.reduce((sum, s) => sum + s.price * (quantities.get(s.id) || 0), 0);
-            const off = rawCost >= 3 ? discount.innFlatOff : 0;
-            const cost = rawCost - off;
+            const service = INN_SERVICES.find(s => s.id === selectedRoomId) || null;
+            const { off, cost } = costForRoom(service);
             const remaining = state.crew.purse - cost;
-            ledger.textContent = `Services −${cost}s${off > 0 ? ` (−${off}s standing discount)` : ''} · Projected purse: ${remaining}s\nClick Queue to apply on your next roleplay message.`;
+
+            ledger.textContent = service
+                ? `${service.label} −${cost}s${off > 0 ? ` (−${off}s standing discount)` : ''} · Projected purse: ${remaining}s\nClick Confirm to pay and restore full HP immediately.`
+                : `Select a room above · Purse: ${state.crew.purse}s`;
             ledger.style.color = remaining < 0 ? '#f87171' : '#ffd166';
-            const selectedRoom = roomIds.find(id => (quantities.get(id) || 0) > 0);
-            for (const c of controls) {
-                const { service } = c;
-                const count = quantities.get(service.id) || 0;
-                const isRoom = roomIds.includes(service.id);
-                const max = isRoom || service.id === 'hot_water' ? 1 : 20;
-                c.count.textContent = ` ×${count} `;
-                c.minus.disabled = count === 0;
-                c.plus.disabled = count >= max || (isRoom && selectedRoom !== undefined && selectedRoom !== service.id) || remaining < service.price;
+
+            for (const { button, room } of roomButtons) {
+                const roomCost = costForRoom(room).cost;
+                const isSelected = selectedRoomId === room.id;
+                button.setAttribute('aria-pressed', String(isSelected));
+                button.disabled = !isSelected && state.crew.purse < roomCost;
             }
         }
 
-        for (const [heading, ids] of [
-            ['MEALS', ['standard_meal', 'better_meal', 'special_meal']],
-            ['ROOMS & COMFORTS', ['common_room', 'private_room', 'luxurious_room', 'hot_water']]
-        ]) {
-            const column = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: heading }));
-            for (const id of ids) {
-                const service = serviceById(id);
-                const minus = el('button', {
-                    type: 'button',
-                    text: '−',
-                    onClick: () => {
-                        const next = (quantities.get(id) || 0) - 1;
-                        if (next > 0) quantities.set(id, next);
-                        else quantities.delete(id);
-                        refresh();
-                    }
-                });
-                const count = el('span');
-                const plus = el('button', {
-                    type: 'button',
-                    text: '+',
-                    onClick: () => {
-                        quantities.set(id, (quantities.get(id) || 0) + 1);
-                        refresh();
-                    }
-                });
-
-                column.appendChild(el('div', { className: 'aethermoor-vendor-row' },
-                    el('div', { className: 'aethermoor-vendor-name' },
-                        `${service.displayName} · `,
-                        el('span', { className: 'aethermoor-inn-price', text: `${service.price}s` })
-                    ),
-                    minus, count, plus
-                ));
-                controls.push({ service, minus, count, plus });
-            }
-            columns.appendChild(column);
+        for (const service of INN_SERVICES) {
+            const { off, cost } = costForRoom(service);
+            const priceLabel = off > 0 ? `${cost}s (was ${service.price}s)` : `${service.price}s`;
+            const button = el('button', {
+                type: 'button',
+                className: 'aethermoor-trade-option',
+                onClick: () => {
+                    selectedRoomId = selectedRoomId === service.id ? null : service.id;
+                    refresh();
+                }
+            },
+                el('div', { className: 'aethermoor-vendor-name', text: `${service.label} · ${priceLabel}` }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: roomDescriptions[service.id] || 'Restores full HP immediately'
+                })
+            );
+            column.appendChild(button);
+            roomButtons.push({ button, room: service });
         }
 
+        columns.appendChild(column);
         refresh();
         document.body.appendChild(panel);
         attachAethermoorWindowGeometry(panel, header, AETHERMOOR_INN_GEOMETRY_KEY);

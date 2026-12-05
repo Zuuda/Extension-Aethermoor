@@ -4008,7 +4008,7 @@ export function createAethermoorUi(api) {
 
                 const glyph = isCurrent ? '●'
                     : isSettlement ? '⌂'
-                    : (isMsqNode || isExhaustedMsq) ? '👑'
+                    : (isMsqNode || isExhaustedMsq) ? '❖'
                     : (isQuestInstance || isExhaustedQuestInstance) ? '✦'
                     : (openInstance || exhaustedInstance) ? '◆'
                     : quest ? '★'

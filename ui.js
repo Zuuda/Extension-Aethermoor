@@ -3702,7 +3702,14 @@ export function createAethermoorUi(api) {
                     ? 'Leave site (cleared)'
                     : 'Leave site (retrace out)',
             'world',
-            () => copyAethermoorCommand(instanceCommand(instance.id, 'exit'))
+            () => {
+                copyAethermoorCommand(instanceCommand(instance.id, 'exit'));
+                state.activeInstanceId = null;
+                if (instance.rooms?.entrance) instance.rooms.entrance.visited = true;
+                state.currentLocationId = instance.entranceId;
+                state.currentPosition = { nodeId: instance.entranceId };
+                renderWorldTab(host);
+            }
         );
         leave.disabled = blocked;
         row.appendChild(leave);
@@ -3931,6 +3938,8 @@ export function createAethermoorUi(api) {
                 const openInstance = instance && instance.status !== 'exhausted';
                 const rumor = rumorByNode.get(node.id) || null;
                 const quest = questByNode.get(node.id) || null;
+                const isMsqNode = quest?.isMsq === true || instance?.questId?.startsWith('msq-');
+                const isQuestInstance = Boolean(instance && (instance.questId || instance.kind === 'quest'));
                 const isSettlement = node.kind === 'settlement';
                 const isBorder = node.kind === 'border';
                 const path = !isCurrent && !movementBlocked && currentRegionNode
@@ -3941,6 +3950,8 @@ export function createAethermoorUi(api) {
                 const fill = isCurrent ? '#1d2d44'
                     : isQueued ? '#2a2312'
                     : isSettlement ? '#1a2b1e'
+                    : isMsqNode ? '#3b1c2b'
+                    : isQuestInstance ? '#2a2114'
                     : openInstance ? '#26173a'
                     : quest ? '#2a2114'
                     : rumor ? '#132433'
@@ -3950,6 +3961,8 @@ export function createAethermoorUi(api) {
                 const stroke = isCurrent ? '#ffffff'
                     : isQueued ? '#ffd166'
                     : isSettlement ? '#4ade80'
+                    : isMsqNode ? '#f59e0b'
+                    : isQuestInstance ? '#ffd166'
                     : openInstance ? '#c084fc'
                     : quest ? '#d99b26'
                     : rumor ? '#38bdf8'
@@ -3958,6 +3971,8 @@ export function createAethermoorUi(api) {
 
                 const glyph = isCurrent ? '●'
                     : isSettlement ? '⌂'
+                    : isMsqNode ? '👑'
+                    : isQuestInstance ? '✦'
                     : openInstance ? '◆'
                     : quest ? '★'
                     : rumor ? '!'

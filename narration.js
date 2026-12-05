@@ -1441,25 +1441,11 @@ export function innRestNarrationPacket(result) {
     const recovery = result.restRecovery;
     if (!recovery) return null;
 
-    const healedParts = [];
-    if (recovery.qtikHealed > 0) {
-        healedParts.push(
-            `Q'tik (+${recovery.qtikHealed} HP, now ${recovery.qtikHp}/${recovery.qtikMaxHp})`
-        );
-    }
-    if (recovery.tansyHealed > 0) {
-        healedParts.push(
-            `Tansy (+${recovery.tansyHealed} HP, now ${recovery.tansyHp}/${recovery.tansyMaxHp})`
-        );
-    }
-
     return [
-        'PRIVATE INN REST RESULT — do not recite this heading.',
-        `The crew rented ${recovery.roomLabel} (${result.receipt.cost}s total spent at the inn).`,
-        healedParts.length
-            ? `Resting for at least two in-world hours (a nap or overnight sleep) restored full HP: ${healedParts.join('; ')}.`
-            : 'Both protagonists were already at full HP.',
-        'The silver deduction and full-HP recovery are already applied to saved state; portray the rest naturally.'
+        'PRIVATE INN ROOM PAYMENT — do not recite this heading.',
+        `The crew paid ${result.receipt.cost}s for ${recovery.roomLabel} at the inn.`,
+        'The silver deduction is already applied to saved state.',
+        'Do NOT fast-forward them to sleep or narrate them resting yet—they may still eat, drink, or talk in the common room before heading up to the room.'
     ].join('\n');
 }
 

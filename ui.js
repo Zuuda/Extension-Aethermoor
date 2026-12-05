@@ -1628,6 +1628,15 @@ export function createAethermoorUi(api) {
 
         assert(parsed, 'Unsupported movement command');
 
+        const activeInstanceId = state?.activeInstanceId || null;
+        if (activeInstanceId && parsed.kind === 'travel') {
+            const activeInstance = state?.instances?.[activeInstanceId];
+            const siteLabel = activeInstance?.label || activeInstanceId;
+            parsed.exitInstanceId = activeInstanceId;
+            parsed.exitCommand = instanceCommand(activeInstanceId, 'exit');
+            parsed.label = `Leave ${siteLabel} → ${parsed.label}`;
+        }
+
         aethermoorQueuedMove = {
             metadata,
             command,
@@ -3785,13 +3794,28 @@ export function createAethermoorUi(api) {
         markCampaignViewRendered(snapshot);
 
         const world = state.world || {};
+        const activeQueuedForChat =
+            aethermoorQueuedMove?.metadata === getContext().chatMetadata
+                ? aethermoorQueuedMove.parsed
+                : null;
+        const exitingInstance = Boolean(
+            state.activeInstanceId &&
+            activeQueuedForChat &&
+            (
+                (activeQueuedForChat.kind === 'instance' && activeQueuedForChat.action === 'exit') ||
+                activeQueuedForChat.exitInstanceId === state.activeInstanceId
+            )
+        );
+
         const currentLocationId =
+            (exitingInstance && state.instances?.[state.activeInstanceId]?.entranceId) ||
             state.currentLocationId ||
             routeNodeId(state.zone, 'outpost');
 
+        const encounterBlocked = ['active', 'spotted'].includes(state.encounter?.status);
         const movementBlocked =
-            Boolean(state.activeInstanceId) ||
-            ['active', 'spotted'].includes(state.encounter?.status);
+            (Boolean(state.activeInstanceId) && !exitingInstance) ||
+            encounterBlocked;
 
         function distanceLabel(destinationId) {
             const route = shortestRoute(state, destinationId);
@@ -3824,20 +3848,15 @@ export function createAethermoorUi(api) {
             );
 
             button.disabled = movementBlocked;
-            if (state.activeInstanceId) {
+            if (state.activeInstanceId && !exitingInstance) {
                 button.title = 'Leave the instance before overland travel.';
             }
 
             container.appendChild(button);
         }
 
-        const exitingInstance =
-            aethermoorQueuedMove?.metadata === getContext().chatMetadata &&
-            aethermoorQueuedMove.parsed?.kind === 'instance' &&
-            aethermoorQueuedMove.parsed?.action === 'exit';
-
         if (state.activeInstanceId && !exitingInstance) {
-            appendActiveInstanceSection(host, state, ['active', 'spotted'].includes(state.encounter?.status));
+            appendActiveInstanceSection(host, state, encounterBlocked);
             appendQuestsDrawer(host, state, movementBlocked);
             return;
         }

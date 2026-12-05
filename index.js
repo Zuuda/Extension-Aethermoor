@@ -14889,7 +14889,9 @@ async function processAethermoorAssistantEvents(data) {
     const events = extractAethermoorQuestEvents(message.text);
     if (events.length === 0) return;
 
-        for (const event of events) {
+    let expenseIndex = 0;
+
+    for (const event of events) {
         try {
             let result;
             if (event.event === 'request_encounter') {
@@ -14917,6 +14919,31 @@ async function processAethermoorAssistantEvents(data) {
                         : 'a Normal Pack';
                     globalThis.toastr?.info(
                         `GM triggered ${label} encounter (spotted).`,
+                        'Aethermoor'
+                    );
+                }
+            } else if (event.event === 'expense') {
+                const messageId = socialWorkIdForAssistantMessage(message);
+                if (!messageId) continue;
+
+                expenseIndex += 1;
+                const clampedAmount = Math.min(20, Math.max(1, event.amount));
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_civilian_expense',
+                        kind: 'currency',
+                        action: 'spend',
+                        amount: clampedAmount,
+                        reason: event.reason,
+                        clampToPurse: true,
+                        stepId: `${messageId}:exp:${expenseIndex}`
+                    }]
+                });
+
+                const spentResult = result?.results?.[0]?.result;
+                if (spentResult?.created === true && spentResult.amount > 0) {
+                    globalThis.toastr?.info(
+                        `Spent ${spentResult.amount}s: ${event.reason}`,
                         'Aethermoor'
                     );
                 }
@@ -15175,23 +15202,14 @@ function settlementShopBriefingPacket(state, settlement) {
         return `${name} (${effect}): ${item.buyPrice}s`;
     });
 
-    const inn = INN_SERVICES.map(service => {
-        const name = cosmeticStockName(
-            state,
-            `inn:${service.id}`,
-            service.label
-        );
-        return `${name}: ${service.price}s`;
-    });
-
     return [
         `PRIVATE SHOP MENU BRIEFING — ${settlement.label} (${zoneDisplayName(state, state.zone)}).`,
         `Blacksmith (Stat ${stock.stat}, ${stock.price}s each; pawn value ${stock.pawnValue}s): ` +
             gearNames.join('; ') + '.',
         `Herbalist: ${potions.join('; ')}.`,
-        `Inn Services: ${inn.join('; ')}.`,
+        'Civilian Silver Standard (Inn & Taverns): Silver (s) is the smallest and only coin (1s minimum; never coppers, gold, or decimals). Invent fresh, regionally fitting breakfasts, daily dishes, and drinks each day—never repeat a static menu. Benchmarks: 1s light fare / breakfast / drinks / extras (bread, olives, cider, porridge); 2s hot bath/tub; 3s good hearty meal; 5s extravagant feast; Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s.',
         'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
-        'Write a compact <template> note recording these exact shop menus, item names, prices, and the curio buyer rule so they stay in chat memory.'
+        'Write a compact <template> note recording these Blacksmith and Herbalist menus/prices, the Civilian Silver Standard, and the curio buyer rule so they stay in chat memory.'
     ].join('\n');
 }
 
@@ -15868,6 +15886,16 @@ globalThis.aethermoorMechanicsInterceptor =
                             }
                         }
                         : {})
+                });
+
+                entries.push({
+                    id: `civilian-expense-context-${settlement.id}`,
+                    type: 'civilian_expense',
+                    packet:
+                        'Civilian Silver Standard: Silver (s) is the only coin (1s minimum; never coppers or decimals). ' +
+                        'Vary meals, breakfasts, and drinks daily (1s light fare/breakfast/drinks/extras, 2s hot bath, 3s good meal, 5s feast; beds 1s/2s/5s via UI). ' +
+                        'ONLY when the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or Inn beds), ' +
+                        'emit once inside <plan>: <AETHERMOOR:EXPENSE amount="X" reason="short summary" /> (whole integer silver).'
                 });
 
                 const onwardRoadsPacket =

@@ -3883,10 +3883,18 @@ export function createAethermoorUi(api) {
 
             const rumorByNode = new Map();
             for (const lead of Object.values(state.leads || {})) {
-                if (lead?.kind === 'rumor' && lead.status === 'known' && lead.targetType === 'place') {
-                    rumorByNode.set(lead.targetId, lead);
+                if (
+                    lead?.kind === 'rumor' &&
+                    (lead.status === 'known' || lead.status === 'investigated') &&
+                    lead.targetType === 'place'
+                ) {
+                    const existing = rumorByNode.get(lead.targetId);
+                    if (!existing || lead.status === 'known') {
+                        rumorByNode.set(lead.targetId, lead);
+                    }
                 }
             }
+
             const questByNode = new Map();
             for (const q of ensureQuestJournal(state).accepted) {
                 if (q?.status === 'in_progress' && q.destinationId && regionMap.nodes[q.destinationId]) {
@@ -3955,11 +3963,18 @@ export function createAethermoorUi(api) {
                 const isCurrent = node.id === currentLocationId && !state.currentJourney;
                 const isQueued = node.id === activeQueuedNodeId;
                 const instance = node.instanceId ? state.instances?.[node.instanceId] : null;
-                const openInstance = instance && instance.status !== 'exhausted';
+                const openInstance = Boolean(instance && instance.status !== 'exhausted');
+                const exhaustedInstance = Boolean(instance && instance.status === 'exhausted');
                 const rumor = rumorByNode.get(node.id) || null;
+                const openRumor = rumor?.status === 'known';
+                const investigatedRumor = rumor?.status === 'investigated';
                 const quest = questByNode.get(node.id) || null;
-                const isMsqNode = quest?.isMsq === true || instance?.questId?.startsWith('msq-');
-                const isQuestInstance = Boolean(instance && (instance.questId || instance.kind === 'quest'));
+                const isMsqInstance = Boolean(instance?.questId?.startsWith('msq-'));
+                const isMsqNode = quest?.isMsq === true || (openInstance && isMsqInstance);
+                const isExhaustedMsq = exhaustedInstance && isMsqInstance;
+                const isQuestSite = Boolean(instance && (instance.questId || instance.kind === 'quest'));
+                const isQuestInstance = openInstance && isQuestSite;
+                const isExhaustedQuestInstance = exhaustedInstance && isQuestSite;
                 const isSettlement = node.kind === 'settlement';
                 const isBorder = node.kind === 'border';
                 const path = !isCurrent && !movementBlocked && currentRegionNode
@@ -3974,7 +3989,8 @@ export function createAethermoorUi(api) {
                     : isQuestInstance ? '#2a2114'
                     : openInstance ? '#26173a'
                     : quest ? '#2a2114'
-                    : rumor ? '#132433'
+                    : openRumor ? '#132433'
+                    : (exhaustedInstance || investigatedRumor) ? '#181d23'
                     : isBorder ? '#22211a'
                     : node.explored ? '#181d23' : '#101419';
 
@@ -3985,15 +4001,16 @@ export function createAethermoorUi(api) {
                     : isQuestInstance ? '#ffd166'
                     : openInstance ? '#c084fc'
                     : quest ? '#d99b26'
-                    : rumor ? '#38bdf8'
+                    : openRumor ? '#38bdf8'
+                    : (exhaustedInstance || investigatedRumor) ? '#6e7f91'
                     : isBorder ? '#ffd166'
                     : node.explored ? '#4da6ff' : '#4a5568';
 
                 const glyph = isCurrent ? '●'
                     : isSettlement ? '⌂'
-                    : isMsqNode ? '👑'
-                    : isQuestInstance ? '✦'
-                    : openInstance ? '◆'
+                    : (isMsqNode || isExhaustedMsq) ? '👑'
+                    : (isQuestInstance || isExhaustedQuestInstance) ? '✦'
+                    : (openInstance || exhaustedInstance) ? '◆'
                     : quest ? '★'
                     : rumor ? '!'
                     : isBorder ? '»'
@@ -4025,7 +4042,7 @@ export function createAethermoorUi(api) {
                     node.explored ? 'Explored' : 'Unexplored (fog)',
                     ...(instance ? [`Site: ${instance.label} (${instance.status})`] : []),
                     ...(quest ? [`Quest: ${quest.title}`] : []),
-                    ...(rumor ? [`Rumor: ${rumor.claim}`] : []),
+                    ...(rumor ? [`Rumor${rumor.status === 'investigated' ? ' (investigated)' : ''}: ${rumor.claim}`] : []),
                     ...(node.featureNote && !instance ? [`Noted: ${node.featureNote}`] : []),
                     canMoveHere
                         ? (node.explored

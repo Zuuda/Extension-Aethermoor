@@ -10321,7 +10321,6 @@ function resolveVendorReforge(test) {
 }
 
 function resolveCurrencyAction(test) {
-
     assert(test.state && typeof test.state === 'object', 'currency action requires state');
     const state = clone(test.state);
     state.crew ||= {};
@@ -10331,21 +10330,49 @@ function resolveCurrencyAction(test) {
     assert(['spend', 'earn'].includes(test.action), `Unsupported currency action: ${test.action}`);
     assert(Number.isInteger(test.amount) && test.amount > 0, 'Currency amount must be a positive integer');
 
+    if (test.stepId) {
+        state.expenseSteps ||= {};
+        const prior = state.expenseSteps[test.stepId];
+        if (prior) {
+            return {
+                ok: true,
+                created: false,
+                ...clone(prior),
+                state
+            };
+        }
+    }
+
     const before = state.crew.purse;
+    let appliedAmount = test.amount;
+
     if (test.action === 'spend') {
-        assert(before >= test.amount, `Insufficient silver: need ${test.amount}s, have ${before}s`);
-        state.crew.purse -= test.amount;
+        if (test.clampToPurse === true) {
+            appliedAmount = Math.min(before, test.amount);
+        } else {
+            assert(before >= test.amount, `Insufficient silver: need ${test.amount}s, have ${before}s`);
+        }
+        state.crew.purse -= appliedAmount;
     } else {
-        state.crew.purse += test.amount;
+        state.crew.purse += appliedAmount;
+    }
+
+    const outcome = {
+        ok: true,
+        created: appliedAmount > 0,
+        action: test.action,
+        amount: appliedAmount,
+        reason: test.reason || null,
+        purseBefore: before,
+        purseAfter: state.crew.purse
+    };
+
+    if (test.stepId) {
+        state.expenseSteps[test.stepId] = clone(outcome);
     }
 
     return {
-        ok: true,
-        action: test.action,
-        amount: test.amount,
-        reason: test.reason || null,
-        purseBefore: before,
-        purseAfter: state.crew.purse,
+        ...outcome,
         state
     };
 }
@@ -10573,13 +10600,9 @@ function resolveHerbalistAction(test) {
  */
 
 const INN_SERVICES = [
-    { id: 'standard_meal', label: 'Standard filling fare', price: 1 },
-    { id: 'better_meal', label: 'Better meal', price: 3 },
-    { id: 'special_meal', label: 'Special meal', price: 5 },
     { id: 'common_room', label: 'Common-room bed', price: 1 },
     { id: 'private_room', label: 'Private room', price: 2 },
-    { id: 'luxurious_room', label: 'Luxurious room', price: 5 },
-    { id: 'hot_water', label: 'Hot water', price: 2 }
+    { id: 'luxurious_room', label: 'Luxurious room', price: 5 }
 ];
 
 function resolveInnAction(test) {
@@ -11380,13 +11403,8 @@ function stockNamingEntries(state, targetZone = state.zone) {
                     ? 'basic'
                     : 'mid-tier'} healing potion`
         }));
-    const innServices = INN_SERVICES.map(service => ({
-        key: `inn:${service.id}`,
-        description: service.label
-    }));
 
-    return [...worldEntries, ...gear, ...potions, ...innServices];
-
+    return [...worldEntries, ...gear, ...potions];
 }
 
 function resolveStockNames(test) {
@@ -13664,6 +13682,7 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'instance' ||
                 oneCase.kind === 'encounter_request' ||
                 oneCase.kind === 'supplies' ||
+                (oneCase.kind === 'currency' && oneCase.action === 'spend') ||
                 (oneCase.kind === 'curio' && oneCase.action === 'rename') ||
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
@@ -14769,6 +14788,21 @@ function extractAethermoorQuestEvents(text) {
             events.push({
                 event: 'supplies',
                 supplies: match[1].trim()
+            });
+        }
+
+        const expensePattern =
+            /<AETHERMOOR:EXPENSE\b([^>]*?)\/?>/g;
+
+        for (const match of plan[1].matchAll(expensePattern)) {
+            const attrs = match[1] || '';
+            const amountMatch = attrs.match(/\bamount=["']?([1-9]\d*)["']?/i);
+            if (!amountMatch) continue;
+            const reasonMatch = attrs.match(/\breason=["']([^"'>\r\n]{1,120})["']/i);
+            events.push({
+                event: 'expense',
+                amount: Number(amountMatch[1]),
+                reason: reasonMatch ? reasonMatch[1].trim() : 'Civilian expense'
             });
         }
 

@@ -3703,14 +3703,11 @@ export function createAethermoorUi(api) {
                     : 'Leave site (retrace out)',
             'world',
             () => {
-                state.activeInstanceId = null;
-                if (instance.rooms?.entrance) instance.rooms.entrance.visited = true;
-                state.currentLocationId = instance.entranceId;
-                state.currentPosition = { nodeId: instance.entranceId };
                 copyAethermoorCommand(instanceCommand(instance.id, 'exit'));
                 renderWorldTab(host);
             }
         );
+
         leave.disabled = blocked;
         row.appendChild(leave);
         section.appendChild(row);
@@ -3835,7 +3832,12 @@ export function createAethermoorUi(api) {
             container.appendChild(button);
         }
 
-        if (state.activeInstanceId) {
+        const exitingInstance =
+            aethermoorQueuedMove?.metadata === getContext().chatMetadata &&
+            aethermoorQueuedMove.parsed?.kind === 'instance' &&
+            aethermoorQueuedMove.parsed?.action === 'exit';
+
+        if (state.activeInstanceId && !exitingInstance) {
             appendActiveInstanceSection(host, state, ['active', 'spotted'].includes(state.encounter?.status));
             appendQuestsDrawer(host, state, movementBlocked);
             return;

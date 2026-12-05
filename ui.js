@@ -3707,7 +3707,6 @@ export function createAethermoorUi(api) {
                 renderWorldTab(host);
             }
         );
-
         leave.disabled = blocked;
         row.appendChild(leave);
         section.appendChild(row);

@@ -13492,6 +13492,9 @@ function appendAethermoorHandoff(queue, entry, revision) {
             : {}),
         ...(entry.encounterId
             ? { encounterId: entry.encounterId }
+            : {}),
+        ...(Array.isArray(entry.achievements)
+            ? { achievements: clone(entry.achievements) }
             : {})
     });
 }
@@ -13756,6 +13759,7 @@ async function runStoredMechanic(args) {
 
         const previous = metadata[AETHERMOOR_METADATA_KEY];
         const revision = previous.revision + 1;
+        const handoffQueue = migrateAethermoorHandoffs(stored);
 
         const isCombatTurn = batch
             ? oneCase?.kind === 'turn'
@@ -13764,8 +13768,9 @@ async function runStoredMechanic(args) {
         /*
          * A player may resolve the whole fight in the UI before sending
          * their next fictional reply. At victory, use the saved receipt
-         * for the entire fight, not just the final turn's result.
-         * Unfinished fights retain their ordinary current-turn handoff.
+         * for the entire fight, not just the final turn's result, and fold
+         * in any unconsumed achievements unlocked on earlier turns of the
+         * same fight so they render together with the post-fight cards.
          */
         const completedFightReceipt =
             isCombatTurn &&
@@ -13775,6 +13780,37 @@ async function runStoredMechanic(args) {
                 ? nextState.encounter.victoryReceipt
                 : null;
 
+        if (completedFightReceipt && nextState.encounter?.id) {
+            const combinedAchievements = [];
+            const seenAchIds = new Set();
+            const pushAch = ach => {
+                if (ach?.id && !seenAchIds.has(ach.id)) {
+                    seenAchIds.add(ach.id);
+                    combinedAchievements.push(ach);
+                }
+            };
+
+            for (let index = 0; index < handoffQueue.length; index++) {
+                const entry = handoffQueue[index];
+                if (
+                    entry.type === 'achievement' &&
+                    entry.encounterId === nextState.encounter.id &&
+                    Array.isArray(entry.achievements)
+                ) {
+                    entry.achievements.forEach(pushAch);
+                    handoffQueue.splice(index, 1);
+                    index--;
+                }
+            }
+
+            (completedFightReceipt.unlockedAchievements || []).forEach(pushAch);
+            unlockedAchievements.forEach(pushAch);
+
+            if (combinedAchievements.length > 0) {
+                completedFightReceipt.unlockedAchievements = combinedAchievements;
+            }
+        }
+
         const fightLocation = isCombatTurn
             ? encounterLocationSummary(savedState)
             : null;
@@ -13782,7 +13818,7 @@ async function runStoredMechanic(args) {
         const narrationPacket = completedFightReceipt
             ? [
                 'PRIVATE COMPLETED FIGHT — narrate in this reply; do not recite this heading.',
-                `Fight location: ${fightLocation} (if the crew also moved to a new location this turn, narrate finishing this fight here before narrating their departure and arrival).`,
+                `Fight location: ${fightLocation} (if the crew also moved to a new location this turn, narrate finishing this fight AND output all post-fight System HTML cards—including any ACHIEVEMENT UNLOCKED card—at ${fightLocation} BEFORE narrating their departure and arrival at the new location).`,
                 'Continue directly from the player’s fictional decision to engage.',
                 'The UI has already resolved the entire encounter. Do not ask',
                 'whether to fight, restart combat, or resolve another turn.',
@@ -13982,8 +14018,6 @@ async function runStoredMechanic(args) {
 
             : null;
 
-        const handoffQueue = migrateAethermoorHandoffs(stored);
-
         /*
          * Only the latest report for this encounter should reach the
          * next GM reply. When an encounter is fought or avoided before
@@ -14074,6 +14108,10 @@ async function runStoredMechanic(args) {
                     handoffQueue,
                     {
                         type: 'achievement',
+                        ...(isCombatTurn && nextState.encounter?.id
+                            ? { encounterId: nextState.encounter.id }
+                            : {}),
+                        achievements: unlockedAchievements,
                         packet: [
                             'ACHIEVEMENT UNLOCKED — display this exact System HTML card ' +
                                 'verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
@@ -15242,9 +15280,17 @@ globalThis.aethermoorMechanicsInterceptor =
                     action: queuedMove.parsed.action,
                     roomId: queuedMove.parsed.roomId
                 }
-                : queuedMove
-                    ? null
-                    : findLatestUserInstanceMovement(chat);
+                : queuedMove?.parsed.exitInstanceId
+                    ? {
+                        index: lastUserIndex,
+                        text: `${lastUserText}\n${queuedMove.parsed.exitCommand || instanceCommand(queuedMove.parsed.exitInstanceId, 'exit')}`,
+                        instanceId: queuedMove.parsed.exitInstanceId,
+                        action: 'exit',
+                        roomId: null
+                    }
+                    : queuedMove
+                        ? null
+                        : findLatestUserInstanceMovement(chat);
 
         const signInvestigation =
             queuedMove?.parsed.kind === 'investigate_sign'
@@ -15255,8 +15301,11 @@ globalThis.aethermoorMechanicsInterceptor =
                 }
                 : null;
 
+        const canChainOverlandMove =
+            !localMovement || localMovement.action === 'exit';
+
         const movement =
-            localMovement || signInvestigation
+            !canChainOverlandMove || signInvestigation
                 ? null
                 : queuedMove?.parsed.kind === 'travel'
                     ? {
@@ -15265,7 +15314,9 @@ globalThis.aethermoorMechanicsInterceptor =
                         destinationId: queuedMove.parsed.destinationId,
                         explicit: true
                     }
-                    : findLatestUserMovement(chat);
+                    : queuedMove
+                        ? null
+                        : findLatestUserMovement(chat);
 
         if (signInvestigation) {
             movedThisTurn = true;
@@ -15292,80 +15343,86 @@ globalThis.aethermoorMechanicsInterceptor =
                         `${error instanceof Error ? error.message : String(error)}`
                 );
             }
-        } else if (localMovement) {
-            movedThisTurn = true;
-            try {
-                const output = await runStoredMechanic({
-                    cases: [{
-                        name: 'resolve_instance_command',
-                        kind: 'instance',
-                        stepId: travelStepId(localMovement),
-                        instanceId: localMovement.instanceId,
-                        action: localMovement.action,
-                        ...(localMovement.roomId
-                            ? { roomId: localMovement.roomId }
-                            : {})
-                    }]
-                });
+        } else {
+            let canProceedToOverland = true;
 
-                assert(
-                    output?.ok === true,
-                    output?.results?.[0]?.error ||
-                        'Instance movement was rejected'
-                );
-            } catch (error) {
-                reportAethermoorError(
-                    error,
-                    'Instance movement failed',
-                    `instance-move:${travelStepId(localMovement)}:` +
-                        `${error instanceof Error ? error.message : String(error)}`
-                );
-            }
-        } else if (movement) {
-            movedThisTurn = true;
-            try {
-                const output = await runStoredMechanic({
-                    cases: [{
-                        name: 'resolve_movement_command',
-                        kind: 'travel',
-                        stepId: travelStepId(movement),
-                        destinationId:
-                            movement.destinationId || undefined
-                    }]
-                });
-                assert(
-                    output?.ok === true,
-                    output?.results?.[0]?.error ||
-                        'Travel was rejected'
-                );
-                const travelRes = output?.results?.[0]?.result;
-                if (
-                    travelRes &&
-                    (
-                        [
-                            'hidden_cache',
-                            'hidden_instance',
-                            'environmental_sign',
-                            'point_of_interest',
-                            'wild_encounter',
-                            'social_opportunity',
-                            'quest_hook'
-                        ].includes(travelRes.event) ||
-                        (Array.isArray(travelRes.rumorArrivals) && travelRes.rumorArrivals.length > 0)
-                    )
-                ) {
-                    travelHadMajorEvent = true;
+            if (localMovement) {
+                movedThisTurn = true;
+                try {
+                    const output = await runStoredMechanic({
+                        cases: [{
+                            name: 'resolve_instance_command',
+                            kind: 'instance',
+                            stepId: travelStepId(localMovement),
+                            instanceId: localMovement.instanceId,
+                            action: localMovement.action,
+                            ...(localMovement.roomId
+                                ? { roomId: localMovement.roomId }
+                                : {})
+                        }]
+                    });
+
+                    assert(
+                        output?.ok === true,
+                        output?.results?.[0]?.error ||
+                            'Instance movement was rejected'
+                    );
+                } catch (error) {
+                    canProceedToOverland = false;
+                    reportAethermoorError(
+                        error,
+                        'Instance movement failed',
+                        `instance-move:${travelStepId(localMovement)}:` +
+                            `${error instanceof Error ? error.message : String(error)}`
+                    );
                 }
-            } catch (error) {
-                reportAethermoorError(
-                    error,
-                    'Travel failed',
-                    `travel:${travelStepId(movement)}:` +
-                        `${error instanceof Error ? error.message : String(error)}`
-                );
+            }
+
+            if (movement && canProceedToOverland) {
+                movedThisTurn = true;
+                try {
+                    const output = await runStoredMechanic({
+                        cases: [{
+                            name: 'resolve_movement_command',
+                            kind: 'travel',
+                            stepId: travelStepId(movement),
+                            destinationId:
+                                movement.destinationId || undefined
+                        }]
+                    });
+                    assert(
+                        output?.ok === true,
+                        output?.results?.[0]?.error ||
+                            'Travel was rejected'
+                    );
+                    const travelRes = output?.results?.[0]?.result;
+                    if (
+                        travelRes &&
+                        (
+                            [
+                                'hidden_cache',
+                                'hidden_instance',
+                                'environmental_sign',
+                                'point_of_interest',
+                                'wild_encounter',
+                                'social_opportunity',
+                                'quest_hook'
+                            ].includes(travelRes.event) ||
+                            (Array.isArray(travelRes.rumorArrivals) && travelRes.rumorArrivals.length > 0)
+                        )
+                    ) {
+                        travelHadMajorEvent = true;
+                    }
+                } catch (error) {
+                    reportAethermoorError(
+                        error,
+                        'Travel failed',
+                        `travel:${travelStepId(movement)}:` +
+                            `${error instanceof Error ? error.message : String(error)}`
+                    );
+                }
             }
         }
-
 
         /*
          * Resolve one NPC-agnostic local opportunity check BEFORE the

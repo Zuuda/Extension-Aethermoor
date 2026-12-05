@@ -13740,6 +13740,8 @@ async function runStoredMechanic(args) {
                     nextState.crew.tansy.hp;
                 nextState.encounter.victoryReceipt.postFightHp.tansyMax =
                     postStats.tansyMaxHp;
+                nextState.encounter.victoryReceipt.unlockedAchievements =
+                    unlockedAchievements;
             }
         }
 

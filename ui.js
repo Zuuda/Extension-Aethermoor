@@ -3703,11 +3703,11 @@ export function createAethermoorUi(api) {
                     : 'Leave site (retrace out)',
             'world',
             () => {
-                copyAethermoorCommand(instanceCommand(instance.id, 'exit'));
                 state.activeInstanceId = null;
                 if (instance.rooms?.entrance) instance.rooms.entrance.visited = true;
                 state.currentLocationId = instance.entranceId;
                 state.currentPosition = { nodeId: instance.entranceId };
+                copyAethermoorCommand(instanceCommand(instance.id, 'exit'));
                 renderWorldTab(host);
             }
         );

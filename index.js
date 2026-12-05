@@ -14069,21 +14069,22 @@ async function runStoredMechanic(args) {
         }
 
         if (unlockedAchievements.length > 0) {
-            appendAethermoorHandoff(
-                handoffQueue,
-                {
-                    type: 'achievement',
-                    packet: [
-                        'ACHIEVEMENT UNLOCKED — display this exact System HTML card ' +
-                            'verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
-                        achievementUnlockedCardHtml(unlockedAchievements),
-                        'The stat bonuses are already applied to saved state.'
-                    ].join('\n')
-                },
-                revision
-            );
+            if (!completedFightReceipt) {
+                appendAethermoorHandoff(
+                    handoffQueue,
+                    {
+                        type: 'achievement',
+                        packet: [
+                            'ACHIEVEMENT UNLOCKED — display this exact System HTML card ' +
+                                'verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+                            achievementUnlockedCardHtml(unlockedAchievements),
+                            'The stat bonuses are already applied to saved state.'
+                        ].join('\n')
+                    },
+                    revision
+                );
+            }
         }
-
 
         metadata[AETHERMOOR_METADATA_KEY] = {
             revision,

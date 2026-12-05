@@ -2069,12 +2069,22 @@ export function combatNarrationPacket(result, actions) {
 }
 
 export function combatRecapPrompt(receipt, state = null) {
+    const unlocked = receipt?.unlockedAchievements || [];
     const lines = [
         'Please narrate the completed fight as a concise, cinematic scene.',
         'Use only the actions and events listed below. Do not add attacks, injuries, enemy behavior, decisions, or outcomes.',
         'Combat rewards have already been applied. Present them as the aftermath; do not invent a search or claim that rewards still need to be collected.',
         ''
     ];
+
+    if (unlocked.length > 0) {
+        lines.push(
+            'ACHIEVEMENTS UNLOCKED DURING BATTLE — display these exact System HTML cards ' +
+                'verbatim (visible to Q’tik and Tansy, not ordinary NPCs) right with the victory receipt:',
+            achievementUnlockedCardHtml(unlocked),
+            ''
+        );
+    }
 
     for (const turn of receipt.narrativeTurns || []) {
         lines.push(

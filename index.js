@@ -3572,15 +3572,14 @@ function resolveTurn({ state, actions, rolls }) {
             target = lowestHpFoe();
             effects.push(`Retargeted to ${target.id}`);
         }
-        if (stunnedFoeId && target.id !== stunnedFoeId) {
-            target = live(s).find(foe => foe.id === stunnedFoeId);
-            effects.push(`${target.id} intercepted Stun with Guard`);
+        if (ex === 0 && stunTargetId && target.id !== stunTargetId) {
+            effects.push(`${stunTargetId} intercepted Stun with Guard, leaving ${target.id} open`);
         }
 
-        const brute = live(s).find(foe => foe.role === 'brute' && foe.id !== stunnedFoeId);
+        const brute = live(s).find(foe => foe.role === 'brute' && foe.id !== stunTargetId);
         if (
-            brute && target.role !== 'brute' && !(actions.qtik === 'stun' && ex === 0) &&
-            !enemyMiss && !patchActive && brute.id !== stunnedFoeId && actions.tansy !== 'visor' && !isAoE
+            brute && target.role !== 'brute' &&
+            !enemyMiss && !patchActive && actions.tansy !== 'visor' && !isAoE
         ) {
             effects.push(`${brute.id} intercepted with Guard`);
             target = brute;
@@ -3623,12 +3622,13 @@ function resolveTurn({ state, actions, rolls }) {
                 if (isPrimary && p !== 1) {
                     attempted += vitalsBonus + exposedBonus + fireDamage;
                 }
-                // Living, unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch.
-                const bruteCoverActive = !patchActive && live(s).some(foe => foe.role === 'brute' && foe.id !== stunnedFoeId);
-                if (bruteCoverActive && primaryTarget.role !== 'brute') {
+                // Living Brutes halve AoE damage to backline allies unless stripped by Ice Patch or bypassed on the primary target by Visor.
+                const bruteCoverActive = !patchActive && live(s).some(foe => foe.role === 'brute');
+                if (bruteCoverActive && primaryTarget.role !== 'brute' && !(isPrimary && actions.tansy === 'visor')) {
                     attempted = Math.floor(attempted * 0.5);
                     bruteCoverApplied = true;
                 }
+
                 attempted = Math.max(1, Number(attempted));
                 assert(Number.isFinite(attempted), `Frost Stomp damage is invalid against ${primaryTarget.id}`);
                 totalAttempted += attempted;

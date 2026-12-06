@@ -350,6 +350,16 @@ export function acquiredItemsCardHtml(entries) {
             `</div>`;
         }
 
+        if (entry.kind === 'silver') {
+            return `<div style="${divider}">` +
+                `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                    `<b style="color:#ffd166;">+${escapeSystemLogHtml(entry.silver)} Silver</b>` +
+                    `<span style="color:#6e7f91; white-space:nowrap;">Coin Stash</span>` +
+                `</div>` +
+                `<div>Added to the crew’s purse</div>` +
+            `</div>`;
+        }
+
         const item = entry.item || entry;
         const color = item.rarityColor || '#ffffff';
         const slot = item.slot
@@ -676,7 +686,9 @@ export function chestLootNarrationLines(cache) {
 
     if (cache.kind === 'silver') {
         return [
-            `Found (Coin Stash): ${cache.silver} silver added to the crew’s purse.`
+            `Found (Coin Stash): ${cache.silver} silver added to the crew’s purse.`,
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ kind: 'silver', silver: cache.silver }])
         ];
     }
 
@@ -1348,12 +1360,17 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
     const deliveryLines = [
         ...(offeredInField
             ? [
-                '- **FIELD HOOK (NOT IN TOWN):** The crew is currently out in the region. Surface this hook right where they are—through physical signs, failing Pre-Calamity hardware/signals, monster-folk/ecological activity, or a scout/runner—NOT by teleporting them back to town.'
+                '- **FIELD HOOK (NOT IN TOWN):** The crew is out in the wilds. Do NOT have an NPC or courier randomly pop up in remote terrain to pitch a job, and do NOT teleport the crew back to town. Surface this hook through physical evidence right where they are—tracks, distant commotion or smoke, failing Pre-Calamity hardware/relays, disturbed wildlife, or visible fallout from the regional threat.'
             ]
             : []),
         ...(!isCivic
             ? [
                 '- **SELF-DIRECTED / NON-CIVIC LOCUS:** Do NOT force a town official or merchant to hire the crew—let the crew pursue this directly from regional signs, old records, or the threat itself unless an NPC is already organically involved in chat.'
+            ]
+            : []),
+        ...(phase !== 'finale'
+            ? [
+                '- **PACING — DEVELOPING LEAD FIRST, ACUTE CRISIS AT THE SITE:** Frame the initial hook as a developing lead, overdue report, overheard commotion, or anomalous sign (e.g. "word came in that someone hasn’t returned from X", "strange activity or aether-spikes were spotted over at X") rather than a frantic NPC ambushing the crew with a five-alarm emergency. Let the acute danger reveal itself once the crew actually reaches the destination.'
             ]
             : []),
         ...(phase !== 'finale' && approach?.id === 'indirect_countermeasure'
@@ -1392,7 +1409,9 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
         ...SYSTEM_REWARD_BOUNDARY_LINES,
         ...questLabelInstructionLines(quest),
         '- Do NOT mention total chapter count or meta story structure.',
-        '- Portray the in-world hook first, then display this exact System HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
+        quest.status === 'in_progress'
+            ? '- **Player Triggered & Accepted in UI:** The player chose to introduce and accept this Main Story chapter on this reply. Weave the in-world lead naturally into the current scene first, then display this exact System HTML card verbatim (the contract is already accepted in the UI, so no second confirmation turn is needed):'
+            : '- Portray the in-world hook first, then display this exact System HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
         '',
         contractOfferedCardHtml(quest)
     ].join('\n');

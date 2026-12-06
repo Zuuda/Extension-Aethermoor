@@ -12386,34 +12386,49 @@ function resolveSocialWorkOpportunity(test) {
 
 /*
  * Grounded Aethermoor NPC characterization pools.
- * Stance describes how the person handles Immortals/strangers; temperament
- * describes ordinary conversational rhythm; wrinkles surface rarely (~18%)
- * and stay strictly conversational (no hidden plots or forced quests).
+ * Two orthogonal axes so any cross is coherent: Posture owns warmth and
+ * talkativeness (how much they engage); Outlook owns their mental slant
+ * (what they care about), which works at any word count. Wrinkles stay
+ * rare and purely conversational.
  */
 const NPC_STANCES = [
-    'transactional — polite enough, treats Immortals as paying customers with no interest in small talk',
-    'opportunistic — sees solvent outsiders; subtly steers talk toward upsells, tips, or useful connections',
-    'guarded — stiffly civil; expects weird behavior from Immortals and keeps answers narrow until they act normal',
-    'casually neighborly — decent and chatty on everyday topics without becoming an instant best friend',
-    'deferential — visibly cautious around armed or imposing Immortals; agrees easily and avoids contradicting them',
-    'mildly resentful — irritated by Immortal wealth or antics; curt, dry, and slow to do extra favors',
-    'observant — quietly sizes them up; notices practical details and asks pointed questions',
-    'preoccupied — focused on their own chore or schedule; answers briskly while multitasking',
-    'professional — takes quiet pride in their trade; respects competence, mildly condescending toward amateurs',
-    'easygoing — hard to rattle; takes strange visitors in stride with dry, understated humor'
+    'brisk and all-business — polite enough, keeps exchanges short and focused on the matter at hand',
+    'curt and impatient — economical with words, easily irritated by dawdling or small talk',
+    'guarded and stiff — watchful around outsiders; gives narrow, careful answers until trust is earned',
+    'unbothered and deadpan — hard to rattle; responds with dry, understated humor',
+    'easygoing and neighborly — relaxed and welcoming in an ordinary, grounded way',
+    'talkative and gossipy — happy to chat, volunteer local opinions, and fish for news',
+    'smooth and opportunistic — affable on the surface while steering talk toward a tip, deal, or angle',
+    'deferential and conflict-averse — cautious around armed Immortals; agrees quickly to avoid friction',
+    'gruff and blunt — rough-spoken and unsentimental, though fair enough if treated straight',
+    'weary and distracted — stretched thin by their current workload; answers while half-focused elsewhere',
+    'nosy and inquisitive — sizes the crew up and asks pointed questions about where they have been',
+    'mildly resentful — cool and dry toward Immortal wealth or antics; slow to offer extra favors',
+    'fussy and particular — insistent on proper procedure, etiquette, or doing things in order',
+    'quietly self-important — subtly talks up their role, connections, or local standing',
+    'earnest and literal-minded — straightforward, takes things at face value, no subtext',
+    'skeptical and hard to impress — squints at big claims; expects people to exaggerate',
+    'warm and hospitable — genuinely attentive to small courtesies and creature comforts',
+    'cautious and hedging — non-committal; avoids taking hard sides or making promises'
 ];
 
 const NPC_TEMPERAMENTS = [
-    'blunt and unsentimental; says what they mean without cushion',
-    'penny-pinching and literal; counts coins twice and dislikes vague requests',
-    'gossipy; volunteers local opinions while fishing for news from outside',
-    'cynical about local authorities or rivals; assumes self-interest when things go wrong',
-    'impatient with chatter; prefers short, concrete exchanges',
-    'quietly self-important; subtly talks up their standing or craft without turning theatrical',
-    'cautious and non-committal; hedges answers and avoids taking sides',
-    'matter-of-fact and practical; focuses on weather, prices, repairs, and logistics',
-    'nitpicky about etiquette or proper procedure; notices sloppy manners',
-    'warm in an ordinary way; remembers small courtesies without over-investing'
+    'pragmatic realist — cares about what works today, not grand theories',
+    'cynical about authority — assumes local leaders, factions, or bigshots act out of self-interest',
+    'proud of their craft — judges people by competence, upkeep, and practical skill',
+    'thrift- and value-minded — attentive to costs, wear-and-tear, and fair return',
+    'risk-averse and safety-conscious — focused on staying out of unnecessary danger',
+    'attached to local tradition — cares about how things have always been done here',
+    'sharp-eyed for practical details — notices gear condition, road mud, or small inconsistencies',
+    'status- and reputation-aware — pays attention to who carries weight in the region',
+    'protective of the local community — prioritizes local stability over outsider agendas',
+    'self-reliant — respects people who handle their own problems without complaining',
+    'opinionated about local affairs — has a clear take on how the settlement or region is being run',
+    'focused on the region’s current tension — views everyday problems through the lens of the active regional pressure',
+    'grounded in daily logistics — focused on weather, supplies, routes, and basic upkeep',
+    'street-smart and calculating — always weighing the give-and-take in an interaction',
+    'world-weary — has seen enough trouble that very little surprises them',
+    'curious about the wider road — interested in how conditions compare beyond this area'
 ];
 
 function socialWrinkleFromRoll(wrinkleRoll) {
@@ -12432,7 +12447,7 @@ function socialWrinkleFromRoll(wrinkleRoll) {
     }
     return {
         id: 'mild_pressure',
-        text: 'quietly stressed by an ordinary personal or workplace squeeze (debt, late shipment, strict boss) that makes them defensive or evasive if pressed'
+        text: 'quietly stressed by an ordinary personal or workday squeeze that makes them defensive or evasive if pressed'
     };
 }
 
@@ -12450,50 +12465,77 @@ function buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll) {
 }
 
 /*
- * Grounded 21st-century VRMMO player rotation pools.
- * Kept strictly structural (no literal sample handles in the strings) so the
- * LLM cannot ape a fixed example name or repeat a single player trope.
+ * Grounded 21st-century VRMMO player seed pools.
+ * Four orthogonal axes (setup, gamer mindset, social stance toward the
+ * crew, handle style) with no scripted props, so every field can cross
+ * freely and the GM must ground the scene in the actual region, terrain,
+ * settlement, or crew rather than reciting a canned activity.
  */
 const IMMORTAL_GROUP_POSTURES = [
-    'Chatty Duo — 2 players traveling together, mid-banter, who casually call out or nod a remark to Q’tik and Tansy as fellow players',
-    'Proactive Soloist — 1 player who speaks up first with a quick, casual player-to-player remark, question, or heads-up',
-    'Vocal Duo — 2 players having an audible 21st-century conversation about the game or real life, easy for the crew to jump into',
-    'Small Party of Three — 3 friends or a casual pickup trio debating their next move and openly acknowledging the crew'
+    'Solo player',
+    'Solo player taking a brief pause or checking something',
+    'Matched duo — two players on the same wavelength',
+    'Contrasting duo — two friends with opposite energy (one locked-in, one laid-back, or similar)',
+    'Veteran and newer-player duo',
+    'Small party of three'
 ];
 
 const IMMORTAL_HANDLE_STYLES = [
-    'two-word PascalCase compound of two unrelated everyday English words (no underscores, no numbers, no fantasy/Latin names)',
-    'casual lowercase or mixed-case gamer handle ending in a 2-to-3 digit number (no underscore-initial)',
-    'ironic or mundane 21st-century food, household object, or slang phrase formatted as a single gamer tag',
-    'short punchy 1-word arcade/FPS-style handle (4–7 letters, no underscore, no medieval roots)',
-    'casual modern nickname or gamer tag with a region, clan, or stream suffix like _NA, _EU, _IRL, or TV (never a single-letter initial)',
-    'playful pun or modern hobby/job reference formatted as an MMO username'
+    'earnest high-fantasy or mythic name (fun contrast if they talk like a normal modern gamer)',
+    '“name was taken” dark-fantasy or anime clone — modified spelling, extra letters, phonetic swaps, xX bookends, or trailing numbers',
+    'pun on a class, combat role, or common MMO trope',
+    'two-word PascalCase compound of two unrelated everyday modern words',
+    'ironic 21st-century food item, household appliance, or mundane phrase as a gamer tag',
+    'short sharp 1-word esports/FPS-style tag (4–6 letters, no underscores)',
+    'casual modern first name or nickname plus lucky numbers or a birth year',
+    'gamer tag with a stream, region, or clan suffix (_TV, _LIVE, _NA, _EU, Plays)',
+    'minimalist lowercase one-word aesthetic handle',
+    'playful animal, mascot, or modern hobby reference formatted as a username'
 ];
 
-const IMMORTAL_ACTIVITIES = [
-    'tapping an NPC invisible floating Aether-Net window in mid-air, grousing about the 5% dashboard cut, lowballers, or trying to flip an off-class gear drop',
-    'tossing the crew a practical gamer heads-up about a pack composition, archer damage, or patrol they just fought or dodged nearby',
-    'comparing notes on XP-per-hour or drop rates in this region versus the previous zone and asking if the nearby road or site is already camped',
-    'waiting out a squadmate’s 2-hour respawn lockout or waiting on a late friend to log in from work while sorting their inventory UI',
-    'two real-life coworkers, roommates, or siblings decompressing after a shift, chatting casually about 21st-century life (rent, traffic, takeout, weekend plans) while walking the road',
-    'hunting for hidden class-unlock triggers or achievement conditions and swapping theories on what procs a rare system unlock',
-    'curiously clocking the crew’s unusual setup (an unarmed frontline Titan or a Shadow-Weasel summoner) and asking a direct gamer question about how their build works',
-    'checking a community map or spreadsheet in their heads—debating whether a local landmark is a real hidden site entrance or a dead-end travelogue flub',
-    'recovering after a recent wipe or close call, laughing or griping about the 10% XP death penalty and how hard the local specialists hit',
-    'a veteran reroller on an alt account casually sharing meta observations or griping about having to re-grind movement and gear floors from scratch',
-    'a Slow Lifer (one of the ~10% with bio-sliders toggled on) enjoying a trail snack purely for the sensory taste or taking in the view, still talking like a modern human on vacation',
-    'debating whether to push into the region’s main delve site now or head back to town to upgrade gear at the vendor floor first'
+const IMMORTAL_MINDSETS = [
+    'casual sightseer/explorer — here for scenery, atmosphere, or wandering off-road',
+    'focused progression grinder — locked in on leveling pace, clearing, or route efficiency',
+    'silver-focused trader/hustler — treats drops, salvage, and time through a strict profit or RMT lens',
+    'after-work decompressor — logged in to chill and unwind at an unhurried pace',
+    'build experimenter/theorycrafter — interested in mechanics, skill synergies, or testing setups',
+    'completionist/secret-hunter — poking around for off-map sites, achievements, or hidden leads',
+    'jaded MMO veteran — unbothered; treats local dangers as routine game mechanics',
+    'green/out-of-their-depth newcomer — still figuring things out or misjudging the area',
+    'overconfident thrill-seeker — pushing their luck in rough territory for the challenge',
+    'cautious prepper — double-checking routes, supplies, and risk before committing',
+    'fashion/aesthetic collector — cares more about cool-looking kit, cosmetics, or curios than raw stats',
+    'roleplay-leaning immersionist — enjoys leaning into the fantasy setting, earnestly or half-jokingly',
+    'story/lore quester — following the region’s main tension or investigating local leads',
+    'opportunistic scavenger — looking for low-risk caches, leftovers, or easy pickups',
+    'high-tempo competitor — treats everything like a race, parse, or speedrun',
+    'map-blind improviser — winging it without a plan and seeing where the road goes'
 ];
 
-function buildImmortalProfile(postureIndex, handleIndex, activityIndex) {
+const IMMORTAL_SOCIAL_STANCES = [
+    'in transit/passing by — at most a quick nod or one-line passing remark unless the crew stops them',
+    'occupied with their own thing — will not initiate unless the crew speaks first',
+    'easygoing and approachable — open to casual voice banter if paths cross',
+    'friendly and outgoing — speaks up first with a greeting, remark, or question',
+    'transactional/info-swapping — initiates to trade a quick practical question or check what lies along the route',
+    'looking for backup — sizing up a local threat or problem they would rather tackle with extra hands',
+    'brisk and focused — keeps any interaction brief to get back to their goal',
+    'territorial/guarded — protective of their current spot, find, or farming stretch; wary of competition',
+    'wrapped up in their own banter — mid-conversation or distracted; reacts offhandedly if approached',
+    'lingering/killing time — unhurried and quick to chat with anyone interesting who walks by'
+];
+
+function buildImmortalProfile(setupIndex, mindsetIndex, stanceIndex, handleIndex) {
     return {
         actorType: 'immortal',
-        postureRoll: postureIndex + 1,
-        groupPosture: IMMORTAL_GROUP_POSTURES[postureIndex],
+        postureRoll: setupIndex + 1,
+        groupPosture: IMMORTAL_GROUP_POSTURES[setupIndex],
         handleRoll: handleIndex + 1,
         handleStyle: IMMORTAL_HANDLE_STYLES[handleIndex],
-        activityRoll: activityIndex + 1,
-        activity: IMMORTAL_ACTIVITIES[activityIndex]
+        mindsetRoll: mindsetIndex + 1,
+        mindset: IMMORTAL_MINDSETS[mindsetIndex],
+        socialStanceRoll: stanceIndex + 1,
+        socialStance: IMMORTAL_SOCIAL_STANCES[stanceIndex]
     };
 }
 
@@ -12529,11 +12571,12 @@ function statelessTurnImmortalProfile(state, userPosition) {
     const worldSeed = state?.world?.seed || state?.rngState || 1;
     const baseKey = `${worldSeed}:immortal-profile:${userPosition}`;
 
-    const postureIndex = worldHash(`${baseKey}:posture`) % IMMORTAL_GROUP_POSTURES.length;
+    const setupIndex = worldHash(`${baseKey}:setup`) % IMMORTAL_GROUP_POSTURES.length;
+    const mindsetIndex = worldHash(`${baseKey}:mindset`) % IMMORTAL_MINDSETS.length;
+    const stanceIndex = worldHash(`${baseKey}:stance`) % IMMORTAL_SOCIAL_STANCES.length;
     const handleIndex = worldHash(`${baseKey}:handle`) % IMMORTAL_HANDLE_STYLES.length;
-    const activityIndex = worldHash(`${baseKey}:activity`) % IMMORTAL_ACTIVITIES.length;
 
-    return buildImmortalProfile(postureIndex, handleIndex, activityIndex);
+    return buildImmortalProfile(setupIndex, mindsetIndex, stanceIndex, handleIndex);
 }
 
 /*
@@ -12583,7 +12626,19 @@ function resolveSocialSeed(test) {
     let seed;
 
     if (isImmortal) {
-        const postureIndex = roll(state, IMMORTAL_GROUP_POSTURES.length) - 1;
+        const setupIndex = roll(state, IMMORTAL_GROUP_POSTURES.length) - 1;
+
+        let mindsetIndex = roll(state, IMMORTAL_MINDSETS.length) - 1;
+        if (mindsetIndex === state.lastImmortalMindsetIndex) {
+            mindsetIndex = (mindsetIndex + 1) % IMMORTAL_MINDSETS.length;
+        }
+        state.lastImmortalMindsetIndex = mindsetIndex;
+
+        let stanceIndex = roll(state, IMMORTAL_SOCIAL_STANCES.length) - 1;
+        if (stanceIndex === state.lastImmortalStanceIndex) {
+            stanceIndex = (stanceIndex + 1) % IMMORTAL_SOCIAL_STANCES.length;
+        }
+        state.lastImmortalStanceIndex = stanceIndex;
 
         let handleIndex = roll(state, IMMORTAL_HANDLE_STYLES.length) - 1;
         if (handleIndex === state.lastImmortalHandleIndex) {
@@ -12591,15 +12646,9 @@ function resolveSocialSeed(test) {
         }
         state.lastImmortalHandleIndex = handleIndex;
 
-        let activityIndex = roll(state, IMMORTAL_ACTIVITIES.length) - 1;
-        if (activityIndex === state.lastImmortalActivityIndex) {
-            activityIndex = (activityIndex + 1) % IMMORTAL_ACTIVITIES.length;
-        }
-        state.lastImmortalActivityIndex = activityIndex;
-
         seed = {
             socialId: id,
-            ...buildImmortalProfile(postureIndex, handleIndex, activityIndex)
+            ...buildImmortalProfile(setupIndex, mindsetIndex, stanceIndex, handleIndex)
         };
     } else {
         const stanceIndex = roll(state, NPC_STANCES.length) - 1;
@@ -15927,12 +15976,14 @@ globalThis.aethermoorMechanicsInterceptor =
                 packet: [
                     'Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
                     ...profiles.map((profile, index) =>
-                        `  ${index + 1}. Stance: ${profile.stance} | Temperament: ${profile.temperament}.` +
+                        `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
                         (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
                     ),
                     'Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
                     'If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
-                    `  - Player Seed: ${immortalProfile.groupPosture} | Handle format: ${immortalProfile.handleStyle} | VRMMO angle: ${immortalProfile.activity}.`
+                    '  CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
+                    `  - Player Seed: Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
+                    'Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
                 ].join('\n')
             });
         }

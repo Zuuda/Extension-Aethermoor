@@ -165,7 +165,12 @@ export function createAethermoorUi(api) {
             });
         }
 
-        if (!notices.length) return;
+        const newTrailSign =
+            after?.trailSign?.id && after.trailSign.id !== before?.trailSign?.id
+                ? clone(after.trailSign)
+                : null;
+
+        if (!notices.length && !newTrailSign) return;
         const epoch = aethermoorContractNotificationEpoch;
         const scheduledNotices = notices.map(notice => ({
             ...notice,
@@ -181,8 +186,18 @@ export function createAethermoorUi(api) {
                 return;
             }
 
-            aethermoorContractNotifications.push(...scheduledNotices);
-            void showNextAethermoorContractNotification();
+            if (newTrailSign) {
+                toastr.warning(
+                    `${newTrailSign.sign} — Use "Pause & Investigate" on the World tab before moving on.`,
+                    'Trail Sign Spotted!',
+                    { timeOut: 8000 }
+                );
+            }
+
+            if (scheduledNotices.length > 0) {
+                aethermoorContractNotifications.push(...scheduledNotices);
+                void showNextAethermoorContractNotification();
+            }
         }, 0);
     }
 
@@ -304,7 +319,9 @@ export function createAethermoorUi(api) {
 
         if (quest.status === 'offered') {
             lines.push(
-                'This contract has been offered but not accepted.',
+                quest.isMsq === true && quest.msq?.offerNarrated === false
+                    ? 'Ready to introduce — Not yet offered in chat. Accept when you want the GM to weave this hook and System card into your next reply.'
+                    : 'This contract has been offered but not accepted.',
                 `Objective: ${quest.currentGate?.objective || 'not established'}`
             );
         } else if (quest.status === 'in_progress') {
@@ -432,6 +449,7 @@ export function createAethermoorUi(api) {
 .aethermoor-ui-section[data-accent="msq"] { border-left-color:#c084fc; }
 .aethermoor-ui-section[data-accent="world"] { border-left-color:#4da6ff; }
 .aethermoor-ui-section[data-accent="shadow"] { border-left-color:#7c3aed; background:#100c18; border-color:#2e1f47; }
+.aethermoor-ui-section[data-accent="trail-sign"] { border-left-color:#ffd166; border-color:#d99b26; background:#1c1810; box-shadow:0 0 12px rgba(255,209,102,0.18); }
 .aethermoor-quest-drawer { padding:10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #d99b26; }
 .aethermoor-quest-drawer[data-msq="true"] { border-left-color:#c084fc; background:#161420; }
 .aethermoor-quest-drawer[data-history="true"] { border-left-color:#6e7f91; }
@@ -491,6 +509,8 @@ export function createAethermoorUi(api) {
 .aethermoor-ui-action:hover:not(:disabled), .aethermoor-ui-action:focus-visible:not(:disabled) { color:#ffffff; border-color:#4da6ff; }
 .aethermoor-ui-action:disabled { opacity:0.45; cursor:not-allowed; }
 .aethermoor-ui-action[data-accent="quest"]:hover, .aethermoor-ui-action[data-accent="quest"]:focus-visible { border-color:#d99b26; }
+.aethermoor-ui-action[data-accent="trail-sign"] { color:#ffd166; background:#221c11; border:1px solid #ffd166; box-shadow:0 0 10px rgba(255,209,102,0.28); font-weight:700; }
+.aethermoor-ui-action[data-accent="trail-sign"]:hover:not(:disabled), .aethermoor-ui-action[data-accent="trail-sign"]:focus-visible:not(:disabled) { color:#ffffff; background:#2e2514; border-color:#ffffff; box-shadow:0 0 14px rgba(255,209,102,0.45); }
 .aethermoor-action-row { display:flex; flex-wrap:wrap; gap:6px; }
 .aethermoor-action-row .aethermoor-ui-action { width:auto; flex:1 1 0; min-width:110px; padding:6px 9px; text-align:center; font-size:11px; font-weight:700; }
 .aethermoor-action-row-danger .aethermoor-ui-action { padding:4px 8px; font-size:10px; font-weight:400; color:#9caab8; }
@@ -775,9 +795,18 @@ export function createAethermoorUi(api) {
         document.getElementById('aethermoor_contract_popup')?.remove();
 
         const isMsq = quest.isMsq === true;
-        const accept = el('button', { type: 'button', text: 'Accept', onClick: () => void decide('accept') });
+        const msqReadyToIntroduce = isMsq && quest.msq?.offerNarrated === false;
+        const accept = el('button', {
+            type: 'button',
+            text: msqReadyToIntroduce ? 'Accept (Offer on Next Reply)' : 'Accept',
+            onClick: () => void decide('accept')
+        });
         const decline = el('button', { type: 'button', text: 'Decline', onClick: () => void decide('decline') });
-        const later = el('button', { type: 'button', text: 'Close / Later', onClick: finishAethermoorContractNotification });
+        const later = el('button', {
+            type: 'button',
+            text: msqReadyToIntroduce ? 'Delay / Later' : 'Close / Later',
+            onClick: finishAethermoorContractNotification
+        });
 
         async function decide(action) {
             accept.disabled = true;
@@ -796,7 +825,14 @@ export function createAethermoorUi(api) {
                     output?.results?.[0]?.error || `Could not ${action} the contract`
                 );
                 finishAethermoorContractNotification();
-                toastr.info(action === 'accept' ? 'Contract accepted.' : 'Contract declined.', 'Aethermoor');
+                toastr.info(
+                    action === 'accept'
+                        ? (msqReadyToIntroduce
+                            ? 'Main Story chapter accepted — hook & System card queued for your next reply.'
+                            : 'Contract accepted.')
+                        : 'Contract declined.',
+                    'Aethermoor'
+                );
                 if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
             } catch (error) {
                 accept.disabled = false;
@@ -816,7 +852,11 @@ export function createAethermoorUi(api) {
                 el('span', {
                     className: 'aethermoor-contract-popup-heading',
                     style: isMsq ? { color: '#c084fc' } : null,
-                    text: isMsq ? 'System Log // Main Story Offered' : 'System Log // Contract Offered'
+                    text: msqReadyToIntroduce
+                        ? 'System Log // Main Story Ready'
+                        : isMsq
+                            ? 'System Log // Main Story Offered'
+                            : 'System Log // Contract Offered'
                 }),
                 el('span', {
                     className: 'aethermoor-contract-popup-rank',
@@ -825,6 +865,12 @@ export function createAethermoorUi(api) {
                 })
             ),
             el('div', { className: 'aethermoor-contract-popup-title', text: quest.title }),
+            msqReadyToIntroduce
+                ? el('div', {
+                    style: { marginTop: '6px', color: '#d8b4fe' },
+                    text: 'Not yet introduced in chat. Accept when you want the GM to weave this hook into your next reply, or Delay until you’re ready (e.g. after resting).'
+                })
+                : null,
             el('div', { className: 'aethermoor-contract-popup-rewards' },
                 el('b', { style: { color: '#4ade80' }, text: `${quest.payout.xp} XP` }),
                 ' | ',
@@ -1391,9 +1437,9 @@ export function createAethermoorUi(api) {
             body.appendChild(dangerRow);
             container.appendChild(drawer);
         }
-
         function renderOfferedQuest(quest) {
             const isMsq = quest.isMsq === true;
+            const msqReady = isMsq && quest.msq?.offerNarrated === false;
             const prefix = isMsq ? 'MAIN STORY DELAYED' : 'QUEST DELAYED';
             const { drawer, body } = makeQuestDrawer(
                 `${prefix} · ${quest.title}`,
@@ -1402,7 +1448,12 @@ export function createAethermoorUi(api) {
             );
 
             const row = el('div', { className: 'aethermoor-action-row' });
-            addQuestAction(row, quest, 'Accept Quest', 'accept');
+            addQuestAction(
+                row,
+                quest,
+                msqReady ? 'Accept (Offer on Next Reply)' : 'Accept Quest',
+                'accept'
+            );
             addQuestAction(row, quest, 'Decline Quest', 'decline');
             body.appendChild(row);
             container.appendChild(drawer);
@@ -4053,10 +4104,12 @@ export function createAethermoorUi(api) {
                 }, glyph);
                 labelEl.style.pointerEvents = 'none';
 
+                const hasTrailSignHere = isCurrent && Boolean(state.trailSign);
                 const displayLabel = regionNodeDisplayLabel(state, regionMap, node.id);
                 const detailLines = [
                     `${displayLabel}${isCurrent ? ' (Here)' : ''}`,
                     node.explored ? 'Explored' : 'Unexplored (fog)',
+                    ...(hasTrailSignHere ? [`Trail Sign Spotted: ${state.trailSign.sign}`] : []),
                     ...(instance ? [`Site: ${instance.label} (${instance.status})`] : []),
                     ...(quest ? [`Quest: ${quest.title}`] : []),
                     ...(rumor ? [`Rumor${rumor.status === 'investigated' ? ' (investigated)' : ''}: ${rumor.claim}`] : []),
@@ -4070,10 +4123,17 @@ export function createAethermoorUi(api) {
                             : ''
                 ].filter(Boolean);
 
+                if (hasTrailSignHere) {
+                    group.appendChild(svgEl('circle', {
+                        cx, cy, r: 14.5, fill: 'none',
+                        stroke: '#ffd166', 'stroke-width': 2, 'stroke-dasharray': '3 2'
+                    }));
+                }
+
                 group.append(
                     svgEl('circle', {
                         class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 11 : 9.5,
-                        fill, stroke,
+                        fill, stroke: hasTrailSignHere ? '#ffd166' : stroke,
                         'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
                         'stroke-dasharray': !node.explored && !isQueued ? '3 2' : null
                     }),
@@ -4102,6 +4162,21 @@ export function createAethermoorUi(api) {
                 })
             ));
 
+            if (state.trailSign && !movementBlocked) {
+                const signBanner = makeAethermoorSection(
+                    'TRAIL SIGN SPOTTED HERE',
+                    `Sign: ${state.trailSign.sign}.\nMoving to another node leaves this sign behind.`,
+                    'trail-sign'
+                );
+                const invBtn = makeAethermoorAction(
+                    `Pause & Investigate · ${state.trailSign.sign}`,
+                    'trail-sign',
+                    () => copyAethermoorCommand(investigateSignCommand(state.trailSign.id))
+                );
+                signBanner.appendChild(invBtn);
+                mapSection.appendChild(signBanner);
+            }
+
             const quickActions = el('div', { className: 'aethermoor-action-row' });
             const hereInstance = currentRegionNode?.instanceId
                 ? state.instances?.[currentRegionNode.instanceId]
@@ -4112,15 +4187,6 @@ export function createAethermoorUi(api) {
                     'world',
                     () => copyAethermoorCommand(instanceCommand(hereInstance.id, 'enter'))
                 ));
-            }
-            if (state.trailSign && !movementBlocked) {
-                const invBtn = makeAethermoorAction(
-                    'Pause & Investigate',
-                    'quest',
-                    () => copyAethermoorCommand(investigateSignCommand(state.trailSign.id))
-                );
-                invBtn.title = `Investigate: ${state.trailSign.sign}`;
-                quickActions.appendChild(invBtn);
             }
 
             const borderOpt = currentRegionNode?.kind === 'border' && currentRegionNode.onwardOptionId
@@ -4226,8 +4292,8 @@ export function createAethermoorUi(api) {
 
             if (state.trailSign && !movementBlocked) {
                 const investigateButton = makeAethermoorAction(
-                    'Pause & Investigate',
-                    'quest',
+                    `Pause & Investigate · ${state.trailSign.sign}`,
+                    'trail-sign',
                     () => copyAethermoorCommand(
                         investigateSignCommand(state.trailSign.id)
                     )
@@ -4269,8 +4335,8 @@ export function createAethermoorUi(api) {
 
             if (state.trailSign && !movementBlocked) {
                 const investigateButton = makeAethermoorAction(
-                    'Pause & Investigate',
-                    'quest',
+                    `Pause & Investigate · ${state.trailSign.sign}`,
+                    'trail-sign',
                     () => copyAethermoorCommand(
                         investigateSignCommand(state.trailSign.id)
                     )

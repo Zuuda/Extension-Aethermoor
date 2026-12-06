@@ -1989,6 +1989,19 @@ function evaluateAethermoorAchievements(
     ) {
         if (caseResult.event === 'hidden_cache') stats.caches += 1;
     }
+    if (Array.isArray(caseResult?.rumorArrivals)) {
+        for (const arrival of caseResult.rumorArrivals) {
+            if (arrival?.finding === 'hidden_cache') stats.caches += 1;
+        }
+    }
+
+    const recordedCaches =
+        Object.values(afterState.travelSteps || {}).filter(s => s?.event === 'hidden_cache').length +
+        Object.values(afterState.trailSignSteps || {}).filter(s => s?.event === 'hidden_cache').length +
+        Object.values(afterState.leads || {}).filter(l => l?.arrivalResolution?.finding === 'hidden_cache').length;
+    if (recordedCaches > stats.caches) {
+        stats.caches = recordedCaches;
+    }
 
     if (oneCase?.kind === 'instance' && caseResult?.created) {
         if (oneCase.action === 'open_chest') stats.chests += 1;
@@ -5285,13 +5298,15 @@ function resolveArrivedRumors(stateInput) {
             );
         }
 
-        lines.push(
-            'Arrival does not automatically search hidden areas, enter a site,',
-            'start combat, acquire objects, or grant rewards.',
-            'The protagonists may stay, leave, or interact through the fiction.'
-        );
+        if (arrival.finding !== 'hidden_cache') {
+            lines.push(
+                'Arrival does not automatically search hidden areas, enter a site, start combat, acquire objects, or grant rewards.',
+                'The protagonists may stay, leave, or interact through the fiction.'
+            );
+        }
 
         arrival.announced = true;
+
 
         packets.push(lines.join('\n'));
         resolutions.push({
@@ -9315,6 +9330,17 @@ function resolveQuestAction(test) {
         assert(quest.status === 'offered', `Quest cannot be accepted from status ${quest.status}`);
         const selectedQuestIsInProgress = state.activeQuest?.status === 'in_progress';
 
+        if (quest.isMsq === true && quest.msq?.offerNarrated === false) {
+            const atSettlementNow = Boolean(currentZoneSettlement(state));
+            quest.msq.offeredAtSettlement = atSettlementNow;
+            if (quest.inTown === true && !atSettlementNow) {
+                quest.inTown = false;
+                quest.destinationId = null;
+            }
+            quest.msq.offerNarrated = true;
+            result.introduceMsqOffer = true;
+        }
+
         registerQuestDestination(state, quest);
         if (quest.usesQuestInstance === true && !quest.instanceId) {
             createQuestInstance(state, quest);
@@ -11103,7 +11129,8 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
             chapter: nextChapter,
             isClimax,
             phase,
-            offeredAtSettlement: atSettlement
+            offeredAtSettlement: atSettlement,
+            offerNarrated: false
         },
         archetype: {
             id: archetype.id,
@@ -13870,6 +13897,10 @@ async function runStoredMechanic(args) {
         const arrivedRumors = resolveArrivedRumors(caseResult.state);
         const nextState = arrivedRumors.state;
 
+        if (arrivedRumors.resolutions.length > 0) {
+            caseResult.rumorArrivals = arrivedRumors.resolutions;
+        }
+
         const recovery = applyOutOfCombatRecovery(
             savedState,
             nextState,
@@ -13911,11 +13942,6 @@ async function runStoredMechanic(args) {
         }
 
         caseResult.state = nextState;
-
-        if (arrivedRumors.resolutions.length > 0) {
-            caseResult.rumorArrivals = arrivedRumors.resolutions;
-        }
-
         assert(getContext().chatMetadata === metadata,
             'Chat changed during operation; nothing was saved');
 
@@ -14002,16 +14028,21 @@ async function runStoredMechanic(args) {
         const questActionPacket =
             batch &&
             oneCase?.kind === 'quest' &&
-            ['accept', 'decline', 'cancel', 'fail', 'complete']
-                .includes(oneCase.action)
-                ? questActionNarrationPacket(
-                    {
-                        ...caseResult,
-                        quest: caseResult.quest
-                    },
-                    oneCase.action
-                )
-                : null;
+            oneCase.action === 'accept' &&
+            caseResult.introduceMsqOffer === true
+                ? msqOfferNarrationPacket(caseResult.quest, nextState)
+                : batch &&
+                  oneCase?.kind === 'quest' &&
+                  ['accept', 'decline', 'cancel', 'fail', 'complete']
+                      .includes(oneCase.action)
+                    ? questActionNarrationPacket(
+                        {
+                            ...caseResult,
+                            quest: caseResult.quest
+                        },
+                        oneCase.action
+                    )
+                    : null;
 
         const questDeliveryPacket =
             batch &&
@@ -14103,12 +14134,6 @@ async function runStoredMechanic(args) {
               ['list', 'withdraw'].includes(oneCase.action) &&
               caseResult.item
                 ? tradeListingNarrationPacket(caseResult)
-
-            : batch &&
-              oneCase?.kind === 'msq' &&
-              caseResult.created &&
-              caseResult.quest
-                ? msqOfferNarrationPacket(caseResult.quest, nextState)
 
             : questDeliveryPacket
                 ? questDeliveryPacket
@@ -15637,8 +15662,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 ? `msq-${chat.slice(0, msqUserIndex).filter(item => item?.is_system !== true).length}-${worldHash(msqUserText).toString(36)}`
                 : null;
 
-        if (
-            !travelHadMajorEvent &&
+         if (
             msqCheckState?.world?.zones?.[msqCheckState.zone]?.spine?.established === true &&
             !msqCheckState.currentJourney &&
             !msqCheckState.activeInstanceId &&

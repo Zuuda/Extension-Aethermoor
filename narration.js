@@ -859,10 +859,23 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
 function socialSeedNarrationLines(social) {
     if (!social) return [];
 
+    // Immortal (player) seed — disposition ingredients, not a scripted scenario
+    if (social.actorType === 'immortal' || (social.socialStance && social.groupPosture)) {
+        return [
+            'CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
+            `Player setup: ${social.groupPosture}.`,
+            `Gamer mindset: ${social.mindset}.`,
+            `Toward the crew: ${social.socialStance}.`,
+            `Handle style: ${social.handleStyle}.`,
+            'Ground what they are actually doing in the current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.',
+            'Play with everyday restraint—characterization only, no invented quests or combat.'
+        ];
+    }
+
     if (social.stance && social.temperament) {
         return [
-            `Stance (for the notable figure, if they interact): ${social.stance}.`,
-            `Temperament: ${social.temperament}.`,
+            `Posture (for the notable figure, if they interact): ${social.stance}.`,
+            `Outlook: ${social.temperament}.`,
             ...(social.wrinkle
                 ? [
                     `Optional wrinkle: ${social.wrinkle}.`,

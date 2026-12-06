@@ -6711,7 +6711,10 @@ function resolveTravelStep(test) {
                 state = social.state;
                 outcome.social = clone(social.seed);
 
-                const picked = roll(state, 2) === 1 ? pickZoneRumor(state, 'overland') : null;
+                const picked =
+                    social.seed.actorType !== 'immortal' && roll(state, 4) <= 3
+                        ? pickZoneRumor(state, 'overland')
+                        : null;
                 if (picked) {
                     const { template, delivery } = picked;
                     const leadId = `rumor-${test.stepId}`;
@@ -7029,12 +7032,15 @@ function resolveTravelStep(test) {
         outcome.encounterId = state.encounter.id;
         outcome.encounter = clone(state.encounter);
     } else if (event === 'social_opportunity') {
-        const socialId = `sign-traveler-${test.stepId}`;
+        const socialId = `traveler-${test.stepId}`;
         const social = resolveSocialSeed({ state, socialId });
         state = social.state;
         outcome.social = clone(social.seed);
 
-        const picked = roll(state, 2) === 1 ? pickZoneRumor(state, 'overland') : null;
+        const picked =
+            social.seed.actorType !== 'immortal' && roll(state, 4) <= 3
+                ? pickZoneRumor(state, 'overland')
+                : null;
         if (picked) {
             const { template, delivery } = picked;
             const leadId = `rumor-${test.stepId}`;
@@ -12444,10 +12450,58 @@ function buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll) {
 }
 
 /*
- * Stateless, deterministic per-turn profiles for newly named NPCs.
- * Keyed to world.seed and saved user-message position so swiping or
- * regenerating the same turn locks the same 2 profiles without advancing
- * campaign RNG or requiring GM-to-extension claim tags.
+ * Grounded 21st-century VRMMO player rotation pools.
+ * Kept strictly structural (no literal sample handles in the strings) so the
+ * LLM cannot ape a fixed example name or repeat a single player trope.
+ */
+const IMMORTAL_GROUP_POSTURES = [
+    'Chatty Duo — 2 players traveling together, mid-banter, who casually call out or nod a remark to Q’tik and Tansy as fellow players',
+    'Proactive Soloist — 1 player who speaks up first with a quick, casual player-to-player remark, question, or heads-up',
+    'Vocal Duo — 2 players having an audible 21st-century conversation about the game or real life, easy for the crew to jump into',
+    'Small Party of Three — 3 friends or a casual pickup trio debating their next move and openly acknowledging the crew'
+];
+
+const IMMORTAL_HANDLE_STYLES = [
+    'two-word PascalCase compound of two unrelated everyday English words (no underscores, no numbers, no fantasy/Latin names)',
+    'casual lowercase or mixed-case gamer handle ending in a 2-to-3 digit number (no underscore-initial)',
+    'ironic or mundane 21st-century food, household object, or slang phrase formatted as a single gamer tag',
+    'short punchy 1-word arcade/FPS-style handle (4–7 letters, no underscore, no medieval roots)',
+    'casual modern nickname or gamer tag with a region, clan, or stream suffix like _NA, _EU, _IRL, or TV (never a single-letter initial)',
+    'playful pun or modern hobby/job reference formatted as an MMO username'
+];
+
+const IMMORTAL_ACTIVITIES = [
+    'tapping an NPC invisible floating Aether-Net window in mid-air, grousing about the 5% dashboard cut, lowballers, or trying to flip an off-class gear drop',
+    'tossing the crew a practical gamer heads-up about a pack composition, archer damage, or patrol they just fought or dodged nearby',
+    'comparing notes on XP-per-hour or drop rates in this region versus the previous zone and asking if the nearby road or site is already camped',
+    'waiting out a squadmate’s 2-hour respawn lockout or waiting on a late friend to log in from work while sorting their inventory UI',
+    'two real-life coworkers, roommates, or siblings decompressing after a shift, chatting casually about 21st-century life (rent, traffic, takeout, weekend plans) while walking the road',
+    'hunting for hidden class-unlock triggers or achievement conditions and swapping theories on what procs a rare system unlock',
+    'curiously clocking the crew’s unusual setup (an unarmed frontline Titan or a Shadow-Weasel summoner) and asking a direct gamer question about how their build works',
+    'checking a community map or spreadsheet in their heads—debating whether a local landmark is a real hidden site entrance or a dead-end travelogue flub',
+    'recovering after a recent wipe or close call, laughing or griping about the 10% XP death penalty and how hard the local specialists hit',
+    'a veteran reroller on an alt account casually sharing meta observations or griping about having to re-grind movement and gear floors from scratch',
+    'a Slow Lifer (one of the ~10% with bio-sliders toggled on) enjoying a trail snack purely for the sensory taste or taking in the view, still talking like a modern human on vacation',
+    'debating whether to push into the region’s main delve site now or head back to town to upgrade gear at the vendor floor first'
+];
+
+function buildImmortalProfile(postureIndex, handleIndex, activityIndex) {
+    return {
+        actorType: 'immortal',
+        postureRoll: postureIndex + 1,
+        groupPosture: IMMORTAL_GROUP_POSTURES[postureIndex],
+        handleRoll: handleIndex + 1,
+        handleStyle: IMMORTAL_HANDLE_STYLES[handleIndex],
+        activityRoll: activityIndex + 1,
+        activity: IMMORTAL_ACTIVITIES[activityIndex]
+    };
+}
+
+/*
+ * Stateless, deterministic per-turn profiles for newly named NPCs and
+ * optional unseeded Immortal cameos. Keyed to world.seed and saved
+ * user-message position so swiping or regenerating the same turn locks
+ * the same profiles without advancing campaign RNG.
  */
 function statelessTurnNpcProfiles(state, userPosition) {
     const worldSeed = state?.world?.seed || state?.rngState || 1;
@@ -12471,9 +12525,21 @@ function statelessTurnNpcProfiles(state, userPosition) {
     ];
 }
 
+function statelessTurnImmortalProfile(state, userPosition) {
+    const worldSeed = state?.world?.seed || state?.rngState || 1;
+    const baseKey = `${worldSeed}:immortal-profile:${userPosition}`;
+
+    const postureIndex = worldHash(`${baseKey}:posture`) % IMMORTAL_GROUP_POSTURES.length;
+    const handleIndex = worldHash(`${baseKey}:handle`) % IMMORTAL_HANDLE_STYLES.length;
+    const activityIndex = worldHash(`${baseKey}:activity`) % IMMORTAL_ACTIVITIES.length;
+
+    return buildImmortalProfile(postureIndex, handleIndex, activityIndex);
+}
+
 /*
  * Used by overland travel and trail-sign social_opportunity rolls so a
- * road traveler's locked profile persists on the saved travel step.
+ * road encounter's locked profile persists on the saved travel step.
+ * Splits 50/50 between a local <NPC> traveler and player(s).
  * Older saved seeds retain their original locked results.
  */
 function resolveSocialSeed(test) {
@@ -12510,14 +12576,42 @@ function resolveSocialSeed(test) {
         };
     }
 
-    const stanceIndex = roll(state, NPC_STANCES.length) - 1;
-    const temperamentIndex = roll(state, NPC_TEMPERAMENTS.length) - 1;
-    const wrinkleRoll = roll(state, 100);
+    const isImmortal = test.actorType
+        ? test.actorType === 'immortal'
+        : roll(state, 2) === 1;
 
-    const seed = {
-        socialId: id,
-        ...buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll)
-    };
+    let seed;
+
+    if (isImmortal) {
+        const postureIndex = roll(state, IMMORTAL_GROUP_POSTURES.length) - 1;
+
+        let handleIndex = roll(state, IMMORTAL_HANDLE_STYLES.length) - 1;
+        if (handleIndex === state.lastImmortalHandleIndex) {
+            handleIndex = (handleIndex + 1) % IMMORTAL_HANDLE_STYLES.length;
+        }
+        state.lastImmortalHandleIndex = handleIndex;
+
+        let activityIndex = roll(state, IMMORTAL_ACTIVITIES.length) - 1;
+        if (activityIndex === state.lastImmortalActivityIndex) {
+            activityIndex = (activityIndex + 1) % IMMORTAL_ACTIVITIES.length;
+        }
+        state.lastImmortalActivityIndex = activityIndex;
+
+        seed = {
+            socialId: id,
+            ...buildImmortalProfile(postureIndex, handleIndex, activityIndex)
+        };
+    } else {
+        const stanceIndex = roll(state, NPC_STANCES.length) - 1;
+        const temperamentIndex = roll(state, NPC_TEMPERAMENTS.length) - 1;
+        const wrinkleRoll = roll(state, 100);
+
+        seed = {
+            socialId: id,
+            actorType: 'npc',
+            ...buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll)
+        };
+    }
 
     state.socialSeeds[id] = seed;
 
@@ -15825,17 +15919,20 @@ globalThis.aethermoorMechanicsInterceptor =
                 ? chat.slice(0, lastUserIndex).filter(item => item?.is_system !== true).length
                 : chat.filter(item => item?.is_system !== true).length;
             const profiles = statelessTurnNpcProfiles(contextState, savedUserPosition);
+            const immortalProfile = statelessTurnImmortalProfile(contextState, savedUserPosition);
 
             entries.push({
                 id: 'npc-introduction-context',
                 type: 'npc_introduction_context',
                 packet: [
-                    'Profiles for NEWLY NAMED NPCs interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
+                    'Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
                     ...profiles.map((profile, index) =>
                         `  ${index + 1}. Stance: ${profile.stance} | Temperament: ${profile.temperament}.` +
                         (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
                     ),
-                    'Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.'
+                    'Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
+                    'If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
+                    `  - Player Seed: ${immortalProfile.groupPosture} | Handle format: ${immortalProfile.handleStyle} | VRMMO angle: ${immortalProfile.activity}.`
                 ].join('\n')
             });
         }

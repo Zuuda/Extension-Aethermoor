@@ -13988,7 +13988,6 @@ function stateSummary(state, revision) {
 function migrateAethermoorHandoffs(stored) {
     return Array.isArray(stored?.handoffQueue) ? clone(stored.handoffQueue) : [];
 }
-
 function appendAethermoorHandoff(queue, entry, revision) {
     queue.push({
         id: `${revision}-${queue.length + 1}`,
@@ -14003,6 +14002,32 @@ function appendAethermoorHandoff(queue, entry, revision) {
         ...(Array.isArray(entry.achievements)
             ? { achievements: clone(entry.achievements) }
             : {})
+    });
+}
+
+/*
+ * Bulk UI operations (equipping several items, listing several trades)
+ * run as separate saved mechanics but reach the GM in one reply. Rather
+ * than stacking one DISCOVERY section per click, routine entries of the
+ * same mergeKind collapse into a single section with one bullet line
+ * per action. These are routine facts; dramatic results (sales, whale
+ * buyouts) keep their own dedicated packets.
+ */
+function appendMergedDiscoveryHandoff(queue, revision, mergeKind, header, line) {
+    const existing = queue.find(
+        entry => entry.type === 'discovery' && entry.mergeKind === mergeKind
+    );
+
+    if (existing) {
+        existing.packet = `${existing.packet}\n${line}`;
+        return;
+    }
+
+    queue.push({
+        id: `${revision}-${queue.length + 1}-${mergeKind}`,
+        type: 'discovery',
+        mergeKind,
+        packet: `${header}\n${line}`
     });
 }
 
@@ -14418,43 +14443,32 @@ async function runStoredMechanic(args) {
               caseResult.created
                 ? instanceNarrationPacket(caseResult)
 
-            : batch &&
-              oneCase?.kind === 'shadows' &&
-              oneCase.action === 'bind_imprints' &&
-              Array.isArray(caseResult.bound) &&
-              caseResult.bound.length > 0
-                ? shadowBindNarrationPacket(caseResult)
+        : batch &&
+        oneCase?.kind === 'shadows' &&
+        oneCase.action === 'bind_imprints' &&
+        Array.isArray(caseResult.bound) &&
+        caseResult.bound.length > 0
+        ? shadowBindNarrationPacket(caseResult)
 
-            : batch &&
-              oneCase?.kind === 'gear' &&
-              oneCase.action === 'equip'
-                ? inventoryActionNarrationPacket(caseResult, 'equip')
-
-            : batch &&
-              oneCase?.kind === 'consumable' &&
-              oneCase.action === 'use' &&
-              caseResult.recipient
-                ? inventoryActionNarrationPacket(caseResult, 'use')
+        : batch &&
+        oneCase?.kind === 'consumable' &&
+        oneCase.action === 'use' &&
+        caseResult.recipient
+        ? inventoryActionNarrationPacket(caseResult, 'use')
 
             : batch &&
               oneCase?.kind === 'inn' &&
               caseResult.restRecovery
                 ? innRestNarrationPacket(caseResult)
 
-            : batch &&
-              oneCase?.kind === 'trade' &&
-              ['settle', 'settle_all'].includes(oneCase.action) &&
-              Array.isArray(caseResult.settlements) &&
-              caseResult.settlements.length > 0
-                ? tradeSettleNarrationPacket(caseResult)
+        : batch &&
+        oneCase?.kind === 'trade' &&
+        ['settle', 'settle_all'].includes(oneCase.action) &&
+        Array.isArray(caseResult.settlements) &&
+        caseResult.settlements.length > 0
+        ? tradeSettleNarrationPacket(caseResult)
 
-            : batch &&
-              oneCase?.kind === 'trade' &&
-              ['list', 'withdraw'].includes(oneCase.action) &&
-              caseResult.item
-                ? tradeListingNarrationPacket(caseResult)
-
-            : questDeliveryPacket
+        : questDeliveryPacket
                 ? questDeliveryPacket
 
             : questActionPacket
@@ -14560,16 +14574,54 @@ async function runStoredMechanic(args) {
             }
         }
 
-        if (discoveryPacket) {
-            appendAethermoorHandoff(
-                handoffQueue,
-                {
-                    type: 'discovery',
-                    packet: discoveryPacket
-                },
-                revision
-            );
-        }
+    if (discoveryPacket) {
+        appendAethermoorHandoff(
+            handoffQueue,
+            {
+                type: 'discovery',
+                packet: discoveryPacket
+            },
+            revision
+        );
+    }
+
+    if (batch && oneCase?.kind === 'gear' && oneCase.action === 'equip') {
+        const item = caseResult.equipped;
+        const replaced =
+            caseResult.replaced &&
+            Number(caseResult.replaced.stat) > 0
+                ? caseResult.replaced
+                : null;
+        appendMergedDiscoveryHandoff(
+            handoffQueue,
+            revision,
+            'gear_equip',
+            'PRIVATE GEAR EQUIPPED — do not recite; reflect naturally if relevant.',
+            `- ${item.owner === 'qtik' ? "Q'tik" : 'Tansy'} equipped ` +
+            `${item.name || 'unnamed gear'}` +
+            (replaced
+                ? ` (replacing ${replaced.name || 'the previous item'})`
+                : '')
+        );
+    }
+
+    if (
+        batch &&
+        oneCase?.kind === 'trade' &&
+        ['list', 'withdraw'].includes(oneCase.action) &&
+        caseResult.item
+    ) {
+        const verb = oneCase.action === 'list'
+            ? 'Listed on the Aether-Net'
+            : 'Withdrew from the Aether-Net';
+        appendMergedDiscoveryHandoff(
+            handoffQueue,
+            revision,
+            'trade_listing',
+            'PRIVATE AETHER-NET ACTIVITY — do not recite; reflect naturally if relevant.',
+            `- ${verb}: ${caseResult.item.name || 'unnamed item'}`
+        );
+    }
 
         if (encounterDiscoveryPacket) {
             appendAethermoorHandoff(

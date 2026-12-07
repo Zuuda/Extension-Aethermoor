@@ -1686,6 +1686,16 @@ export function createAethermoorUi(api) {
             parsed.exitInstanceId = activeInstanceId;
             parsed.exitCommand = instanceCommand(activeInstanceId, 'exit');
             parsed.label = `Leave ${siteLabel} → ${parsed.label}`;
+        } else if (
+            !activeInstanceId &&
+            parsed.kind === 'instance' &&
+            parsed.action === 'move'
+        ) {
+            const targetInstance = state?.instances?.[parsed.instanceId];
+            const siteLabel = targetInstance?.label || parsed.instanceId;
+            parsed.enterInstanceId = parsed.instanceId;
+            parsed.enterCommand = instanceCommand(parsed.instanceId, 'enter');
+            parsed.label = `Enter ${siteLabel} → ${parsed.label}`;
         }
 
         aethermoorQueuedMove = {
@@ -3556,8 +3566,9 @@ export function createAethermoorUi(api) {
         }
     }
 
-    function appendActiveInstanceSection(host, state, blocked) {
-        const instance = state.instances?.[state.activeInstanceId];
+    function appendActiveInstanceSection(host, state, blocked, previewInstanceId = null) {
+        const isPreviewEnter = Boolean(previewInstanceId && state.activeInstanceId !== previewInstanceId);
+        const instance = state.instances?.[previewInstanceId || state.activeInstanceId];
         if (!instance) {
             host.appendChild(
                 makeAethermoorSection('INSTANCE', 'Saved active instance is unavailable.', 'world')
@@ -3569,7 +3580,9 @@ export function createAethermoorUi(api) {
             appendEncounterCard(host, state, 'world');
         }
 
-        const room = instance.rooms?.[instance.currentRoomId];
+        const room = isPreviewEnter
+            ? instance.rooms?.entrance
+            : instance.rooms?.[instance.currentRoomId];
         if (!room) {
             host.appendChild(
                 makeAethermoorSection('INSTANCE', 'Saved instance room is unavailable.', 'world')
@@ -3582,6 +3595,10 @@ export function createAethermoorUi(api) {
             if (!visited.visited) continue;
             known.add(visited.id);
             for (const exitId of visited.exits) known.add(exitId);
+        }
+        if (isPreviewEnter) {
+            known.add(room.id);
+            for (const exitId of room.exits || []) known.add(exitId);
         }
 
         const allRooms = Object.values(instance.rooms);
@@ -3652,12 +3669,11 @@ export function createAethermoorUi(api) {
             aethermoorQueuedMove.parsed.action === 'move'
                 ? aethermoorQueuedMove.parsed.roomId
                 : null;
-
         for (const entry of knownRooms) {
             const { cx, cy } = toPx(entry.id);
             const isCurrent = entry.id === room.id;
             const isQueued = entry.id === activeQueuedRoomId;
-            const unvisited = !entry.visited;
+            const unvisited = !entry.visited && !(isPreviewEnter && entry.id === room.id);
             const hasThreat = entry.threatStatus === 'unresolved';
             const hasChest = Boolean(entry.chest && !entry.chest.opened);
             const isSide = Boolean(entry.feature);
@@ -3773,17 +3789,24 @@ export function createAethermoorUi(api) {
         }
 
         const leave = makeAethermoorAction(
-            room.id === 'entrance'
-                ? 'Leave site'
-                : instance.status === 'exhausted'
-                    ? 'Leave site (cleared)'
-                    : 'Leave site (retrace out)',
+            isPreviewEnter
+                ? 'Cancel entry'
+                : room.id === 'entrance'
+                    ? 'Leave site'
+                    : instance.status === 'exhausted'
+                        ? 'Leave site (cleared)'
+                        : 'Leave site (retrace out)',
             'world',
             () => {
+                if (isPreviewEnter) {
+                    clearAethermoorQueuedMove();
+                    return;
+                }
                 copyAethermoorCommand(instanceCommand(instance.id, 'exit'));
                 renderWorldTab(host);
             }
         );
+
         leave.disabled = blocked;
         row.appendChild(leave);
         section.appendChild(row);
@@ -3880,6 +3903,17 @@ export function createAethermoorUi(api) {
             state.currentLocationId ||
             routeNodeId(state.zone, 'outpost');
 
+        const enteringInstanceId =
+            !state.activeInstanceId &&
+            activeQueuedForChat?.kind === 'instance' &&
+            (
+                activeQueuedForChat.action === 'enter' ||
+                activeQueuedForChat.enterInstanceId === activeQueuedForChat.instanceId
+            ) &&
+            state.instances?.[activeQueuedForChat.instanceId]?.entranceId === currentLocationId
+                ? activeQueuedForChat.instanceId
+                : null;
+
         const encounterBlocked = ['active', 'spotted'].includes(state.encounter?.status);
         const movementBlocked =
             (Boolean(state.activeInstanceId) && !exitingInstance) ||
@@ -3923,8 +3957,8 @@ export function createAethermoorUi(api) {
             container.appendChild(button);
         }
 
-        if (state.activeInstanceId && !exitingInstance) {
-            appendActiveInstanceSection(host, state, encounterBlocked);
+        if ((state.activeInstanceId && !exitingInstance) || enteringInstanceId) {
+            appendActiveInstanceSection(host, state, encounterBlocked, enteringInstanceId);
             appendQuestsDrawer(host, state, movementBlocked);
             return;
         }

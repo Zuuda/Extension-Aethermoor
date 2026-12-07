@@ -16432,7 +16432,7 @@ globalThis.aethermoorMechanicsInterceptor =
                             'Keep later room descriptions consistent with this identity and the saved geography.',
                             'Room count, exits, threats, rewards, and clearance still come only from the engine.',
                             '',
-                            'The site\'s occupants are a hostile presence, not neutral locals. Let their purpose and the scene\'s details make that clear on their own.'
+                            'The site\'s occupants are a hostile presence, not neutral locals. Let their purpose and the scene\'s details make that clear on their own.',
                             ...(spineEstablished && (tensionText || factionNames)
                                 ? [
                                     'Where it fits naturally, tie the site\'s occupants to the region\'s antagonist forces rather than inventing a new faction:',

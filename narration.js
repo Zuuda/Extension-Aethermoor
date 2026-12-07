@@ -764,6 +764,9 @@ export function instanceNarrationPacket(result) {
             `The room contains its saved ${result.encounter.type} threat.`,
             `Encounter ${result.encounter.id} is spotted, not engaged.`,
             'Describe signs of the threat and leave engagement, avoidance, or retreat to the protagonists.',
+            'The threat is a hostile presence within the site, not neutral ' +
+                'staff or residents—let the room\'s details show what it is ' +
+                'doing and why it is dangerous.',
             'Do not create another encounter if the protagonists return to this room.'
         );
     } else if (result.roomThreatStatus === 'cleared') {
@@ -1222,6 +1225,8 @@ export function discoveryNarrationPacket(encounter, state = null) {
         const ecologyLine = instanceArchetype
         ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.`
         : 'Threat ecology: For wilderness encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local tension explicitly calls for armed humanoids. Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.';
+    const humanoidLine =
+        'If the roster is dressed as humanoid, present them as hostile actors (raiders, saboteurs, cultists, syndicate operatives) whose activities the scene makes legible—not neutral locals going about their day.';
 
     return [
         'A new encounter has been discovered.',
@@ -1229,6 +1234,7 @@ export function discoveryNarrationPacket(encounter, state = null) {
         `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
         'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a beast pack’s backline threat can be a fast flanker rather than a spitter; a construct’s sustainer can be a repair unit). Keep the opponent count consistent.',
         ecologyLine,
+        humanoidLine,
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id !== 'none'
             ? [

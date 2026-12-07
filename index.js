@@ -10410,6 +10410,73 @@ function resolveCurrencyAction(test) {
 }
 
 /*
+ * Recurring settlement locals (innkeeper, blacksmith, contacts) are
+ * pinned per settlement so their names and characterization survive
+ * context slides. Cast entries inject only while the crew is present
+ * in that settlement, and reset naturally when the campaign moves on.
+ * Pinned names are also burned from the name ledger.
+ */
+function resolveCastAction(test) {
+    assert(test.state && typeof test.state === 'object', 'Cast action requires saved state');
+    assert(
+        typeof test.name === 'string' &&
+        test.name.trim().length >= 2,
+        'Cast entry requires a character name'
+    );
+    assert(
+        typeof test.role === 'string' &&
+        test.role.trim().length >= 3,
+        'Cast entry requires a role (e.g. Innkeeper)'
+    );
+
+    const state = clone(test.state);
+    const settlement = Object.values(
+        state.world?.settlements || {}
+    ).find(entry =>
+        entry.locationId === state.currentLocationId &&
+        entry.zone === state.zone
+    );
+
+    assert(
+        settlement,
+        'Cast pinning requires presence at a saved settlement'
+    );
+
+    const clean = (value, maxLen) => String(value ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, maxLen);
+
+    const name = clean(test.name, 40);
+    const role = clean(test.role, 40);
+    const blurb = clean(test.text, 300);
+
+    assert(name.length >= 2, 'Cast name is too short');
+    assert(role.length >= 3, 'Cast role is too short');
+    assert(blurb.length >= 5, 'Cast blurb is too short to be useful');
+
+    settlement.cast ||= {};
+    settlement.cast[role] = { name, role, blurb };
+
+    // Pinned names never return from the name ledger.
+    state.world.usedNames ||= [];
+    if (!state.world.usedNames.includes(name)) {
+        state.world.usedNames.push(name);
+    }
+
+    return {
+        ok: true,
+        created: true,
+        action: 'cast',
+        settlementId: settlement.id,
+        cast: clone(settlement.cast[role]),
+        state
+    };
+}
+
+/*
  * Ongoing crew/social subplots (a guild hounding Q'tik for her build,
  * a recurring rivalry) travel with the crew across zones until marked
  * resolved. Active subplots inject into every handoff; resolved ones
@@ -13455,6 +13522,9 @@ function resolveBatch(args) {
                 case 'subplot':
                     result = resolveSubplotAction(test);
                     break;
+                case 'cast':
+                    result = resolveCastAction(test);
+                    break;
                 case 'burn_names': {
                     const state = clone(test.state);
                     assert(state.world, 'Name burn requires saved world records');
@@ -15266,6 +15336,18 @@ function extractAethermoorQuestEvents(text) {
             });
         }
 
+        const castPattern =
+            /<AETHERMOOR:NPC\s+name=["']?([^"'>\r\n]{2,40}?)["']?\s+role=["']?([^"'>\r\n]{3,40}?)["']?\s*>([\s\S]*?)<\/AETHERMOOR:NPC>/g;
+
+        for (const match of plan[1].matchAll(castPattern)) {
+            events.push({
+                event: 'cast',
+                name: match[1].trim(),
+                role: match[2].trim(),
+                text: match[3].trim()
+            });
+        }
+
         const suppliesPattern =
             /<AETHERMOOR:SUPPLIES>([\s\S]*?)<\/AETHERMOOR:SUPPLIES>/g;
 
@@ -15444,6 +15526,17 @@ async function processAethermoorAssistantEvents(data) {
                     text: event.text
                 }]
             });
+        } else if (event.event === 'cast') {
+            result = await runStoredMechanic({
+                cases: [{
+                    name: 'assistant_cast_pin',
+                    kind: 'cast',
+                    name: event.name,
+                    role: event.role,
+                    text: event.text
+                }]
+            });
+
         } else if (event.event === 'spine_log') {
             result = await runStoredMechanic({
                 cases: [{
@@ -16408,13 +16501,31 @@ globalThis.aethermoorMechanicsInterceptor =
                     )
                 );
 
+                const castEntries = Object.values(
+                    settlement.cast || {}
+                );
+                const castLines = castEntries.map(
+                    entry =>
+                        `- ${entry.name} (${entry.role}): ${entry.blurb}`
+                );
+
                 entries.push({
                     id: `settlement-work-context-${settlement.id}`,
                     type: 'social_context',
-                    packet: settlementWorkContextPacket(
-                        contextState,
-                        settlement
-                    ),
+                    packet: [
+                        settlementWorkContextPacket(
+                            contextState,
+                            settlement
+                        ),
+                        ...(castLines.length > 0
+                            ? [
+                                'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
+                                ...castLines
+                            ]
+                            : [
+                                'CAST PINNING: When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
+                            ])
+                    ].join('\n\n'),
                     ...(pendingWork
                         ? {
                             pendingWorkReveal: {

@@ -1226,7 +1226,7 @@ export function discoveryNarrationPacket(encounter, state = null) {
         ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.`
         : 'Threat ecology: For wilderness encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local tension explicitly calls for armed humanoids. Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.';
     const humanoidLine =
-        'If the roster is dressed as humanoid, present them as hostile actors (raiders, saboteurs, cultists, syndicate operatives) whose activities the scene makes legible—not neutral locals going about their day.';
+        'If the roster is dressed as humanoid, present them as hostile actors (raiders, saboteurs, cultists, syndicate operatives, etc) and let the scene show the harm they are doing—stolen goods, captives, threats, damage left behind—so their hostile nature is plain without the narration arguing it. Avoid ambiguous bystanders and ordinary workers.';
 
     return [
         'A new encounter has been discovered.',

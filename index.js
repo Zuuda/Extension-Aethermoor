@@ -16587,7 +16587,6 @@ globalThis.aethermoorMechanicsInterceptor =
                 ].join('\n')
             });
         }
-  }
 
         /*
          * Staggered 3-segment pre-warming on zone_transition journeys:

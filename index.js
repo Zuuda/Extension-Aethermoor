@@ -10409,6 +10409,141 @@ function resolveCurrencyAction(test) {
     };
 }
 
+/*
+ * Ongoing crew/social subplots (a guild hounding Q'tik for her build,
+ * a recurring rivalry) travel with the crew across zones until marked
+ * resolved. Active subplots inject into every handoff; resolved ones
+ * are retained for the record but never printed again.
+ */
+function resolveSubplotAction(test) {
+    assert(test.state && typeof test.state === 'object', 'Subplot action requires saved state');
+    assert(
+        typeof test.id === 'string' &&
+        /^[A-Za-z0-9._:-]{1,60}$/.test(test.id),
+        'Subplot requires a stable id'
+    );
+    assert(
+        ['active', 'resolved'].includes(test.status),
+        `Unsupported subplot status: ${test.status}`
+    );
+
+    const state = clone(test.state);
+    state.world.subplots ||= {};
+
+    const existing = state.world.subplots[test.id];
+
+    if (test.status === 'resolved') {
+        if (!existing) {
+            assert(
+                test.text && test.text.trim().length > 0,
+                `Unknown subplot cannot be resolved without a description: ${test.id}`
+            );
+        }
+
+        const text = typeof test.text === 'string'
+            ? test.text
+                .replace(/[\r\n]+/g, ' ')
+                .replace(/[<>]/g, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim()
+                .slice(0, 300)
+            : existing.text;
+
+        state.world.subplots[test.id] = {
+            id: test.id,
+            status: 'resolved',
+            text,
+            resolvedAtZone: state.zone
+        };
+
+        return {
+            ok: true,
+            created: true,
+            action: 'subplot',
+            subplot: clone(state.world.subplots[test.id]),
+            state
+        };
+    }
+
+    const cleaned = String(test.text ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, 300);
+
+    assert(cleaned.length >= 10, 'Subplot description is too short to be meaningful');
+
+    // Updating an active subplot's description is allowed (escalations).
+    state.world.subplots[test.id] = {
+        id: test.id,
+        status: 'active',
+        text: cleaned,
+        startedAtZone: existing?.startedAtZone ?? state.zone
+    };
+
+    return {
+        ok: true,
+        created: true,
+        action: 'subplot',
+        subplot: clone(state.world.subplots[test.id]),
+        state
+    };
+}
+/*
+ * Quest aftermaths append a free-form outcome paragraph to the current
+ * zone's spine, keeping regional plot continuity across context slides.
+ * Logs live on the zone record, so they reset naturally per zone and are
+ * never carried into the next region. Bounded to the last 8 entries.
+ */
+function resolveSpineLog(test) {
+    assert(test.state && typeof test.state === 'object', 'Spine log requires saved state');
+    assert(typeof test.log === 'string' && test.log.trim().length > 0, 'Spine log requires a non-empty log');
+
+    const state = clone(test.state);
+    const zoneRecord = state.world?.zones?.[state.zone];
+
+    assert(zoneRecord, 'Spine log requires a saved zone record');
+
+    const cleaned = test.log
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, 400);
+
+    assert(cleaned.length >= 10, 'Spine log entry is too short to be meaningful');
+
+    const key = `${state.zone}:${worldHash(cleaned)}`;
+    state.world.zones[state.zone].spineLogs ||= [];
+
+    // A repeated render of the same reply must not duplicate the entry.
+    if (state.world.zones[state.zone].spineLogs.some(entry => entry.id === key)) {
+        return {
+            ok: true,
+            created: false,
+            action: 'spine_log',
+            state
+        };
+    }
+
+    state.world.zones[state.zone].spineLogs.push({
+        id: key,
+        text: cleaned,
+        zone: state.zone
+    });
+    state.world.zones[state.zone].spineLogs =
+        state.world.zones[state.zone].spineLogs.slice(-8);
+
+    return {
+        ok: true,
+        created: true,
+        action: 'spine_log',
+        log: cleaned,
+        state
+    };
+}
+
 function resolveSuppliesAction(test) {
     assert(test.state && typeof test.state === 'object', 'Supplies action requires saved state');
     assert(typeof test.supplies === 'string', 'Supplies update requires a string');
@@ -13314,6 +13449,12 @@ function resolveBatch(args) {
                             ? resolveSocialWorkReveal(test)
                             : resolveSocialSeed(test);
                     break;
+                case 'spine_log':
+                    result = resolveSpineLog(test);
+                    break;
+                case 'subplot':
+                    result = resolveSubplotAction(test);
+                    break;
                 case 'burn_names': {
                     const state = clone(test.state);
                     assert(state.world, 'Name burn requires saved world records');
@@ -15102,6 +15243,29 @@ function extractAethermoorQuestEvents(text) {
                 encounterType: match[1]
             });
         }
+
+        const spineLogPattern =
+            /<AETHERMOOR:SPINE_LOG>([\s\S]*?)<\/AETHERMOOR:SPINE_LOG>/g;
+
+        for (const match of plan[1].matchAll(spineLogPattern)) {
+            events.push({
+                event: 'spine_log',
+                log: match[1].trim()
+            });
+        }
+
+        const subplotPattern =
+            /<AETHERMOOR:SUBPLOT\s+id=["']?([A-Za-z0-9._:-]+)["']?\s+status=["']?(active|resolved)["']?\s*>([\s\S]*?)<\/AETHERMOOR:SUBPLOT>/g;
+
+        for (const match of plan[1].matchAll(subplotPattern)) {
+            events.push({
+                event: 'subplot',
+                id: match[1],
+                status: match[2],
+                text: match[3].trim()
+            });
+        }
+
         const suppliesPattern =
             /<AETHERMOOR:SUPPLIES>([\s\S]*?)<\/AETHERMOOR:SUPPLIES>/g;
 
@@ -15270,15 +15434,34 @@ async function processAethermoorAssistantEvents(data) {
                         'Aethermoor'
                     );
                 }
+        } else if (event.event === 'subplot') {
+            result = await runStoredMechanic({
+                cases: [{
+                    name: 'assistant_subplot_update',
+                    kind: 'subplot',
+                    id: event.id,
+                    status: event.status,
+                    text: event.text
+                }]
+            });
+        } else if (event.event === 'spine_log') {
+            result = await runStoredMechanic({
+                cases: [{
+                    name: 'assistant_spine_log',
+                    kind: 'spine_log',
+                    log: event.log
+                }]
+            });
+
             } else if (event.event === 'supplies') {
-                result = await runStoredMechanic({
-                    cases: [{
-                        name: 'assistant_supplies_update',
-                        kind: 'supplies',
-                        supplies: event.supplies
-                    }]
-                });
-            } else if (event.event === 'curio_name') {
+            result = await runStoredMechanic({
+                cases: [{
+                    name: 'assistant_supplies_update',
+                    kind: 'supplies',
+                    supplies: event.supplies
+                }]
+            });
+        } else if (event.event === 'curio_name') {
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_curio_name',
@@ -16324,38 +16507,49 @@ globalThis.aethermoorMechanicsInterceptor =
                 contextState.world?.zones?.[contextState.zone];
             const currentSpine = currentZoneRecord?.spine;
 
-            if (currentSpine?.established === true) {
-                const msqCompleted =
-                    currentZoneRecord?.msq?.status === 'completed';
-                const isCivic = currentSpine.locusId
-                    ? currentSpine.locusId === 'settlement_civic'
-                    : currentSpine.axisId === 'faction_friction';
-                const forcesLabel = isCivic ? 'Active factions' : 'Key forces';
-                const locusNote =
-                    !msqCompleted && currentSpine.locusId === 'wilds_autonomous'
-                        ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
-                        : null;
+        if (currentSpine?.established === true) {
+            const msqCompleted =
+                currentZoneRecord?.msq?.status === 'completed';
+            const isCivic = currentSpine.locusId
+                ? currentSpine.locusId === 'settlement_civic'
+                : currentSpine.axisId === 'faction_friction';
+            const forcesLabel = isCivic ? 'Active factions' : 'Key forces';
+            const locusNote =
+                !msqCompleted && currentSpine.locusId === 'wilds_autonomous'
+                    ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
+                    : null;
+            const spineLogLines = (currentZoneRecord?.spineLogs || [])
+                .map(entry => `- ${entry.text}`);
 
-                entries.push({
-                    id: `zone-spine-ambient-${contextState.zone}`,
-                    type: 'zone_spine_context',
-                    packet: msqCompleted
+            entries.push({
+                id: `zone-spine-ambient-${contextState.zone}`,
+                type: 'zone_spine_context',
+                packet: [
+                    ...(msqCompleted
                         ? [
                             `${zoneDisplayName(contextState, contextState.zone)} (Aftermath): ` +
-                                `The main crisis—${currentSpine.publicTension}—was broken ` +
-                                `when the crew defeated ${currentSpine.bossConcept}. ` +
-                                'The defeated threat has not vanished overnight, but it is broken, ' +
-                                'stabilized, or laying low while the crew finishes up in the region.',
+                            `The main crisis—${currentSpine.publicTension}—was broken ` +
+                            `when the crew defeated ${currentSpine.bossConcept}. ` +
+                            'The defeated threat has not vanished overnight, but it is broken, ' +
+                            'stabilized, or laying low while the crew finishes up in the region.',
                             `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
-                        ].join('\n')
+                        ]
                         : [
                             `${zoneDisplayName(contextState, contextState.zone)} — Open pressure: ${currentSpine.publicTension}`,
                             `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`,
                             ...(locusNote ? [locusNote] : [])
-                        ].join('\n')
-                });
-            }
- else if (
+                        ]),
+                    ...(spineLogLines.length > 0
+                        ? [
+                            'Story so far in this region:',
+                            ...spineLogLines
+                        ]
+                        : []),
+                    'CONTINUITY RULE: When a quest, contract, or main story chapter here reaches its outcome in prose (objective secured, cargo delivered, threat defeated, deal struck), emit ONE concise free-form outcome paragraph (1–3 sentences) inside <plan>: <AETHERMOOR:SPINE_LOG>what happened and its regional consequences</AETHERMOOR:SPINE_LOG>. These entries persist for this region only. Do not log trivial errands or achievements.'
+                ].join('\n')
+            });
+        }
+            else if (
                 !entries.some(
                     entry =>
                         entry.type === 'cosmetic_naming' ||
@@ -16372,6 +16566,28 @@ globalThis.aethermoorMechanicsInterceptor =
                 });
             }
         }
+
+        const activeSubplots = Object.values(
+            contextState?.world?.subplots || {}
+        ).filter(entry => entry?.status === 'active');
+
+        if (activeSubplots.length > 0) {
+            entries.push({
+                id: `subplot-context-${activeSubplots
+                    .map(entry => entry.id)
+                    .sort()
+                    .join('-')}`,
+                type: 'subplot_context',
+                packet: [
+                    'ONGOING SUBPLOTS (campaign-wide; travel with the crew across regions):',
+                    ...activeSubplots.map(
+                        entry => `- [${entry.id}] ${entry.text}`
+                    ),
+                    'Keep these threads alive when the fiction touches them; do not force them into every scene. To introduce or escalate one, or to settle one, emit inside <plan>: <AETHERMOOR:SUBPLOT id="short-stable-id" status="active">one-sentence current state of the subplot</AETHERMOOR:SUBPLOT> (use status="resolved" with a brief closing sentence when the thread ends). Resolved subplots stop appearing in this list.'
+                ].join('\n')
+            });
+        }
+  }
 
         /*
          * Staggered 3-segment pre-warming on zone_transition journeys:

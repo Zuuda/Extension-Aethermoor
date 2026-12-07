@@ -15375,10 +15375,11 @@ function settlementShopBriefingPacket(state, settlement) {
         `Blacksmith (Stat ${stock.stat}, ${stock.price}s each; pawn value ${stock.pawnValue}s): ` +
             gearNames.join('; ') + '.',
         `Herbalist: ${potions.join('; ')}.`,
-        'Civilian Silver Standard (Inn & Taverns): Silver (s) is the smallest and only coin (1s minimum; never coppers, gold, or decimals). Invent fresh, regionally fitting breakfasts, daily dishes, and drinks each day—never repeat a static menu. Benchmarks: 1s light fare / breakfast / drinks / extras (bread, olives, cider, porridge); 2s hot bath/tub; 3s good hearty meal; 5s extravagant feast; Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s.',
+        'Civilian Silver Standard (Inn & Taverns): Silver (s) is the smallest and only coin (1s minimum; never coppers, gold, or decimals; basic morning labor pays ~5s). Small inns run a Daily Kitchen (one fresh regional breakfast/pot and one hearty nightly supper; larger towns or wealthier inns may offer richer specialties on request). Bread and a house drink are included with any meal. Benchmarks: 1s per breakfast or midday stew/pot portion; 2s per plate of tonight\'s house supper (3s per plate for a prime roast or upscale town dish); 1s bundled for table extras (olives, cheese, dessert, extra pitcher); 2s hot bath/tub; multiply per plate ordered (e.g. 4 plates). Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s.',
         'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
         'Write a compact <template> note recording these Blacksmith and Herbalist menus/prices, the Civilian Silver Standard, and the curio buyer rule so they stay in chat memory.'
     ].join('\n');
+
 }
 
 globalThis.aethermoorMechanicsInterceptor =
@@ -16065,9 +16066,10 @@ globalThis.aethermoorMechanicsInterceptor =
                     type: 'civilian_expense',
                     packet:
                         'Civilian Silver Standard: Silver (s) is the only coin (1s minimum; never coppers or decimals). ' +
-                        'Vary meals, breakfasts, and drinks daily (1s light fare/breakfast/drinks/extras, 2s hot bath, 3s good meal, 5s feast; beds 1s/2s/5s via UI). ' +
+                        'Small inns run a Daily Kitchen (what is cooking on the hearth today, bread & house drink included; richer inns/towns can offer pricier cuts if asked). ' +
+                        'Benchmarks: 1s per breakfast/stew portion, 2s per plate of tonight\'s house supper (3s per plate for a prime roast/upscale specialty), 1s bundled for table extras (olives, dessert, extra drinks), 2s hot bath; multiply per plate ordered (beds 1s/2s/5s via UI). ' +
                         'ONLY when the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or Inn beds), ' +
-                        'emit once inside <plan>: <AETHERMOOR:EXPENSE amount="X" reason="short summary" /> (whole integer silver).'
+                        'emit once inside <plan>: <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" /> (whole integer silver).'
                 });
 
                 const onwardRoadsPacket =

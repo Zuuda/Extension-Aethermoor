@@ -12478,6 +12478,90 @@ function socialWrinkleFromRoll(wrinkleRoll) {
     };
 }
 
+/*
+ * Composed NPC/player name pool. Onsets + gendered tails produce a large
+ * deterministic name space per world seed, deliberately avoiding the
+ * common LLM fantasy-name attractors (Bram, Alder, Vex, Kael, etc.).
+ */
+const NAME_ONSETS = [
+    'Bal', 'Brek', 'Cad', 'Dorv', 'Falt', 'Fenn', 'Gar', 'Grum',
+    'Hal', 'Hil', 'Iv', 'Jek', 'Jor', 'Kel', 'Kren', 'Lud',
+    'Lor', 'Mar', 'Miv', 'Nes', 'Nord', 'Orv', 'Osk', 'Pell',
+    'Prav', 'Quin', 'Rask', 'Ril', 'Skar', 'Sor', 'Tarn', 'Tov',
+    'Ulv', 'Vash', 'Vess', 'Wend', 'Wren', 'Yor', 'Zeb', 'Drov',
+    'Fal', 'Gren', 'Hoss', 'Kor', 'Lem', 'Nul', 'Rov', 'Sil'
+];
+
+const NAME_TAILS_MASC = [
+    'an', 'ek', 'in', 'os', 'ur', 'it', 'om', 'und',
+    'ard', 'esk', 'olt', 'im', 'arn', 'vik', 'mund', 'rik',
+    'stan', 'vald', 'wik', 'bert', 'or', 'ak', 'el', 'un'
+];
+
+const NAME_TAILS_FEM = [
+    'a', 'ia', 'ena', 'ette', 'ika', 'ola', 'une', 'issa',
+    'ara', 'ella', 'ine', 'ora', 'yna', 'alda', 'etta', 'ida',
+    'onna', 'isa', 'ith', 'ola', 'ira', 'oma', 'ula', 'yra'
+];
+
+const BANNED_NAME_SUBSTRINGS = [
+    'damn', 'hell', 'shit', 'fuck', 'cunt', 'rape', 'nigg',
+    'fag', 'kkk', 'anal', 'crap', 'turd', 'piss', 'slut', 'twat'
+];
+
+function composeName(state, index) {
+    const seed = state.world.seed;
+    const onset =
+        NAME_ONSETS[
+            worldHash(`${seed}:name-onset:${index}`) % NAME_ONSETS.length
+        ];
+    const mascTail =
+        NAME_TAILS_MASC[
+            worldHash(`${seed}:name-masc:${index}`) % NAME_TAILS_MASC.length
+        ];
+    const femTail =
+        NAME_TAILS_FEM[
+            worldHash(`${seed}:name-fem:${index}`) % NAME_TAILS_FEM.length
+        ];
+
+    return {
+        index,
+        masc: onset + mascTail,
+        fem: onset + femTail
+    };
+}
+
+/*
+ * Deterministically deal the next `count` unused name rows. Deals are a
+ * pure function of (world.seed, usedNames), so swiping a turn never
+ * churns the ledger. The 6-row deal is stable across turns until the
+ * extension burns names that appeared in an assistant reply.
+ */
+function dealNameLedger(state, count = 6) {
+    const used = new Set(state.world?.usedNames || []);
+    const rows = [];
+    const spaceSize = NAME_ONSETS.length * NAME_TAILS_MASC.length;
+
+    for (let index = 0; rows.length < count && index < spaceSize * 4; index++) {
+        const name = composeName(state, index);
+        const lowMasc = name.masc.toLowerCase();
+        const lowFem = name.fem.toLowerCase();
+
+        if (
+            BANNED_NAME_SUBSTRINGS.some(
+                banned => lowMasc.includes(banned) || lowFem.includes(banned)
+            )
+        ) {
+            continue;
+        }
+        if (used.has(name.masc)) continue;
+
+        rows.push(name);
+    }
+
+    return rows;
+}
+
 function buildSocialProfile(stanceIndex, temperamentIndex, wrinkleRoll) {
     const wrinkle = socialWrinkleFromRoll(wrinkleRoll);
     return {
@@ -13230,6 +13314,30 @@ function resolveBatch(args) {
                             ? resolveSocialWorkReveal(test)
                             : resolveSocialSeed(test);
                     break;
+                case 'burn_names': {
+                    const state = clone(test.state);
+                    assert(state.world, 'Name burn requires saved world records');
+                    state.world.usedNames ||= [];
+                    const burned = [];
+                    for (const name of test.names) {
+                        assert(
+                            typeof name === 'string' && name.length > 0,
+                            'Name burn requires non-empty names'
+                        );
+                        if (!state.world.usedNames.includes(name)) {
+                            state.world.usedNames.push(name);
+                            burned.push(name);
+                        }
+                    }
+                    result = {
+                        ok: true,
+                        action: 'burn_names',
+                        burned,
+                        usedNameCount: state.world.usedNames.length,
+                        state
+                    };
+                    break;
+                }
                 case 'quest_delivery': {
                     const state = clone(test.state);
                     const questId = test.questId;
@@ -14558,6 +14666,17 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
         entries: queue
     };
 }
+function equippedKitLine(state) {
+    const fmtOwner = owner => {
+        const gear = state.crew?.gear?.[owner] || {};
+        const names = Object.values(gear)
+            .filter(item => item && Number(item.stat ?? item.rawStat ?? 0) > 0)
+            .map(item => item.name || 'unnamed gear');
+        return names.length > 0 ? names.join(', ') : 'nothing equipped';
+    };
+    return `**Equipped Kit:** Tansy: ${fmtOwner('tansy')} | Q'tik: ${fmtOwner('qtik')}`;
+}
+
 function crewLocationStatusLine(state) {
     const regionName = zoneDisplayName(state, state.zone);
     const zoneRecord = state.world?.zones?.[state.zone];
@@ -14676,6 +14795,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
             '## CREW STATUS',
             statusLine,
             crewLocationStatusLine(state),
+            equippedKitLine(state),
             ...(hasCombatHandoff
                 ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her)."]
                 : []),
@@ -14788,6 +14908,39 @@ function getAssistantMessageText(data) {
  * This identifies an inquiry event, not a fictional person. Persistent NPC
  * recognition needs a separate, explicitly linked continuity record.
  */
+/*
+ * Names dealt in the ledger that appear verbatim in the assistant reply
+ * are consumed and never dealt again. No GM tags are required: the
+ * substring match is reliable because ledger names are unusual coined
+ * spellings. Recomputing the deal is deterministic from saved state.
+ */
+async function burnDealtNamesFromReply(replyText) {
+    const stored =
+        getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY];
+
+    if (!stored?.state) return;
+
+    const dealt = dealNameLedger(stored.state, 6);
+    const used = dealt.filter(
+        row => replyText.includes(row.masc) || replyText.includes(row.fem)
+    );
+
+    if (used.length === 0) return;
+
+    await runStoredMechanic({
+        cases: [{
+            name: 'burn_used_names',
+            kind: 'burn_names',
+            names: used.map(row => row.masc)
+        }]
+    });
+
+    console.log(
+        '[Aethermoor] Burned used names from reply',
+        { names: used.map(row => row.masc) }
+    );
+}
+
 function socialWorkIdForAssistantMessage(message) {
     const chat = getContext().chat;
 
@@ -15054,6 +15207,8 @@ async function processAethermoorAssistantEvents(data) {
      * diagnostic source when an actual exposure is suspected.
      */
     
+    await burnDealtNamesFromReply(message.text);
+
     const events = extractAethermoorQuestEvents(message.text);
     if (events.length === 0) return;
 
@@ -16011,6 +16166,32 @@ globalThis.aethermoorMechanicsInterceptor =
                     'Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
                 ].join('\n')
             });
+        }
+
+        /*
+         * Stable 6-row name ledger. Rows persist across turns and only
+         * refill once consumed names are burned from an assistant reply.
+         * Covers any mix of 1–4+ newly named locals or players.
+         */
+        if (
+            contextState &&
+            contextState.encounter?.status !== 'active'
+        ) {
+            const ledgerRows = dealNameLedger(contextState, 6);
+
+            if (ledgerRows.length > 0) {
+                entries.push({
+                    id: `name-ledger-${ledgerRows.map(row => row.masc).join('-')}`,
+                    type: 'name_ledger',
+                    packet: [
+                        'NAME LEDGER — when introducing a NEW named character (local NPC or player), take the next unused number below IN ORDER and use its exact spelling (pick the masc/fem form that fits the character). Do not invent your own names. Skip numbers already used by characters established in the scene. Leftover rows stay available on later turns.',
+                        ...ledgerRows.map(
+                            (row, index) =>
+                                `${index + 1}. ${row.masc} (fem form: ${row.fem})`
+                        )
+                    ].join('\n')
+                });
+            }
         }
 
         /*

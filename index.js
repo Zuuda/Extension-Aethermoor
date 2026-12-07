@@ -15975,6 +15975,19 @@ globalThis.aethermoorMechanicsInterceptor =
                 ? chat[lastUserIndex].mes
                 : '';
 
+        const preEnterMovement =
+            queuedMove?.parsed.kind === 'instance' &&
+            queuedMove.parsed.action === 'move' &&
+            queuedMove.parsed.enterInstanceId
+                ? {
+                    index: lastUserIndex,
+                    text: `${lastUserText}\n${queuedMove.parsed.enterCommand || instanceCommand(queuedMove.parsed.enterInstanceId, 'enter')}`,
+                    instanceId: queuedMove.parsed.enterInstanceId,
+                    action: 'enter',
+                    roomId: null
+                }
+                : null;
+
         const localMovement =
             queuedMove?.parsed.kind === 'instance'
                 ? {
@@ -16048,9 +16061,40 @@ globalThis.aethermoorMechanicsInterceptor =
                 );
             }
         } else {
+            let canProceedToLocal = true;
             let canProceedToOverland = true;
 
-            if (localMovement) {
+            if (preEnterMovement) {
+                movedThisTurn = true;
+                try {
+                    const output = await runStoredMechanic({
+                        cases: [{
+                            name: 'resolve_instance_enter_command',
+                            kind: 'instance',
+                            stepId: travelStepId(preEnterMovement),
+                            instanceId: preEnterMovement.instanceId,
+                            action: 'enter'
+                        }]
+                    });
+
+                    assert(
+                        output?.ok === true,
+                        output?.results?.[0]?.error ||
+                            'Instance entry was rejected'
+                    );
+                } catch (error) {
+                    canProceedToLocal = false;
+                    canProceedToOverland = false;
+                    reportAethermoorError(
+                        error,
+                        'Instance entry failed',
+                        `instance-enter:${travelStepId(preEnterMovement)}:` +
+                            `${error instanceof Error ? error.message : String(error)}`
+                    );
+                }
+            }
+
+            if (localMovement && canProceedToLocal) {
                 movedThisTurn = true;
                 try {
                     const output = await runStoredMechanic({

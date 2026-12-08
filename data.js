@@ -788,28 +788,43 @@ export const ZONE_SPINE_APPROACHES = {
 };
 
 /*
- * Zone dungeon discovery clues. Each zone dungeon seeds 2 clue tiles on
- * its regional map; the text is delivered diegetically (traveler talk,
- * old notes, a marked map). Direction is filled in per-anchor at
- * generation time. Discovery itself needs no GM tag: arriving at the
- * entrance node reveals it.
+ * Zone dungeon clue registers. These are FLAVOR ANGLES, not scripts:
+ * each names the register of evidence and where it points, while the
+ * concrete details (the landmark, the witness, the exact sign) come
+ * from the GM using the region's spine, factions, terrain, and local
+ * cast. Two zones may share a register and still read as different
+ * clues because the specifics are never authored here.
  */
 export const DUNGEON_CLUE_TEMPLATES = [
     {
-        id: 'statue',
-        text: 'Pull the arm of the broken statue {direction} of the settlement and a tunnel opens — that is what the old survey notes claim, anyway.'
+        id: 'witness_sighting',
+        register: 'sighting',
+        guidance:
+            'Someone claims to have seen or heard something odd out that way — lights, sounds, movement, smoke — and is uneasy or curious about it.'
     },
     {
-        id: 'lights',
-        text: 'Lights were seen behind the rises {direction} of here after dark. Nobody who went to look has said much since.'
+        id: 'old_record',
+        register: 'record',
+        guidance:
+            'A fragment of record — survey note, ledger, map margin, tavern ledger, old claim — disagrees with what is actually out there, implying something unlisted.'
     },
     {
-        id: 'quiet',
-        text: 'The birds will not land {direction} of the road. Something under the ground there hums when the wind drops.'
+        id: 'environmental_wrongness',
+        register: 'sign',
+        guidance:
+            'The land or wildlife itself is subtly wrong in that direction — animals avoiding it, vegetation stunted or thriving wrongly, a hum or draft that should not be there.'
     },
     {
-        id: 'survey',
-        text: 'A Pre-Calamity survey marker {direction} of the trade route does not match its maps — the shaft it labels is not on any of them.'
+        id: 'local_knowledge',
+        register: 'lore',
+        guidance:
+            'A local knows something from lived experience — an old story, a grandparent\'s warning, a closed-off family memory — that points out that way.'
+    },
+    {
+        id: 'traffic_evidence',
+        register: 'traffic',
+        guidance:
+            'Evidence that people or things have been quietly moving to or from that area — tracks, missing supplies, someone who goes out that way and will not say why.'
     }
 ];
 

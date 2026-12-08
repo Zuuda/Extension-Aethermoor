@@ -1140,15 +1140,18 @@ export function createAethermoorUi(api) {
             quest => quest.status === 'offered'
         );
 
+        const pendingProposal = state.gmQuestProposals?.pending;
         const statusParts = [];
         if (accepted.length > 0) statusParts.push(`${accepted.length} in progress`);
         if (offered.length > 0) statusParts.push(`${offered.length} delayed`);
+        if (pendingProposal) statusParts.push('1 GM proposal pending');
         const summaryLabel = statusParts.length > 0
             ? `QUESTS · ${statusParts.join(' · ')}`
             : 'QUESTS · None active';
 
         const hasUrgentAction =
             offered.length > 0 ||
+            Boolean(pendingProposal) ||
             accepted.some(q => q.deliveryReady === true);
         const isOpen = renderWorldTab.questsOpen !== undefined
             ? Boolean(renderWorldTab.questsOpen)
@@ -1497,6 +1500,121 @@ export function createAethermoorUi(api) {
         );
         container.appendChild(historyDrawer);
 
+        if (pendingProposal) {
+            const acceptProposal = makeAethermoorAction(
+                'Accept Proposal',
+                'quest',
+                async () => {
+                    acceptProposal.disabled = true;
+                    try {
+                        await runStoredMechanic({
+                            cases: [{
+                                name: 'accept_gm_proposal',
+                                kind: 'gm_proposal',
+                                action: 'accept',
+                                proposalId: pendingProposal.id
+                            }]
+                        });
+                        toastr.success(
+                            `Quest accepted: ${pendingProposal.title}`,
+                            'Aethermoor'
+                        );
+                        if (
+                            aethermoorPanelOpen &&
+                            aethermoorActiveTab === 'world' &&
+                            aethermoorTabViews?.world
+                        ) {
+                            void renderWorldTab(aethermoorTabViews.world);
+                        }
+                    } catch (error) {
+                        acceptProposal.disabled = false;
+                        toastr.error(
+                            error instanceof Error ? error.message : String(error),
+                            'Aethermoor'
+                        );
+                    }
+                }
+            );
+            const declineProposal = makeAethermoorAction('Decline', 'world', async () => {
+                declineProposal.disabled = true;
+                try {
+                    await runStoredMechanic({
+                        cases: [{
+                            name: 'decline_gm_proposal',
+                            kind: 'gm_proposal',
+                            action: 'decline',
+                            proposalId: pendingProposal.id
+                        }]
+                    });
+                    toastr.info('Proposal declined.', 'Aethermoor');
+                    if (
+                        aethermoorPanelOpen &&
+                        aethermoorActiveTab === 'world' &&
+                        aethermoorTabViews?.world
+                    ) {
+                        void renderWorldTab(aethermoorTabViews.world);
+                    }
+                } catch (error) {
+                    declineProposal.disabled = false;
+                    toastr.error(
+                        error instanceof Error ? error.message : String(error),
+                        'Aethermoor'
+                    );
+                }
+            });
+            const suppressProposals = makeAethermoorAction(
+                'No More This Zone',
+                'world',
+                async () => {
+                    suppressProposals.disabled = true;
+                    try {
+                        await runStoredMechanic({
+                            cases: [{
+                                name: 'suppress_gm_proposals',
+                                kind: 'gm_proposal',
+                                action: 'suppress'
+                            }]
+                        });
+                        toastr.warning(
+                            'GM quest proposals disabled for this region.',
+                            'Aethermoor'
+                        );
+                        if (
+                            aethermoorPanelOpen &&
+                            aethermoorActiveTab === 'world' &&
+                            aethermoorTabViews?.world
+                        ) {
+                            void renderWorldTab(aethermoorTabViews.world);
+                        }
+                    } catch (error) {
+                        suppressProposals.disabled = false;
+                        toastr.error(
+                            error instanceof Error ? error.message : String(error),
+                            'Aethermoor'
+                        );
+                    }
+                }
+            );
+
+            host.appendChild(el('details', {
+                className: 'aethermoor-quest-drawer',
+                open: true,
+                dataset: { msq: 'true' }
+            },
+                el('summary', {
+                    text: `GM PROPOSAL · ${pendingProposal.title}`
+                }),
+                el('div', { className: 'aethermoor-quest-drawer-body' },
+                    el('div', { className: 'aethermoor-ui-text', text: pendingProposal.pitch }),
+                    el('div', { className: 'aethermoor-action-row' },
+                        acceptProposal,
+                        declineProposal,
+                        suppressProposals
+                    )
+                )
+            ));
+        }
+
         host.appendChild(el('details', {
             className: 'aethermoor-quest-drawer',
             open: isOpen,
@@ -1506,6 +1624,7 @@ export function createAethermoorUi(api) {
             container
         ));
     }
+
     /*
      * Queued movement is stored in memory and scoped to the current chat's
      * metadata object. Sending the next roleplay reply consumes and clears it

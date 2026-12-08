@@ -10,8 +10,10 @@ import {
     AETHERMOOR_ACHIEVEMENTS,
     QUEST_ARCHETYPES,
     QUEST_ARCHETYPES_BY_CHANNEL,
-    INSTANCE_ARCHETYPES
+    INSTANCE_ARCHETYPES,
+    DUNGEON_CLUE_TEMPLATES
 } from './data.js';
+
 import {
     worldHash,
     worldChoice,
@@ -710,6 +712,15 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
+    /*
+     * The zone dungeon plan requires the regional map (its entrance and
+     * clue anchors are map nodes), so it is established only after the
+     * map exists and before the known instance consumes the plan.
+     */
+    if (ensureZoneDungeon(state, state.zone)) {
+        changed = true;
+    }
+
     if (ensureKnownInstance(state)) {
         changed = true;
     }
@@ -1199,6 +1210,178 @@ function pickRumorTargetNode(state, zone = state.zone) {
     return pool[roll(state, pool.length) - 1];
 }
 
+function dungeonCompassDirection(fromNode, toNode) {
+    const dx = toNode.x - fromNode.x;
+    const dy = toNode.y - fromNode.y;
+    if (dx === 0 && dy === 0) return 'the settlement itself';
+    const ns = dy < 0 ? 'north' : dy > 0 ? 'south' : '';
+    const ew = dx > 0 ? 'east' : dx < 0 ? 'west' : '';
+    if (!ns) return ew;
+    if (!ew) return ns;
+    return `${ns}${ew}`;
+}
+
+function pickDungeonEntranceNodeId(regionMap, zone, worldSeed) {
+    const wilds = Object.values(regionMap.nodes).filter(
+        node => node.kind === 'wild' && !node.instanceId
+    );
+    const far = wilds.filter(node => !node.explored);
+    const pool = far.length > 0 ? far : wilds;
+    if (pool.length === 0) return null;
+    return pool[
+        worldHash(`${worldSeed}:dungeon-entrance:${zone}`) % pool.length
+    ].id;
+}
+
+/*
+ * One dungeon per zone, created once the regional map exists. The plan
+ * stores the structural contract (wings, guardian elites, boss unlock)
+ * that pass 3 will materialize into rooms; the spine linkage flag is
+ * recorded now so the MSQ merge (pass 4) can key off it.
+ *
+ * The entrance node is reserved by ensureRegionalMap's
+ * knownInstanceNodeId logic: far from the settlement, excluded from the
+ * seeded event deck, and hidden-instance seeds block its adjacency so
+ * nothing else anchors there first.
+ */
+function buildDungeonPlan(state, zone, entranceNodeId) {
+    const seed = `${state.world.seed}:dungeon-plan:${zone}`;
+    const wingCount = 2 + (worldHash(`${seed}:wings`) % 2); // 2-3 wings
+    const wingNumerals = ['I', 'II', 'III'];
+    const wings = [];
+
+    for (let index = 0; index < wingCount; index++) {
+        wings.push({
+            id: `wing_${index + 1}`,
+            label: `Wing ${wingNumerals[index]}`,
+            guardian: 'elite',
+            status: 'sealed'
+        });
+    }
+
+    return {
+        id: `dungeon-z${zone}`,
+        established: true,
+        discovered: false,
+        entranceNodeId,
+        clueAnchors: [],
+        wings,
+        bossUnlock: 'wings_cleared',
+        wingClearCount: 0,
+        spineLinked:
+            state.world?.zones?.[zone]?.spine?.established === true
+    };
+}
+
+function ensureZoneDungeon(state, zone = state.zone) {
+    const zoneRecord = state.world?.zones?.[zone];
+    const regionMap = zoneRecord?.regionMap;
+    if (!regionMap?.nodes || regionMap.version !== 2) return false;
+
+    let changed = false;
+    let dungeon = zoneRecord.dungeon;
+
+    const entranceNode = dungeon
+        ? regionMap.nodes[dungeon.entranceNodeId]
+        : null;
+
+    if (
+        !dungeon ||
+        !entranceNode ||
+        entranceNode.kind !== 'wild' ||
+        entranceNode.instanceId
+    ) {
+        const reservedId =
+            regionMap.knownInstanceNodeId &&
+            regionMap.nodes[regionMap.knownInstanceNodeId]?.kind === 'wild' &&
+            !regionMap.nodes[regionMap.knownInstanceNodeId].instanceId
+                ? regionMap.knownInstanceNodeId
+                : pickDungeonEntranceNodeId(
+                    regionMap,
+                    zone,
+                    state.world.seed
+                );
+
+        if (!reservedId) return changed;
+
+        dungeon = buildDungeonPlan(state, zone, reservedId);
+        zoneRecord.dungeon = dungeon;
+        changed = true;
+    }
+
+    // Drop clue anchors whose tile vanished or was repurposed.
+    const anchors = (dungeon.clueAnchors || []).filter(entry => {
+        const node = regionMap.nodes[entry.nodeId];
+        return (
+            node &&
+            node.kind === 'wild' &&
+            entry.nodeId !== dungeon.entranceNodeId
+        );
+    });
+    if (anchors.length !== (dungeon.clueAnchors || []).length) {
+        dungeon.clueAnchors = anchors;
+        changed = true;
+    }
+
+    const desiredAnchors = 2;
+    if (anchors.length < desiredAnchors) {
+        const busy = new Set([
+            dungeon.entranceNodeId,
+            ...anchors.map(entry => entry.nodeId)
+        ]);
+        const protectedSeeds = new Set([
+            'hidden_instance',
+            'hidden_cache',
+            'quest_hook'
+        ]);
+        const quietSeeds = new Set([null, 'quiet_travel', 'passing_vignette']);
+
+        const allCandidates = Object.values(regionMap.nodes).filter(node =>
+            node.kind === 'wild' &&
+            !busy.has(node.id) &&
+            !node.instanceId &&
+            !node.seededConsumed &&
+            !protectedSeeds.has(node.seededEvent)
+        );
+        // Prefer overwriting quiet filler seeds; fall back to any
+        // unprotected wild tile if the region is event-dense.
+        let candidates = allCandidates.filter(node => quietSeeds.has(node.seededEvent));
+        if (candidates.length === 0) candidates = allCandidates;
+
+        while (anchors.length < desiredAnchors && candidates.length > 0) {
+            const index =
+                worldHash(
+                    `${state.world.seed}:dungeon-clue:${zone}:${anchors.length}`
+                ) % candidates.length;
+            const node = candidates.splice(index, 1)[0];
+
+            const template =
+                DUNGEON_CLUE_TEMPLATES[
+                    worldHash(
+                        `${state.world.seed}:dungeon-clue-text:${zone}:${node.id}`
+                    ) % DUNGEON_CLUE_TEMPLATES.length
+                ];
+            const direction = dungeonCompassDirection(
+                node,
+                regionMap.nodes[dungeon.entranceNodeId]
+            );
+
+            node.seededEvent = 'dungeon_clue';
+            anchors.push({
+                nodeId: node.id,
+                register: template.register,
+                guidance: template.guidance,
+                entranceDirection: direction,
+                delivered: false
+            });
+            changed = true;
+        }
+        dungeon.clueAnchors = anchors;
+    }
+
+    return changed;
+}
+
 /*
  * Create only the CURRENT zone's known instance. Its finite layout is
  * saved once; worldHash chooses its size without advancing combat RNG.
@@ -1220,10 +1403,15 @@ function ensureKnownInstance(state) {
 
     const zone = state.zone;
     const id = `instance-z${zone}-known`;
+    const dungeon = state.world?.zones?.[zone]?.dungeon || null;
+    const dungeonRevealed =
+        dungeon?.established === true && dungeon.discovered === true;
     const regionMap = state.world?.zones?.[zone]?.regionMap || null;
     const mapAnchorId =
-        regionMap?.knownInstanceNodeId && regionMap.nodes?.[regionMap.knownInstanceNodeId]
-            ? regionMap.knownInstanceNodeId
+        dungeonRevealed &&
+        dungeon.entranceNodeId &&
+        regionMap?.nodes?.[dungeon.entranceNodeId]
+            ? dungeon.entranceNodeId
             : null;
     let changed = false;
 
@@ -1397,42 +1585,27 @@ function ensureKnownInstance(state) {
         changed = true;
     }
 
-    if (!state.places[entranceId]) {
-        state.places[entranceId] = {
-            id: entranceId,
-            label,
-            zone,
-            kind: 'instance_entrance',
-            instanceId: id,
-            visited: false
-        };
-        changed = true;
-    } else if (state.places[entranceId].instanceId !== id) {
-        state.places[entranceId].instanceId = id;
-        state.places[entranceId].label = label;
-        changed = true;
-    }
+    if (mapAnchorId) {
+        if (!state.places[entranceId]) {
+            state.places[entranceId] = {
+                id: entranceId,
+                label,
+                zone,
+                kind: 'instance_entrance',
+                instanceId: id,
+                visited: false
+            };
+            changed = true;
+        } else if (state.places[entranceId].instanceId !== id) {
+            state.places[entranceId].instanceId = id;
+            state.places[entranceId].label = label;
+            changed = true;
+        }
 
-    if (mapAnchorId && regionMap.nodes[mapAnchorId].instanceId !== id) {
-        regionMap.nodes[mapAnchorId].instanceId = id;
-        changed = true;
-    }
-
-    if (!mapAnchorId && !state.routeEdges.some(edge =>
-        (edge.fromId === anchor.locationId &&
-            edge.toId === entranceId) ||
-        (edge.fromId === entranceId &&
-            edge.toId === anchor.locationId)
-    )) {
-        state.routeEdges.push({
-            fromId: anchor.locationId,
-            toId: entranceId,
-            length: 2,
-            kind: 'known_instance_access',
-            fromZone: zone,
-            toZone: zone
-        });
-        changed = true;
+        if (regionMap.nodes[mapAnchorId].instanceId !== id) {
+            regionMap.nodes[mapAnchorId].instanceId = id;
+            changed = true;
+        }
     }
 
     return changed;
@@ -5133,7 +5306,14 @@ function resolveArrivedRumors(stateInput) {
                 let value;
                 let result;
 
-                if (regionMap?.version === 2 && mapNode && mapNode.seededEvent && !mapNode.seededConsumed) {
+                if (
+                    regionMap?.version === 2 &&
+                    mapNode &&
+                    mapNode.seededEvent &&
+                    mapNode.seededEvent !== 'dungeon_clue' &&
+                    !mapNode.seededConsumed
+                ) {
+
                     const seeded = mapNode.seededEvent;
                     mapNode.seededConsumed = true;
 
@@ -6576,11 +6756,17 @@ function resolveTravelStep(test) {
             lead.targetId === targetNode.id
         );
         const arrivalQuests = questsForArrival(state, targetNode.id);
+        const dungeonRecord = state.world?.zones?.[state.zone]?.dungeon;
+        const dungeonPending =
+            dungeonRecord?.established === true &&
+            dungeonRecord.discovered !== true &&
+            dungeonRecord.entranceNodeId === targetNode.id;
         const hasAuthoredAnchor =
             targetNode.kind === 'settlement' ||
             Boolean(targetNode.instanceId) ||
             hasOpenRumor ||
-            arrivalQuests.length > 0;
+            arrivalQuests.length > 0 ||
+            dungeonPending;
 
         const outcome = {
             stepId: test.stepId,
@@ -6644,6 +6830,22 @@ function resolveTravelStep(test) {
                     label: created.label,
                     atEntrance: true
                 };
+            } else if (event === 'dungeon_clue') {
+                const clueRecord = dungeonRecord?.clueAnchors?.find(
+                    entry => entry.nodeId === targetNode.id
+                );
+                if (clueRecord) {
+                    clueRecord.delivered = true;
+                    targetNode.featureNote = 'Dungeon Clue';
+                    outcome.dungeonClue = {
+                        register: clueRecord.register,
+                        guidance: clueRecord.guidance,
+                        entranceDirection: clueRecord.entranceDirection
+                    };
+
+                } else {
+                    event = 'passing_vignette';
+                }
             } else if (event === 'quest_hook') {
                 const issuer = questIssuerSettlement(state);
                 const inquiryId = `overland-${test.stepId}`;
@@ -6780,8 +6982,37 @@ function resolveTravelStep(test) {
             state = completeQuestArrivalGate(state, outcome, arrivalQuest.id);
         }
 
+        /*
+         * Zone dungeon discovery is diegetic: arriving at the entrance
+         * node reveals and pins it. The GM narrates the reveal in this
+         * reply; entering remains a player decision via the Instance tab.
+         */
+        let dungeonJustDiscovered = false;
+        if (
+            dungeonRecord?.established === true &&
+            dungeonRecord.discovered !== true &&
+            dungeonRecord.entranceNodeId === targetNode.id
+        ) {
+            const dungeonInstanceId = `instance-z${state.zone}-known`;
+            dungeonRecord.discovered = true;
+            dungeonRecord.discoveredAtStep = test.stepId;
+            targetNode.instanceId = dungeonInstanceId;
+            targetNode.featureNote = 'Zone Dungeon';
+            ensureKnownInstance(state);
+            dungeonJustDiscovered = true;
+            const dungeonInstance = state.instances?.[dungeonInstanceId];
+            outcome.dungeonDiscovery = {
+                instanceId: dungeonInstanceId,
+                entranceNodeId: targetNode.id,
+                entranceLabel: dungeonInstance?.label || 'the zone dungeon',
+                wingCount: dungeonRecord.wings?.length || 2,
+                bossUnlock: dungeonRecord.bossUnlock || 'wings_cleared'
+            };
+        }
+
         // Auto-enter non-exhausted Known and Quest instances on arrival;
         // Hidden instances always stay outside until the player chooses to enter.
+        // The dungeon entrance does not auto-enter on its discovery step.
         const siteAtNode = targetNode.instanceId
             ? state.instances?.[targetNode.instanceId]
             : null;
@@ -6790,6 +7021,7 @@ function resolveTravelStep(test) {
             siteAtNode.kind !== 'hidden' &&
             siteAtNode.status !== 'exhausted' &&
             !state.activeInstanceId &&
+            !dungeonJustDiscovered &&
             !['active', 'spotted'].includes(state.encounter?.status)
         ) {
             state.activeInstanceId = siteAtNode.id;
@@ -14622,6 +14854,55 @@ async function runStoredMechanic(args) {
             `- ${verb}: ${caseResult.item.name || 'unnamed item'}`
         );
     }
+
+        if (
+            batch &&
+            oneCase?.kind === 'travel' &&
+            caseResult.created &&
+            caseResult.dungeonClue
+        ) {
+            const zoneRecordForClue =
+                nextState.world?.zones?.[nextState.zone];
+            const spineForClue = zoneRecordForClue?.spine;
+            appendAethermoorHandoff(
+                handoffQueue,
+                {
+                    type: 'discovery',
+                    packet: [
+                        'PRIVATE DUNGEON CLUE — do not recite this heading.',
+                        'This region\'s main dungeon is undiscovered. The crew has reached a tile seeded as a clue to its location. Invent the clue yourself and deliver it diegetically in this reply, through whatever natural source fits the scene.',
+                        `Clue register: ${caseResult.dungeonClue.register}. Register guidance: ${caseResult.dungeonClue.guidance}`,
+                        `The clue points ${caseResult.dungeonClue.entranceDirection === 'the settlement itself' ? 'toward the settlement\'s surroundings' : `to the ${caseResult.dungeonClue.entranceDirection}`}. Invent the specific landmark, witness, record, or sign — source it from this region's spine tension, factions, terrain, established locals, or any Pre-Calamity flavor already in play. Do not reuse clue details from previous regions; keep each clue native to this region.`,
+                        'Keep it a lead, not a door: it should tell the crew roughly WHERE to go and give a reason to search there, without handing them a mechanism or a promise of what they will find.',
+                        'The clue is already saved; no tag is needed. When the crew follows it and reaches the indicated area, the engine reveals the dungeon entrance on their arrival there.'
+                    ].join('\n')
+                },
+                revision
+            );
+        }
+
+
+        if (
+            batch &&
+            oneCase?.kind === 'travel' &&
+            caseResult.created &&
+            caseResult.dungeonDiscovery
+        ) {
+            appendAethermoorHandoff(
+                handoffQueue,
+                {
+                    type: 'discovery',
+                    packet: [
+                        'PRIVATE ZONE DUNGEON DISCOVERY — do not recite this heading.',
+                        `The crew has uncovered the entrance to this region's main dungeon (engine instance: ${caseResult.dungeonDiscovery.instanceId}, presented name: ${caseResult.dungeonDiscovery.entranceLabel}).`,
+                        'Narrate the reveal diegetically, following however the crew searched or the clue directed them. Do NOT enter the dungeon, spawn enemies, or grant loot in this reply.',
+                        'The entrance is now pinned on the regional map; entering is the player\'s decision (Instance tab / engine enter command).',
+                        `Inside: ${caseResult.dungeonDiscovery.wingCount} sealed wings, each guarded by an Elite, and a Boss chamber that unlocks once every wing is cleared (${caseResult.dungeonDiscovery.bossUnlock}).`
+                    ].join('\n')
+                },
+                revision
+            );
+        }
 
         if (encounterDiscoveryPacket) {
             appendAethermoorHandoff(

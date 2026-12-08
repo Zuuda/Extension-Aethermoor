@@ -2331,6 +2331,39 @@ export function settlementWorkContextPacket(state, settlement) {
     ].join('\n');
 }
 
+/*
+ * GM proposal rules are injected as standalone context so they appear
+ * on every free-scene reply, not only after a saved result.
+ */
+export function gmProposalContextPacket(state) {
+    const proposals = state?.gmQuestProposals;
+    const suppressed =
+        proposals?.suppressedZones?.[state.zone] === true;
+
+    if (suppressed) {
+        return [
+            'GM QUEST PROPOSALS: DISABLED for this region at the player\'s request.',
+            'Do NOT emit <AETHERMOOR:PROPOSE_QUEST> in this zone. The player may re-enable it in a later region.'
+        ].join('\n');
+    }
+
+    if (proposals?.pending) {
+        return [
+            `GM QUEST PROPOSAL PENDING: your proposal "${proposals.pending.title}" is awaiting the player\'s Accept/Decline decision.`,
+            'Do NOT emit another <AETHERMOOR:PROPOSE_QUEST> until it is decided. Do not pressure the crew toward it in prose; at most, let the fiction breathe naturally.'
+        ].join('\n');
+    }
+
+    return [
+        'GM QUEST PROPOSALS (OPTIONAL, PLAYER-GATED):',
+        '- When an ORGANIC plot the crew is actively investigating or biting on could grow into real tracked work (a conspiracy, a site to raid, a scheme to unravel), you may propose it ONCE inside <plan>:',
+        '  <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="1–3 sentence pitch of the plot and what pursuing it would involve" />',
+        '- kind="local" is an overland/investigation thread; kind="site" signals a hostile location worth raiding. The engine decides the mechanical shape, rewards, and destination — never include those in the tag.',
+        '- RARELY: only for plots the crew has genuinely engaged with, never as a random job pitch, never more than one at a time. The player Accepts or Declines from the extension UI; a declined proposal is dropped silently — do not re-pitch it.',
+        '- Ordinary settlement contracts still come from the engine as usual; this tag is only for organic plots.'
+    ].join('\n');
+}
+
 export function zoneSpineRequestPacket(state, targetZone) {
     const zoneRecord = state.world?.zones?.[targetZone];
     const flavor = zoneRecord?.flavor;

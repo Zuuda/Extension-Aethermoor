@@ -1363,6 +1363,18 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
                 '- **EARLY CHAPTER:** Ground this in the visible regional pressure and first leads. Do NOT reveal the underlying cause or Zone Boss yet.'
             ];
 
+    const dungeonRecord = state?.world?.zones?.[zone]?.dungeon;
+    const dungeonLines =
+        phase === 'finale' && dungeonRecord?.established === true
+            ? [
+                '- **CLIMAX VENUE — THE ZONE DUNGEON:** The regional showdown happens inside this region\'s main dungeon, in its deepest Boss Chamber. The dungeon entrance' +
+                    (dungeonRecord.discovered === true
+                        ? ' is already discovered and pinned on the regional map — travel there and delve.'
+                        : ' is NOT yet discovered. Weave the crew\'s search for it into this chapter\'s approach; the engine seeds diegetic clue tiles in the region that point toward it.'),
+                '- The Boss Chamber stays sealed until every wing Elite is defeated. Portray the wings and their guardians as escalating stages of the regional crisis, dressed from the spine\'s forces and tension.'
+            ]
+            : [];
+
     const deliveryLines = [
         ...(offeredInField
             ? [
@@ -1403,6 +1415,7 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
             : []),
         ...secretLines,
         ...deliveryLines,
+        ...dungeonLines,
         ...(quest.inTown === true
             ? ['- **Location Scope:** Takes place inside the settlement (no overland travel required).']
             : quest.contractType === 'site' || quest.contractType === 'msq_climax'

@@ -1323,7 +1323,7 @@ function ensureZoneDungeon(state, zone = state.zone) {
         changed = true;
     }
 
-    const desiredAnchors = 2;
+    const desiredAnchors = dungeon.urgency === true ? 3 : 2;
     if (anchors.length < desiredAnchors) {
         const busy = new Set([
             dungeon.entranceNodeId,
@@ -11432,6 +11432,53 @@ function msqChapterThreshold(nextChapter, totalChapters) {
     return Number((0.1 + ratio * 0.65).toFixed(2));
 }
 
+/*
+ * The MSQ climax does not spawn its own boss encounter at a map tile.
+ * It claims the zone dungeon's Boss chamber: the room's threat is bound
+ * to the quest as a quest-terminal, the quest's destination becomes the
+ * dungeon entrance node, and (if the dungeon is still undiscovered) an
+ * urgency flag seeds a third clue tile so finding the dungeon becomes
+ * part of the climax chapter itself. Existing linked-combat plumbing
+ * (room quest-terminal spawn, gate completion, payout) is reused as-is.
+ */
+function linkClimaxToZoneDungeon(state, quest) {
+    const zone = quest.msq?.zone ?? quest.seed?.zone ?? state.zone;
+    const zoneRecord = state.world?.zones?.[zone];
+    const dungeon = zoneRecord?.dungeon;
+    if (dungeon?.established !== true) return null;
+
+    const dungeonInstance =
+        state.instances?.[`instance-z${zone}-known`] || null;
+    const bossRoom = Object.values(dungeonInstance?.rooms || {}).find(
+        room => room.id === 'boss_chamber'
+    );
+
+    if (bossRoom?.threat) {
+        bossRoom.threat.questId = quest.id;
+        bossRoom.threat.targetId = quest.targetId;
+        quest.instanceId = dungeonInstance.id;
+        quest.usesQuestInstance = false;
+        quest.destinationId = dungeon.entranceNodeId;
+
+        const lead = state.leads?.[`quest-lead-${quest.id}`];
+        if (lead) {
+            lead.targetId = dungeon.entranceNodeId;
+            const entranceLabel = regionNodeDisplayLabel(
+                state,
+                zoneRecord.regionMap,
+                dungeon.entranceNodeId
+            );
+            lead.label = `${quest.title}: ${entranceLabel}`;
+        }
+    }
+
+    if (dungeon.discovered !== true) {
+        dungeon.urgency = true;
+    }
+
+    return quest.instanceId || null;
+}
+
 function ensureZoneMsqRecord(state, zone = state.zone) {
     const zoneRecord = state.world?.zones?.[zone];
     const spine = zoneRecord?.spine;
@@ -11673,6 +11720,9 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     }
 
     registerQuestDestination(state, quest);
+    if (isClimax) {
+        linkClimaxToZoneDungeon(state, quest);
+    }
     saveQuestToJournal(state, quest);
 
     prepareRetrievalQuestDiscovery(quest);

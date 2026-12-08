@@ -14935,84 +14935,7 @@ async function runStoredMechanic(args) {
                 : null;
 
         const discoveryPacket =
-        : batch &&
-        oneCase?.kind === 'instance' &&
-        oneCase.action === 'open_chest' &&
-        caseResult.created
-            ? [
-                instanceChestNarrationPacket(caseResult),
-                ...(caseResult.loot?.bossHaul
-                    ? [
-                        `BOSS VAULT HAUL: an additional ${caseResult.loot.bossHaul.silver} silver spills from the boss cache (already added to the purse).`,
-                        'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy):',
-                        acquiredItemsCardHtml([
-                            { kind: 'silver', silver: caseResult.loot.bossHaul.silver }
-                        ])
-                    ]
-                    : [])
-            ].join('\n\n')
-
-            : batch &&
-              oneCase?.kind === 'instance' &&
-              ['enter', 'move', 'exit'].includes(oneCase.action) &&
-              caseResult.created
-                ? instanceNarrationPacket(caseResult)
-
-        : batch &&
-        oneCase?.kind === 'shadows' &&
-        oneCase.action === 'bind_imprints' &&
-        Array.isArray(caseResult.bound) &&
-        caseResult.bound.length > 0
-        ? shadowBindNarrationPacket(caseResult)
-
-        : batch &&
-        oneCase?.kind === 'consumable' &&
-        oneCase.action === 'use' &&
-        caseResult.recipient
-        ? inventoryActionNarrationPacket(caseResult, 'use')
-
-            : batch &&
-              oneCase?.kind === 'inn' &&
-              caseResult.restRecovery
-                ? innRestNarrationPacket(caseResult)
-
-        : batch &&
-        oneCase?.kind === 'trade' &&
-        ['settle', 'settle_all'].includes(oneCase.action) &&
-        Array.isArray(caseResult.settlements) &&
-        caseResult.settlements.length > 0
-        ? tradeSettleNarrationPacket(caseResult)
-
-        : questDeliveryPacket
-                ? questDeliveryPacket
-
-            : questActionPacket
-                ? questActionPacket
-
-            : batch &&
-              oneCase?.kind === 'quest_event' &&
-              caseResult.created &&
-              caseResult.deferred !== true
-                ? questDiscoveryNarrationPacket(
-                    caseResult,
-                    caseResult.quest ||
-                        findQuestByDiscoveryId(
-                            nextState,
-                            oneCase.questItemId
-                        )
-                )
-
-            : batch &&
-              oneCase?.kind === 'avoid' &&
-              caseResult.created
-                ? avoidEncounterNarrationPacket(nextEncounter)
-
-            : batch &&
-              oneCase?.kind === 'investigate_sign' &&
-              caseResult.created
-                ? trailSignInvestigationNarrationPacket(caseResult)
-
-            : (
+            (
                 caseResult.journey ||
                 (
                     batch &&
@@ -15051,7 +14974,84 @@ async function runStoredMechanic(args) {
                         .join('\n\n') || null;
                 })()
 
-            : null;
+            : batch &&
+              oneCase?.kind === 'instance' &&
+              oneCase.action === 'open_chest' &&
+              caseResult.created
+                ? [
+                    instanceChestNarrationPacket(caseResult),
+                    ...(caseResult.loot?.bossHaul
+                        ? [
+                            `BOSS VAULT HAUL: an additional ${caseResult.loot.bossHaul.silver} silver spills from the boss cache (already added to the purse).`,
+                            'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy):',
+                            acquiredItemsCardHtml([
+                                { kind: 'silver', silver: caseResult.loot.bossHaul.silver }
+                            ])
+                        ]
+                        : [])
+                ].join('\n\n')
+
+                : batch &&
+                  oneCase?.kind === 'instance' &&
+                  ['enter', 'move', 'exit'].includes(oneCase.action) &&
+                  caseResult.created
+                    ? instanceNarrationPacket(caseResult)
+
+                : batch &&
+                  oneCase?.kind === 'shadows' &&
+                  oneCase.action === 'bind_imprints' &&
+                  Array.isArray(caseResult.bound) &&
+                  caseResult.bound.length > 0
+                    ? shadowBindNarrationPacket(caseResult)
+
+                : batch &&
+                  oneCase?.kind === 'consumable' &&
+                  oneCase.action === 'use' &&
+                  caseResult.recipient
+                    ? inventoryActionNarrationPacket(caseResult, 'use')
+
+                    : batch &&
+                      oneCase?.kind === 'inn' &&
+                      caseResult.restRecovery
+                        ? innRestNarrationPacket(caseResult)
+
+                : batch &&
+                  oneCase?.kind === 'trade' &&
+                  ['settle', 'settle_all'].includes(oneCase.action) &&
+                  Array.isArray(caseResult.settlements) &&
+                  caseResult.settlements.length > 0
+                    ? tradeSettleNarrationPacket(caseResult)
+
+                : questDeliveryPacket
+                        ? questDeliveryPacket
+
+                    : questActionPacket
+                        ? questActionPacket
+
+                    : batch &&
+                      oneCase?.kind === 'quest_event' &&
+                      caseResult.created &&
+                      caseResult.deferred !== true
+                        ? questDiscoveryNarrationPacket(
+                            caseResult,
+                            caseResult.quest ||
+                                findQuestByDiscoveryId(
+                                    nextState,
+                                    oneCase.questItemId
+                                )
+                        )
+
+                    : batch &&
+                      oneCase?.kind === 'avoid' &&
+                      caseResult.created
+                        ? avoidEncounterNarrationPacket(nextEncounter)
+
+                    : batch &&
+                      oneCase?.kind === 'investigate_sign' &&
+                      caseResult.created
+                        ? trailSignInvestigationNarrationPacket(caseResult)
+
+                : null;
 
         /*
          * Only the latest report for this encounter should reach the

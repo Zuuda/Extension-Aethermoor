@@ -7784,6 +7784,15 @@ function eligibleQuestScenarios(_state, archetype, _zone, _rank, channel = 'over
     return [...(archetype.scenarios || [])];
 }
 
+/*
+ * Zone-loop trim: with dungeons delivering the combat content, overland
+ * quest hooks no longer spawn generic pack-clearing contracts. The
+ * overland channel keeps only archetypes that genuinely need a
+ * destination out in the wilds; social/settlement and pack-drop channels
+ * are untouched for now.
+ */
+const OVERLAND_CHANNEL_ARCHETYPES = new Set(['missing_person']);
+
 function eligibleQuestArchetypes(state, zone, channel = 'overland') {
     return QUEST_ARCHETYPES
         .map(archetype => ({
@@ -7796,7 +7805,11 @@ function eligibleQuestArchetypes(state, zone, channel = 'overland') {
                 channel
             )
         }))
-        .filter(entry => entry.scenarios.length > 0);
+        .filter(entry => entry.scenarios.length > 0)
+        .filter(entry =>
+            channel !== 'overland' ||
+            OVERLAND_CHANNEL_ARCHETYPES.has(entry.archetype.id)
+        );
 }
 
 function buildQuestFacts(
@@ -11479,6 +11492,169 @@ function linkClimaxToZoneDungeon(state, quest) {
     return quest.instanceId || null;
 }
 
+/*
+ * GM quest proposals. The narrator may propose an organic plot as a
+ * quest via <AETHERMOOR:PROPOSE_QUEST> — fiction only (title, pitch,
+ * kind). The engine owns everything mechanical: it stores the proposal
+ * for player review, and on acceptance builds the quest through the
+ * normal resolveQuestSeed path (engine-rolled archetype, payout,
+ * destination pinning), substituting only the GM's pitch as the quest's
+ * dressing. One pending proposal at a time, per-zone suppression, and
+ * proposals are only valid in free scenes.
+ */
+function sanitizeProposalText(value, maxLen) {
+    return String(value ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, maxLen);
+}
+
+function resolveGmQuestProposal(test) {
+    assert(
+        test.state && typeof test.state === 'object',
+        'GM quest proposal requires saved state'
+    );
+    assert(
+        ['propose', 'accept', 'decline', 'suppress'].includes(test.action),
+        `Unsupported GM proposal action: ${test.action}`
+    );
+
+    const state = clone(test.state);
+    state.gmQuestProposals ||= { pending: null, suppressedZones: {} };
+    ensureQuestJournal(state);
+
+    if (test.action === 'suppress') {
+        state.gmQuestProposals.pending = null;
+        if (state.gmQuestProposals.suppressedZones[state.zone] !== true) {
+            state.gmQuestProposals.suppressedZones[state.zone] = true;
+        }
+        return {
+            ok: true,
+            action: 'suppress',
+            zone: state.zone,
+            state
+        };
+    }
+
+    if (test.action === 'decline') {
+        assert(
+            state.gmQuestProposals.pending,
+            'There is no pending GM proposal to decline'
+        );
+        state.gmQuestProposals.pending = null;
+        return {
+            ok: true,
+            action: 'decline',
+            state
+        };
+    }
+
+    if (test.action === 'accept') {
+        const pending = state.gmQuestProposals.pending;
+        assert(pending, 'There is no pending GM proposal to accept');
+        assert(
+            pending.zone === state.zone,
+            'The pending GM proposal belongs to another zone'
+        );
+        assert(
+            !['active', 'spotted'].includes(state.encounter?.status) &&
+            !state.currentJourney &&
+            !state.activeInstanceId,
+            'Resolve travel or combat before accepting the proposal'
+        );
+
+        // Synthetic locked trigger: reuses the full quest assembly path
+        // (archetype roll, V2 structure, payout, destination pinning).
+        const inquiryId = `gm-${pending.id}`;
+        state.inquiries ||= {};
+        state.inquiries[`rumor:${inquiryId}`] = {
+            id: inquiryId,
+            type: 'rumor',
+            zone: state.zone,
+            roll: 1,
+            result: 'genuine_unclaimed_quest_or_dungeon_hook',
+            lootSeed: null,
+            questSeed: {
+                source: 'social',
+                roll: 1,
+                result: 'genuine_unclaimed_quest_or_dungeon_hook'
+            },
+            questSeedConsumed: false
+        };
+
+        const issuer = questIssuerSettlement(state);
+        const offered = resolveQuestSeed({
+            state,
+            inquiryId,
+            zone: state.zone,
+            settlementId: issuer.id
+        });
+
+        if (typeof pending.pitch === 'string' && pending.pitch.length >= 10) {
+            offered.quest.pitch = pending.pitch;
+        }
+
+        state.gmQuestProposals.pending = null;
+
+        return {
+            ok: true,
+            action: 'accept',
+            quest: clone(offered.quest),
+            state: offered.state
+        };
+    }
+
+    // action === 'propose'
+    assert(
+        !['active', 'spotted'].includes(state.encounter?.status) &&
+        !state.currentJourney &&
+        !state.activeInstanceId,
+        'GM quest proposals are only valid in a free scene'
+    );
+    assert(
+        state.gmQuestProposals.suppressedZones[state.zone] !== true,
+        'GM quest proposals are suppressed for this zone'
+    );
+    assert(
+        !state.gmQuestProposals.pending,
+        'A GM proposal is already awaiting the player\'s decision'
+    );
+
+    const title = sanitizeProposalText(test.title, 80);
+    const pitch = sanitizeProposalText(test.pitch, 300);
+    const kind = ['local', 'site'].includes(test.questKind)
+        ? test.questKind
+        : 'local';
+
+    assert(
+        title.length >= 3,
+        'GM quest proposal needs a title (3+ characters)'
+    );
+    assert(
+        pitch.length >= 10,
+        'GM quest proposal needs a pitch (10+ characters)'
+    );
+
+    const proposal = {
+        id: `${state.zone}-${worldHash(`${title}:${pitch}`).toString(36)}`,
+        zone: state.zone,
+        questKind: kind,
+        title,
+        pitch,
+        createdAtStep: test.proposalStepId || null
+    };
+    state.gmQuestProposals.pending = proposal;
+
+    return {
+        ok: true,
+        action: 'propose',
+        proposal: clone(proposal),
+        state
+    };
+}
+
 function ensureZoneMsqRecord(state, zone = state.zone) {
     const zoneRecord = state.world?.zones?.[zone];
     const spine = zoneRecord?.spine;
@@ -13820,9 +13996,13 @@ function resolveBatch(args) {
                     };
                     break;
                 }
+                case 'gm_proposal':
+                    result = resolveGmQuestProposal(test);
+                    break;
                 case 'journey':
                     result = resolveJourneyAction(test);
                     break;
+
                 case 'engage': {
                     const state = clone(test.state);
                     assert(state.encounter?.status === 'spotted', 'There is no spotted encounter to engage');
@@ -15758,6 +15938,23 @@ function extractAethermoorQuestEvents(text) {
             });
         }
 
+                const proposalPattern =
+            /<AETHERMOOR:PROPOSE_QUEST\b([^>]*?)\/?>/g;
+
+        for (const match of plan[1].matchAll(proposalPattern)) {
+            const attrs = match[1] || '';
+            const kindMatch = attrs.match(/\bkind=["']?(local|site)["']?/i);
+            const titleMatch = attrs.match(/\btitle=["']([^"'>\r\n]{3,80})["']/i);
+            const pitchMatch = attrs.match(/\bpitch=["']([^"'>\r\n]{10,300})["']/i);
+            if (!titleMatch || !pitchMatch) continue;
+            events.push({
+                event: 'gm_proposal',
+                questKind: kindMatch ? kindMatch[1].toLowerCase() : 'local',
+                title: titleMatch[1],
+                pitch: pitchMatch[1]
+            });
+        }
+
         const spineLogPattern =
             /<AETHERMOOR:SPINE_LOG>([\s\S]*?)<\/AETHERMOOR:SPINE_LOG>/g;
 
@@ -15960,6 +16157,29 @@ async function processAethermoorAssistantEvents(data) {
                         'Aethermoor'
                     );
                 }
+
+                        } else if (event.event === 'gm_proposal') {
+                const proposalId = socialWorkIdForAssistantMessage(message);
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_gm_quest_proposal',
+                        kind: 'gm_proposal',
+                        action: 'propose',
+                        questKind: event.questKind,
+                        title: event.title,
+                        pitch: event.pitch,
+                        ...(proposalId
+                            ? { proposalStepId: proposalId }
+                            : {})
+                    }]
+                });
+                if (result?.results?.[0]?.result?.created !== false) {
+                    globalThis.toastr?.info(
+                        `GM proposed a quest: ${event.title} — awaiting your decision (Quests tab).`,
+                        'Aethermoor'
+                    );
+                }
+     
         } else if (event.event === 'subplot') {
             result = await runStoredMechanic({
                 cases: [{

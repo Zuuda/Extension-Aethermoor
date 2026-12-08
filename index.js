@@ -12195,32 +12195,61 @@ function resolveStockNames(test) {
     }
 
     assert(
-        names && typeof names === 'object' &&
-        !Array.isArray(names) &&
-        Object.keys(names).length === expected.size &&
-        Object.keys(names).every(key => expected.has(key)),
-        'Naming reply must contain exactly the missing stock keys'
+        names && typeof names === 'object' && !Array.isArray(names),
+        'Naming reply must be a JSON object of key: name pairs'
     );
+
+    /*
+     * Lenient key matching. The narrator reproduces keys from the request
+     * template, which invites small drift: dropped ':standard' suffixes on
+     * null-variant gear, casing/whitespace changes, stray extra keys.
+     * Demanding byte-perfect reproduction fails entire batches; match
+     * leniently instead, save every valid name, and let the existing
+     * missing-keys check re-request only whatever is still missing on a
+     * later turn. Unknown keys are ignored, never fatal.
+     */
+    const canonicalKey = key => String(key)
+        .trim()
+        .toLowerCase()
+        .replace(/:standard$/, '');
+
+    const expectedByCanonical = new Map(
+        [...expected].map(key => [canonicalKey(key), key])
+    );
+
+    const invalidName = value =>
+        typeof value !== 'string' ||
+        value.trim().length < 3 ||
+        value.trim().length > 60 ||
+        /[<>\r\n]/.test(value) ||
+        /\b(?:hp|stat|tier|price)\b/i.test(value) ||
+        /\d/.test(value);
+
+    const applied = {};
+    const rejected = [];
+
     for (const [key, value] of Object.entries(names)) {
-        assert(
-            typeof value === 'string' &&
-            value.trim().length >= 3 &&
-            value.trim().length <= 60 &&
-            !/[<>\r\n]/.test(value) &&
-            !/\b(?:hp|stat|tier|price)\b/i.test(value) &&
-            !/\d/.test(value),
-            `Invalid cosmetic stock name for ${key}`
+        const expectedKey = expectedByCanonical.get(canonicalKey(key));
+        if (!expectedKey) continue;
+        if (invalidName(value)) {
+            rejected.push(expectedKey);
+            continue;
+        }
+        applied[expectedKey] = value.trim();
+    }
+
+    if (Object.keys(applied).length === 0) {
+        throw new Error(
+            'Naming reply matched none of the requested stock keys' +
+                (rejected.length
+                    ? ` (rejected invalid names for: ${rejected.join(', ')})`
+                    : '; re-emit the tag using the exact keys from the request template')
         );
     }
 
     state.cosmeticStockNames[targetZone] = {
         ...saved,
-        ...Object.fromEntries(
-            Object.entries(names).map(([key, value]) => [
-                key,
-                value.trim()
-            ])
-        )
+        ...applied
     };
 
     const zoneRecord = state.world?.zones?.[targetZone];
@@ -12228,8 +12257,8 @@ function resolveStockNames(test) {
         ? state.world?.settlements?.[zoneRecord.primarySettlementId]
         : null;
 
-    if (zoneRecord && typeof names['world:region_name'] === 'string') {
-        zoneRecord.name = names['world:region_name'].trim();
+    if (zoneRecord && typeof applied['world:region_name'] === 'string') {
+        zoneRecord.name = applied['world:region_name'];
         zoneRecord.nameSource = 'established';
 
         const flavorId = zoneRecord.flavor?.id;
@@ -12239,8 +12268,8 @@ function resolveStockNames(test) {
         }
     }
 
-    if (settlement && typeof names['world:settlement_name'] === 'string') {
-        settlement.label = names['world:settlement_name'].trim();
+    if (settlement && typeof applied['world:settlement_name'] === 'string') {
+        settlement.label = applied['world:settlement_name'];
         settlement.nameEstablished = true;
 
         if (state.places?.[settlement.locationId]) {
@@ -12251,8 +12280,8 @@ function resolveStockNames(test) {
         }
     }
 
-    if (typeof names['world:known_instance_name'] === 'string') {
-        const instanceName = names['world:known_instance_name'].trim();
+    if (typeof applied['world:known_instance_name'] === 'string') {
+        const instanceName = applied['world:known_instance_name'];
         const knownInstance = state.instances?.[`instance-z${targetZone}-known`];
 
         if (knownInstance && knownInstance.presentation?.established !== true) {
@@ -12272,12 +12301,12 @@ function resolveStockNames(test) {
             const slot = index + 1;
             const regionKey = `onward:${slot}:region`;
             const settlementKey = `onward:${slot}:settlement`;
-            if (typeof names[regionKey] === 'string') {
-                option.regionName = names[regionKey].trim();
+            if (typeof applied[regionKey] === 'string') {
+                option.regionName = applied[regionKey];
                 updatedOnward = true;
             }
-            if (typeof names[settlementKey] === 'string') {
-                option.settlementName = names[settlementKey].trim();
+            if (typeof applied[settlementKey] === 'string') {
+                option.settlementName = applied[settlementKey];
                 updatedOnward = true;
             }
         });

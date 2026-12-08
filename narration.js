@@ -2428,13 +2428,19 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
         ...(blueprint
             ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
             : []),
-        'In this reply, return one JSON object containing ' +
-            'exactly these keys and fictional item names:',
+        'In this reply, fill in the JSON template below. Copy every key ' +
+            'EXACTLY as written, including any ":standard", ":vitality", ' +
+            '":luck", or ":bulwark" ending, and replace only the placeholder ' +
+            'values with fictional item names:',
         ...missingNamingEntries.map(entry =>
             `- ${entry.key}: ${entry.description}`
         ),
-        'Put it inside this exact form in <plan>:',
-        `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>{"key":"cosmetic name"}</AETHERMOOR:STOCK_NAMES>`,
+        'Put it inside this exact form in <plan>, preserving every key:',
+        `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>${JSON.stringify(
+            Object.fromEntries(
+                missingNamingEntries.map(entry => [entry.key, 'cosmetic name'])
+            )
+        )}</AETHERMOOR:STOCK_NAMES>`,
         'Replace the example JSON with ALL requested ' +
             'keys. Use the keys exactly. Give each item ' +
             'a distinct, evocative, locally grounded name ' +

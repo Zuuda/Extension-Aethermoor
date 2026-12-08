@@ -96,6 +96,7 @@ import {
     combatRecapPrompt,
     onwardRoadsContextPacket,
     settlementWorkContextPacket,
+    gmProposalContextPacket,
     zoneSpineBlueprint,
     zoneSpineRequestPacket,
     stockNamingRequestPacket
@@ -17150,7 +17151,21 @@ globalThis.aethermoorMechanicsInterceptor =
                     '<plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> or ' +
                     '<AETHERMOOR:REQUEST_ENCOUNTER type="elite">. The extension rolls the foes and leaves them spotted, not engaged.'
             });
+                    if (
+            contextState &&
+            !contextState.currentJourney &&
+            !contextState.activeInstanceId &&
+            !['active', 'spotted'].includes(
+                contextState.encounter?.status
+            )
+        ) {
+            entries.push({
+                id: `gm-proposal-context-${contextState.zone}`,
+                type: 'gm_proposal_context',
+                packet: gmProposalContextPacket(contextState)
+            });
         }
+  }
 
         if (contextState && contextState.encounter?.status !== 'active') {
             const savedUserPosition = lastUserIndex >= 0

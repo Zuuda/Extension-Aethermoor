@@ -5686,15 +5686,6 @@ function ensureInstanceRoomEncounter(state, instance, room) {
             encounterId: roomEncounterId
         });
 
-            state,
-            zone: instance.zone,
-            encounterType: threat.type === 'boss' ? 'elite' : threat.type,
-            bracket: threat.bracket,
-            composition: threat.composition,
-            tactic: threat.tactic,
-            encounterId: roomEncounterId
-        });
-
     state.rngState = spawned.state.rngState;
     state.encounter = spawned.encounter;
     if (linkActiveQuest) {

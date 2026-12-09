@@ -17504,7 +17504,8 @@ globalThis.aethermoorMechanicsInterceptor =
                     packet: zoneSpineRequestPacket(
                         contextState,
                         contextState.zone
-                    )
+                    ) +
+                        '\nDELIVERY RULE: The spine exists ONLY inside the tag. Do NOT introduce creatures, tracks, danger, or threat signs into this reply\'s prose — the region\'s trouble stays background tension until the engine spawns something.'
                 });
             }
         }
@@ -17546,7 +17547,8 @@ globalThis.aethermoorMechanicsInterceptor =
                 entries.push({
                     id: `zone-spine-request-${prewarmZone}`,
                     type: 'zone_spine_request',
-                    packet: zoneSpineRequestPacket(contextState, prewarmZone)
+                    packet: zoneSpineRequestPacket(contextState, prewarmZone) +
+                        '\nDELIVERY RULE: The spine exists ONLY inside the tag. Do NOT introduce creatures, tracks, danger, or threat signs into this reply\'s prose — the region\'s trouble stays background tension until the engine spawns something.'
                 });
             } else {
                 const nextNamingEntries =

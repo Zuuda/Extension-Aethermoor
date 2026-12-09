@@ -87,6 +87,7 @@ import {
     inventoryActionNarrationPacket,
     innRestNarrationPacket,
     questDiscoveryContextPacket,
+    questDiscoveryReminderPacket,
     questTerminalNarrationPacket,
     questDiscoveryNarrationPacket,
     questDeliveryNarrationPacket,
@@ -17025,16 +17026,23 @@ globalThis.aethermoorMechanicsInterceptor =
                 if (
                     contextState.currentLocationId === quest.destinationId
                 ) {
-                    const packet = questDiscoveryContextPacket(
-                        quest,
-                        contextState
-                    );
+                    const step = quest.currentGate?.step || 1;
+                    const briefKey = `${quest.id}:${step}`;
+                    const briefedAt = contextState.questBriefedGates?.[briefKey];
+                    const alreadyBriefed =
+                        Number.isInteger(briefedAt) &&
+                        lastUserIndex >= 0 &&
+                        briefedAt < lastUserIndex;
+
+                    const packet = alreadyBriefed
+                        ? questDiscoveryReminderPacket(quest)
+                        : questDiscoveryContextPacket(quest, contextState);
 
                     if (packet) {
                         entries.push({
-                            id:
-                                `scene-context-${quest.id}-` +
-                                `${quest.currentGate?.step || 1}`,
+                            id: alreadyBriefed
+                                ? `scene-reminder-${quest.id}-${step}`
+                                : `scene-context-${quest.id}-${step}`,
                             type: 'quest_context',
                             packet
                         });
@@ -17251,23 +17259,14 @@ globalThis.aethermoorMechanicsInterceptor =
                     'the crew avoids costs nothing; a narrated kill bypasses the engine.'
             });
 
-        if (
-            contextState &&
-            !contextState.currentJourney &&
-            !contextState.activeInstanceId &&
-            !['active', 'spotted'].includes(
-                contextState.encounter?.status
-            )
-        ) {
             entries.push({
                 id: `gm-proposal-context-${contextState.zone}`,
                 type: 'gm_proposal_context',
                 packet: gmProposalContextPacket(contextState)
             });
         }
-  }
 
-        if (contextState && contextState.encounter?.status !== 'active') {
+        if (freeZoneSettlement(contextState)) {
             const savedUserPosition = lastUserIndex >= 0
                 ? chat.slice(0, lastUserIndex).filter(item => item?.is_system !== true).length
                 : chat.filter(item => item?.is_system !== true).length;
@@ -17291,7 +17290,6 @@ globalThis.aethermoorMechanicsInterceptor =
                 ].join('\n')
             });
         }
-
  
         /*
          * Supply the interaction rule on ordinary settlement replies,
@@ -17669,6 +17667,13 @@ async function consumeAethermoorHandoff(injected) {
             }
             if (id === 'curio-briefing-visit' && stored.state) {
                 stored.state.curioBriefedForVisit = true;
+            }
+            const questCtxMatch = /^scene-context-(.+)-(\d+)$/.exec(id);
+            if (questCtxMatch && stored.state && Number.isInteger(injected.userIndex)) {
+                stored.state.questBriefedGates ||= {};
+                stored.state.questBriefedGates[
+                    `${questCtxMatch[1]}:${questCtxMatch[2]}`
+                ] = injected.userIndex;
             }
         }
 

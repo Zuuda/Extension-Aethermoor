@@ -15536,7 +15536,7 @@ function equippedKitLine(state) {
             .map(item => item.name || 'unnamed gear');
         return names.length > 0 ? names.join(', ') : 'nothing equipped';
     };
-    return `**Equipped Kit:** Tansy: ${fmtOwner('tansy')} | Q'tik: ${fmtOwner('qtik')}`;
+    return `- **Equipped Kit:** Tansy: ${fmtOwner('tansy')} | Q'tik: ${fmtOwner('qtik')}`;
 }
 
 function crewLocationStatusLine(state) {
@@ -15564,7 +15564,7 @@ function crewLocationStatusLine(state) {
         entry => entry.locationId === locId && entry.zone === state.zone
     );
     if (settlement) {
-        return `**Location:** ${settlement.label} (settlement, ${regionName}).`;
+        return `- **Location:** ${settlement.label} (settlement, ${regionName}).`;
     }
 
     const regionMap = zoneRecord?.regionMap;
@@ -15701,9 +15701,8 @@ function composeAethermoorMemo(entries, state = null) {
     const nameRows = state ? dealNameLedger(state, NAME_LEDGER_ROWS) : [];
     const nameKitLines = nameRows.length > 0
         ? [
-            '**NAME LEDGER (emergency supply — use ONLY if a character must be named):**',
+            '- **NAME LEDGER:** Use ONLY if a character must be named (do not invent NPC names, always fish from the NAME LEDGER):',
             ...nameRows.map((row, index) => `${index + 1}. ${row.masc} (fem: ${row.fem})`),
-            'If you invent a name yourself (acceptable when the fiction demands one), it must not be a name already established in this chat, and pin it with <AETHERMOOR:NPC name="..." role="...">one line of characterization</AETHERMOOR:NPC> so it is remembered.'
         ]
         : [];
 
@@ -15715,7 +15714,7 @@ function composeAethermoorMemo(entries, state = null) {
         ...(hasWorkEvent
             ? []
             : [
-                '**NO QUESTS OR PAID WORK THIS REPLY** — do NOT have any NPC offer, mention, or hint at a job, contract, bounty, errand, or silver-for-task (solicited or unsolicited). Applies everywhere: settlements, wilds, instances, meals, conversations.'
+                '- **NO QUESTS OR PAID WORK THIS REPLY:** There are no quests or contracts available from an NPC, even if asked about, nor should an NPC mention that they might know someone who does (solicited or unsolicited). This is presented as per the NPC's social seed.'
             ])
     ];
 
@@ -15738,7 +15737,7 @@ function composeAethermoorMemo(entries, state = null) {
             ...(hasCombat
                 ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood (only 0 shatters it and downs her)."]
                 : []),
-            `**Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
+            `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
         ].join('\n'));
     }
 
@@ -17258,19 +17257,8 @@ globalThis.aethermoorMechanicsInterceptor =
                 id: 'narrative-encounter-request-context',
                 type: 'narrative_encounter_request',
                 packet:
-                    'COMBAT ROUTING RULE (applies to every scene, including quest obstacles): ' +
-                    'Any fight resolved to incapacity or death — creatures defending a site, ' +
-                    'beasts blocking a task, a negotiation turning violent — is a REAL ' +
-                    'encounter and MUST go through the extension. Do not narrate kills yourself, ' +
-                    'even when the target is an authored quest obstacle. Before hostilities start, ' +
-                    'emit inside <plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> ' +
-                    '(a coordinated group of 3–5 foes) or <AETHERMOOR:REQUEST_ENCOUNTER type="elite"> ' +
-                    '(ONE significant foe — use this for a single boss animal, champion, or ' +
-                    'lone monstrosity). The extension rolls stats and leaves them SPOTTED, not engaged; ' +
-                    'dress the roster to fit the scene. Only fully non-violent resolutions ' +
-                    '(luring, distracting, sneaking past, trapping without a fight) stay narrative. ' +
-                    'When unsure whether something is a fight, use the tag — a spotted encounter ' +
-                    'the crew avoids costs nothing; a narrated kill bypasses the engine.'
+                    '- **COMBAT ROUTING RULE:**' +
+                    'Any fight about to start — the protagonists announcing they will fight, or creatures defending a site, beasts blocking a task, a negotiation turning violent — is handed to the extension to be resolved there. Before hostilities start, emit inside <plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> (a coordinated group of 3–5 foes) or <AETHERMOOR:REQUEST_ENCOUNTER type="elite"> (for a single significant foe — use this for a single boss animal, champion, or lone monstrosity). The extension rolls stats and leaves them SPOTTED, not engaged; dress the roster to fit the scene. Only fully non-violent resolutions (luring, distracting, sneaking past, trapping without a fight) stay narrative. Otherwise do not roleplay fights or narrate kills yourself, even when the target is an authored quest obstacle.'
             });
 
             entries.push({
@@ -17291,16 +17279,16 @@ globalThis.aethermoorMechanicsInterceptor =
                 id: 'npc-introduction-context',
                 type: 'npc_introduction_context',
                 packet: [
-                    'Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
+                    '- Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
                     ...profiles.map((profile, index) =>
                         `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
                         (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
                     ),
-                    'Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
-                    'If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
-                    '  CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
-                    `  - Player Seed: Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
-                    'Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
+                    '- Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
+                    '- If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
+                    ' - CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
+                    ` - Player Seed: Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
+                    ' - Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
                 ].join('\n')
             });
         }
@@ -17360,7 +17348,7 @@ globalThis.aethermoorMechanicsInterceptor =
                                 ...castLines
                             ]
                             : [
-                                'CAST PINNING: When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
+                                '- **CAST PINNING:** When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
                             ])
                     ].filter(Boolean).join('\n\n'),
                     ...(pendingWork
@@ -17378,7 +17366,7 @@ globalThis.aethermoorMechanicsInterceptor =
                     id: `civilian-expense-context-${settlement.id}`,
                     type: 'civilian_expense',
                     packet:
-                        'Civilian Silver Standard: Silver (s) is the only coin (1s minimum; never coppers or decimals). ' +
+                        '- **Civilian Silver Standard:** Silver (s) is the only coin (1s minimum; never coppers or decimals). ' +
                         'Small inns run a Daily Kitchen (what is cooking on the hearth today, bread & house drink included; richer inns/towns can offer pricier cuts if asked). ' +
                         'Benchmarks: 1s per breakfast/stew portion, 2s per plate of tonight\'s house supper (3s per plate for a prime roast/upscale specialty), 1s bundled for table extras (olives, dessert, extra drinks), 2s hot bath; multiply per plate ordered (beds 1s/2s/5s via UI). ' +
                         'ONLY when the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or Inn beds), ' +

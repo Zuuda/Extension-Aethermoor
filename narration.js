@@ -708,21 +708,21 @@ export function instanceChestNarrationPacket(result) {
     const trinketLines = result.loot?.trinket
         ? [
             `Found (Keystone Trinket): ${result.loot.trinket.name} (${result.loot.trinket.rarity}, ` +
-                `Stat ${result.loot.trinket.rawStat} · ${result.loot.trinket.trinket?.summary || ''}) — placed in Bag Reserves, NOT equipped.`,
+                `Stat ${result.loot.trinket.rawStat} · ${result.loot.trinket.trinket?.summary || ''}) — in Bag Reserves, NOT equipped.`,
             'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
             acquiredItemsCardHtml([{ kind: 'gear', item: result.loot.trinket }])
         ]
         : [];
 
     return [
-        '* **INSTANCE CHEST OPENED!**',
+        '**INSTANCE CHEST OPENED**',
         `Location: ${result.instanceLabel} — ${result.roomLabel}.`,
-        'Portray the crew opening the chest and discovering the exact contents below. The contents are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
         ...chestLootNarrationLines(result.loot),
         ...trinketLines,
         ...(result.status === 'exhausted'
-            ? ['All threats and chests in this instance are cleared. The instance is now exhausted.']
-            : [])
+            ? ['Instance status: exhausted (all threats and chests cleared).']
+            : []),
+        'Constraint: Contents are already saved. Do not add extra coin, gear, traps, or combat.'
     ].join('\n');
 }
 
@@ -735,89 +735,57 @@ export function instanceNarrationPacket(result) {
         return [
             quickExit
                 ? (result.status === 'exhausted'
-                    ? 'The instance is cleared; the crew made their way back out to the surface (retracing the cleared halls or taking a side passage out).'
-                    : 'The crew retraced their steps through the cleared rooms and exited the instance back to the surface.')
-                : 'The crew left the instance through its entrance.',
-            'They are at the saved overland entrance; no travel segment or random encounter was rolled.',
-            'Previously visited rooms and room threats remain saved.'
+                    ? 'Exited cleared instance to its overland entrance.'
+                    : 'Retraced cleared rooms and exited instance to its overland entrance.')
+                : 'Exited instance through its entrance.',
+            'Constraint: No travel segment or encounter rolled; visited rooms and threats remain saved.'
         ].join('\n');
     }
 
     const lines = [
-        `The crew ${result.action === 'enter'
-            ? 'entered'
-            : 'moved within'} the instance.`,
-        `Current room: ${result.roomLabel}.`,
+        `Instance ${result.action === 'enter' ? 'entered' : 'room move'}: ${result.roomLabel} (${result.firstVisit ? 'first visit' : 'revisit'}).`,
         ...(Array.isArray(result.passedThrough) && result.passedThrough.length > 0
-            ? [
-                `They retraced their steps through ${result.passedThrough.join(' → ')} ` +
-                    'to reach this room (those rooms are already cleared; summarize the walk briefly in passing).'
-            ]
-            : []),
-        result.firstVisit
-            ? 'This is the first visit to this room.'
-            : 'This room was already visited. Do not treat this revisit as a new discovery or reward roll.'
+            ? [`Passed through cleared rooms: ${result.passedThrough.join(' → ')}.`]
+            : [])
     ];
 
     if (result.encounter) {
         lines.push(
-            `The room contains its saved ${result.encounter.type} threat.`,
-            `Encounter ${result.encounter.id} is spotted, not engaged.`,
-            'Describe signs of the threat and leave engagement, avoidance, or retreat to the protagonists.',
-            'The threat is a hostile presence within the site, not neutral ' +
-                'staff or residents—let the room\'s details show what it is ' +
-                'doing and why it is dangerous.',
-            'Do not create another encounter if the protagonists return to this room.'
+            `Threat: ${result.encounter.type} (${result.encounter.id}) — SPOTTED, not engaged. Hostile site occupants (not neutral staff or residents).`,
+            'Constraint: Leave engagement, avoidance, or retreat to the crew.'
         );
     } else if (result.roomThreatStatus === 'cleared') {
-        lines.push(
-            'This room’s saved threat has already been cleared.',
-            'Do not create another encounter or reward here.'
-        );
+        lines.push('Threat: cleared.');
     } else if (result.roomFeature === 'lore' && result.firstVisit) {
-        lines.push(
-            'This dead-end side room has no combat threat. It holds a quiet narrative scrap of local or Pre-Calamity lore (e.g., an inscription, weathered mural, forgotten ledger, or architectural clue). Purely narrative world-building—no mechanical loot, XP, or quest.'
-        );
+        lines.push('Feature: quiet dead-end with a scrap of local or Pre-Calamity lore (narrative only; no loot, XP, or quest).');
     } else if (result.roomFeature === 'scenic' && result.firstVisit) {
-        lines.push(
-            'This dead-end side room has no combat threat. Portray it as a memorable scenic or liminal pocket (ecological reclamation, still water, striking ruins, or quiet atmosphere). No mechanical loot, XP, or quest.'
-        );
+        lines.push('Feature: quiet scenic or liminal dead-end pocket (narrative only; no loot, XP, or quest).');
     } else {
-        lines.push(
-            'This room has no combat threat in the current instance plan.'
-        );
+        lines.push('Threat: none.');
     }
 
     if (result.chest) {
         if (!result.chest.opened) {
             lines.push(
-                '* **UNOPENED CHEST SPOTTED!** This chamber holds a sealed or hidden chest/container.',
-                ...(result.chest.obstacle
-                    ? [
-                        `Environmental obstacle around the chest: ${result.chest.obstacle}. Stage this as a brief fictional complication for the crew to deal with.`
-                    ]
-                    : []),
-                'Do NOT open the chest or invent its contents yet. Wait for the player to open it in the fiction.'
+                'Chest: unopened container present' +
+                    (result.chest.obstacle ? ` (obstacle: ${result.chest.obstacle}).` : '.'),
+                'Constraint: Do NOT open the chest or invent its contents; wait for the player.'
             );
         } else {
-            lines.push(
-                'The chest in this chamber has already been opened and emptied.'
-            );
+            lines.push('Chest: already opened and emptied.');
         }
     }
 
     lines.push(
-        `Visible exits: ${
+        `Exits: ${
             result.knownExits.map(exit =>
                 exit.blocked
-                    ? `${exit.label} (blocked until this room is cleared)`
+                    ? `${exit.label} (blocked until room cleared)`
                     : exit.label
             ).join(', ') || 'none'
         }.`,
-        result.status === 'exhausted'
-            ? 'All required instance content has been cleared. The instance is exhausted.'
-            : 'Other instance content may remain unresolved.',
-        'Describe only architecture, atmosphere, and the engine-established threat or chest. Do not add extra loot, quests, bosses, or rewards.'
+        ...(result.status === 'exhausted' ? ['Instance status: exhausted.'] : []),
+        'Constraint: Do not add extra encounters, loot, quests, bosses, or rewards.'
     );
 
     return lines.join('\n');
@@ -1317,10 +1285,7 @@ export function sidequestSpineGuidance(quest, state) {
 }
 
 const SYSTEM_REWARD_BOUNDARY_LINES = [
-    '**HARD RULE — SYSTEM PAYS, NEVER THE NPC:**',
-    '- The System generates and pays ALL rewards on the card below (XP, silver, Rep, and the Salvage item).',
-    '- NPCs cannot see the System window and do NOT offer, promise, own, or mention the silver or Salvage item as payment—even if the Salvage item’s name fits their trade or region. Do NOT invent alternate NPC payment either.',
-    '- The NPC voices only the local problem, need, or urgency.'
+    '- **Constraint:** The NPC voices only the local problem or urgency—never mentions, promises, or substitutes for the System card’s silver, XP, Rep, or Salvage.'
 ];
 
 function questLabelInstructionLines(quest) {
@@ -1564,22 +1529,15 @@ export function questDiscoveryContextPacket(quest, state) {
                     'clever use of powers, gear, or mundane work—never require ' +
                     'one secret password). If a <template> for this gate ' +
                     'already exists, enforce it strictly; do not soften or rewrite it.',
-                '* **Living-obstacle caveat:** If the locked obstacle names ' +
-                    'hostile creatures, fighting them is a real encounter — ' +
-                    'route it through <AETHERMOOR:REQUEST_ENCOUNTER> instead ' +
-                    'of narrating a kill.',
                 '* **Goal vs. method:** If the player states a desired outcome ' +
                     'without a workable method (e.g. "we clear it out of the way"), ' +
-                    'narrate them starting the attempt, hitting the locked snag, ' +
-                    'and stopping on that concrete resistance so they must decide how to tackle it.',
-                '* **Obstacle vs. real fight:** If this obstacle involves living, ' +
+                    'stop on the locked snag so they must decide how to tackle it.',
+                '* **Obstacle vs. real fight:** If the obstacle involves living ' +
                     'hostile creatures and the crew chooses to FIGHT them to ' +
                     'incapacity or death, do NOT narrate the fight yourself — ' +
-                    'emit <AETHERMOOR:REQUEST_ENCOUNTER> first (see its rule) and ' +
-                    'let the engine roll the foes. The obstacle lock governs what ' +
-                    'SUCCESS requires, not permission to kill through it. Clever ' +
-                    'non-combat bypasses (luring, distracting, avoiding, trapping) ' +
-                    'stay fully narrative with no tag needed.',
+                    'emit `<AETHERMOOR:REQUEST_ENCOUNTER>` first and let the ' +
+                    'engine roll the foes. Non-combat bypasses (luring, ' +
+                    'distracting, sneaking, trapping) stay narrative with no tag.',
                 '* **Telegraph before break:** If the crew tries a risky or ' +
                     'mismatched approach, show the clear warning sign once ' +
                     '(e.g. metal groaning before shearing, footing slipping) and ' +
@@ -2327,8 +2285,7 @@ export function settlementWorkContextPacket(state, settlement) {
     );
 
     if (!pending) {
-        return `${settlement.label}: No local work offer is saved for this reply. ` +
-            'If asked for jobs, NPCs have no paid openings or leads to recommend right now.';
+        return null;
     }
 
     const quest = pending.pendingQuest;
@@ -2338,29 +2295,22 @@ export function settlementWorkContextPacket(state, settlement) {
         : 'the current settlement';
 
     return [
-        '**QUEST FOUND!** A contract from The System must appear in this reply.',
-        `- **Local Concern:** ${quest.pitch}`,
+        '**QUEST FOUND!**',
+        `- **Skeleton:** ${quest.pitch}`,
         ...publicQuestFactLines(quest).map(line => `- ${line}`),
         ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
-        `- **Creative Freedom:** Treat the concern and facts above as a loose mechanical skeleton. Dress the sponsor, target, site, and motive using ${settlement.label}'s active NPCs, factions, tensions, and regional flavor (${flavorHint}). Keep the mechanical scope intact (do not add extra gates, encounters, or rewards).`,
-        `- **System Offer:** ${quest.title}`,
+        `- **Dressing:** Ground the sponsor, target, and motive in ${settlement.label}'s locals, tensions, and regional flavor (${flavorHint}).`,
         ...(quest.inTown === true
-            ? ['- **Location Scope:** Takes place right inside this settlement (no overland trip needed—warehouse, docks, tavern, back-alley, or guild hall).']
+            ? ['- **Scope:** Inside this settlement (no overland travel).']
             : quest.contractType === 'site'
-                ? ['- **Location Scope:** Hostile multi-room site out in the region (camp, compound, ruin, or lair).']
+                ? ['- **Scope:** Hostile multi-room site out in the region.']
                 : []),
         `- **Objective:** ${quest.currentGate.objective}`,
-        '',
         ...SYSTEM_REWARD_BOUNDARY_LINES,
         ...questLabelInstructionLines(quest),
+        '- **Constraints:** Surface the concern in-world first, then display this System offer card verbatim (do not accept it for the crew; do not add gates, encounters, or rewards; keep separate from any other quest). Record the quest in `<template>`.',
         '',
-        '**Follow these steps in order:**',
-        '1. **In-world beat first:** Show a specific request, remark, need, notice, or clue that makes this concern apparent to Q’tik and Tansy before showing the System window. If another quest in the scene sounds similar, make it clear this is separate work (never share a destination or trip).',
-        '2. **System card second:** Display this exact System offer HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
-        '',
-        contractOfferedCardHtml(quest),
-        '',
-        '3. **Continuity note:** Write a concise `<template>` recording this quest, objective, and rewards.'
+        contractOfferedCardHtml(quest)
     ].join('\n');
 }
 

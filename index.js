@@ -15647,6 +15647,13 @@ function composeAethermoorMemo(entries, state = null) {
     }
 
 
+    if (reference.length > 0) {
+        sections.push(
+            '## REFERENCE (consult as the scene touches it)\n\n' +
+            reference.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
+        );
+    }
+
     if (events.length > 0) {
         sections.push(
             '## ENGINE RESULTS (locked facts — resolve in this reply)\n\n' +
@@ -15654,19 +15661,14 @@ function composeAethermoorMemo(entries, state = null) {
         );
     }
 
+    // Steps ship last: the end of the prompt carries the most weight, and
+    // "what to do now" reads naturally as the closing instruction.
     if (steps.length > 0) {
         sections.push(
             "## TODAY'S STEPS (work through in order; skip a step only if its condition does not arise)\n\n" +
             steps
                 .map((entry, index) => `${index + 1}. ${entry.packet}`)
                 .join('\n\n')
-        );
-    }
-
-    if (reference.length > 0) {
-        sections.push(
-            '## REFERENCE (consult as the scene touches it)\n\n' +
-            reference.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
         );
     }
 

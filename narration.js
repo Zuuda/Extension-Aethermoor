@@ -2240,17 +2240,17 @@ export function onwardRoadsContextPacket(state) {
     const anyUnnamed = options.some(o => !o.regionName || !o.settlementName);
 
     return [
-        `Roads out of ${zoneDisplayName(state, state.zone)} (optional flavor for Immortal/traveler chatter or if the crew asks` +
-            (anyUnnamed ? '; unnamed routes are named via STOCK_NAMES' : '') +
+        `- Roads out of ${zoneDisplayName(state, state.zone)} (optional flavor for Immortal/traveler chatter or if the crew asks` +
+            (anyUnnamed ? '' : '') +
             '):',
         ...options.map(option => {
             const namedPlace = option.regionName && option.settlementName
-                ? ` — ${option.regionName} / ${option.settlementName}`
+                ? ` - ${option.regionName} / ${option.settlementName}`
                 : option.regionName
-                    ? ` — ${option.regionName}`
+                    ? ` - ${option.regionName}`
                     : '';
             return (
-                `- ${option.direction}${namedPlace} (${option.geographyLabel} · ${option.flavorLabel}): ` +
+                ` - ${option.direction}${namedPlace} (${option.geographyLabel} · ${option.flavorLabel}): ` +
                 `${option.rumor}` +
                 (option.transitBridge ? ` Via ${option.transitBridge}.` : '')
             );

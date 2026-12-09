@@ -2459,25 +2459,24 @@ export function gmProposalContextPacket(state) {
 
     if (suppressed) {
         return [
-            'GM QUEST PROPOSALS: DISABLED for this region at the player\'s request.',
-            'Do NOT emit <AETHERMOOR:PROPOSE_QUEST> in this zone. The player may re-enable it in a later region.'
+            'GM QUEST PROPOSALS are disabled for this region at the player\'s request.',
+            'Do not emit <AETHERMOOR:PROPOSE_QUEST> in this zone.'
         ].join('\n');
     }
 
     if (proposals?.pending) {
         return [
-            `GM QUEST PROPOSAL PENDING: your proposal "${proposals.pending.title}" is awaiting the player\'s Accept/Decline decision.`,
-            'Do NOT emit another <AETHERMOOR:PROPOSE_QUEST> until it is decided. Do not pressure the crew toward it in prose; at most, let the fiction breathe naturally.'
+            `A GM quest proposal ("${proposals.pending.title}") is awaiting the player's Accept/Decline decision.`,
+            'Do not emit another <AETHERMOOR:PROPOSE_QUEST> until it is decided, and do not press the crew toward it in prose — let the fiction breathe naturally.'
         ].join('\n');
     }
 
     return [
-        'GM QUEST PROPOSALS (OPTIONAL, PLAYER-GATED):',
-        '- When an ORGANIC plot the crew is actively investigating or biting on could grow into real tracked work (a conspiracy, a site to raid, a scheme to unravel), you may propose it ONCE inside <plan>:',
+        'OPTIONAL: when an organic plot the crew is genuinely investigating or biting on (a conspiracy, a site to raid, a scheme to unravel) could grow into real tracked work, you may propose it once inside <plan>:',
         '  <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="1–3 sentence pitch of the plot and what pursuing it would involve" />',
-        '- kind="local" is an overland/investigation thread; kind="site" signals a hostile location worth raiding. The engine decides the mechanical shape, rewards, and destination — never include those in the tag.',
-        '- RARELY: only for plots the crew has genuinely engaged with, never as a random job pitch, never more than one at a time. The player Accepts or Declines from the extension UI; a declined proposal is dropped silently — do not re-pitch it.',
-        '- Ordinary settlement contracts still come from the engine as usual; this tag is only for organic plots.'
+        'kind="local" is an overland/investigation thread; kind="site" signals a hostile location worth raiding. The engine decides the mechanical shape, rewards, and destination — keep those out of the tag.',
+        'Use it rarely, only for plots the crew has genuinely engaged with, never as a random job pitch, and never more than one at a time.',
+        'Ordinary settlement contracts still come from the engine as usual; this tag is only for organic plots.'
     ].join('\n');
 }
 
@@ -2491,29 +2490,26 @@ export function zoneSpineRequestPacket(state, targetZone) {
         blueprint.driver.id === 'warband_aggressors';
 
     return [
-        'PRIVATE ZONE SPINE REQUEST — do not recite or discuss in prose.',
         isCurrentZone
-            ? `Synthesize a compact, original regional story spine for ${zoneDisplayName(state, targetZone)} (build naturally on anything already established in chat).`
-            : `The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate a compact, original regional story spine before arrival.`,
+            ? `STEP: Synthesize a compact, original regional story spine for ${zoneDisplayName(state, targetZone)} (building naturally on anything already established in chat), then emit the tag below inside <plan>.`
+            : `STEP: The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its regional story spine now, then emit the tag below inside <plan>.`,
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
             : []),
-        'Combine these 4 rolled regional seeds with the geography and flavor above (treat them as creative ingredients to mix, not a rigid template):',
+        'Mix these rolled regional seeds with the geography and flavor above — creative ingredients, not a rigid template:',
         `- Story Locus: ${blueprint.locus.label} — ${blueprint.locus.guidance}`,
         `- Regional Folk / Actors: ${blueprint.populace.label} — ${blueprint.populace.guidance}`,
         `- Threat Driver: ${blueprint.driver.label} — ${blueprint.driver.guidance}`,
         `- Arc Approach: ${blueprint.approach.label} — ${blueprint.approach.guidance}`,
-        'HARD TONE RULES:',
-        '- Unambiguous Hostiles: The Zone Boss and enemy forces MUST be clearly dangerous and fightable in good conscience (a lethal/malfunctioning Imperial construct or system, a rampaging/blight-maddened monster, or ruthless armed aggressors). NEVER make the boss or hostiles morally grey or sympathetic (no starving animals, protective nesting mothers, or civilian villages/families with non-combatants).',
+        'Stakes stay grounded and regional, never world-ending. The Zone Boss and enemy forces must be unambiguously dangerous and fightable in good conscience — a lethal or malfunctioning Imperial construct or system, a rampaging or blight-maddened monster, or ruthless armed aggressors. Never sympathetic: no starving animals, protective nesting mothers, or civilians with non-combatants.',
         ...(allowCivicThugs
             ? []
             : [
-                '- Avoid Recycled Town Clichés: Do NOT tack on corrupt town officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.'
+                'Skip recycled town clichés: no corrupt officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.'
             ]),
-        'Return ONE JSON object inside <plan> using this exact tag:',
         `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the visible regional disruption, threat, or pressure","hiddenTruth":"One sentence describing the underlying cause, mechanism, or what must be overcome to stop it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's unambiguously hostile climactic Zone Boss (construct, mutated monster, or ruthless armed leader)"}</AETHERMOOR:ZONE_SPINE>`,
         'For keyFactions, list 1–3 involved forces, systems, clans, or groups fitting the rolled seeds.',
-        'Keep stakes grounded and regional (not world-ending). Do NOT reveal hiddenTruth or bossConcept in story prose yet.'
+        'The spine exists only inside the tag: keep hiddenTruth and bossConcept out of story prose for now, and until the engine spawns something, the region\'s trouble stays background tension — no creatures, tracks, or danger signs in this reply\'s narration.'
     ].join('\n');
 }
 
@@ -2579,28 +2575,25 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
 
 export function civilianExpensePacket() {
     return [
-        'CIVILIAN SILVER STANDARD:',
-        '- Silver (s) is the only coin: 1s minimum, never coppers, gold pieces, or decimals.',
-        '- Small inns run a Daily Kitchen (one fresh regional breakfast/pot and one hearty nightly supper; larger towns or wealthier inns may offer richer specialties on request). Bread and a house drink are included with any meal.',
-        '- Benchmarks: 1s per breakfast or midday stew/pot portion; 2s per plate of tonight\'s house supper (3s per plate for a prime roast or upscale town dish); 1s bundled for table extras (olives, cheese, dessert, extra pitcher); 2s hot bath/tub; multiply per plate ordered.',
+        'CIVILIAN SILVER STANDARD (reference):',
+        '- Silver (s) is the only coin: whole integers, 1s minimum, never coppers, gold, or decimals.',
+        '- Meals: 1s breakfast/stew portion, 2s house supper (3s for a prime roast or upscale dish), 1s bundled table extras (olives, cheese, dessert, extra pitcher), 2s hot bath — multiply per plate. Bread and a house drink come with any meal; small inns run a Daily Kitchen (one breakfast pot and one nightly supper), and richer towns offer pricier specialties on request.',
         '- Room prices are handled by the extension UI (common 1s / private 2s / luxurious 5s) — never charge them via the expense tag.',
-        '- ONLY when the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or inn rooms), emit once inside <plan>:',
-        '  <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" /> (whole integer silver).'
+        '- When the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or inn rooms), emit once inside <plan>:',
+        '  <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" />'
     ].join('\n');
 }
-
 export function npcIntroductionPacket(profiles, immortalProfile) {
     return [
-        '- Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
+        'NEW LOCALS: if you introduce newly named <NPC> locals this turn, use these profiles in order (skip passersby, prior NPCs, or seeded travelers):',
         ...profiles.map((profile, index) =>
             `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
             (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
         ),
-        '- Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
-        '- If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
-        ' - CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
-        ` - Player Seed: Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
-        ' - Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
+        'Show each profile through word choice, pacing, and priorities rather than caricature. Write a 1-line <template> only for likely-recurring NPCs (shopkeeper, contact, or an active wrinkle). These are characterization seeds only — a seeded NPC is never a quest-giver, broker, or combat encounter.',
+        'PLAYERS (only if an unseeded player naturally appears or the crew engages one — do not force it): <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
+        `  Player seed — Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
+        '  Ground them in the actual region, terrain, settlement, or regional tension — do not invent monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag.'
     ].join('\n');
 }
 

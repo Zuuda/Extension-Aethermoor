@@ -2570,4 +2570,263 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
             'ordinary scene to discuss naming.'
     ].join('\n');
 }
+
+/*
+ * ===== HANDOFF PACKET BUILDERS =====
+ * Pure GM-facing prompt text, moved out of index.js. The interceptor
+ * decides WHEN each packet ships; these functions own WHAT it says.
+ */
+
+export function civilianExpensePacket() {
+    return [
+        'CIVILIAN SILVER STANDARD:',
+        '- Silver (s) is the only coin: 1s minimum, never coppers, gold pieces, or decimals.',
+        '- Small inns run a Daily Kitchen (one fresh regional breakfast/pot and one hearty nightly supper; larger towns or wealthier inns may offer richer specialties on request). Bread and a house drink are included with any meal.',
+        '- Benchmarks: 1s per breakfast or midday stew/pot portion; 2s per plate of tonight\'s house supper (3s per plate for a prime roast or upscale town dish); 1s bundled for table extras (olives, cheese, dessert, extra pitcher); 2s hot bath/tub; multiply per plate ordered.',
+        '- Room prices are handled by the extension UI (common 1s / private 2s / luxurious 5s) — never charge them via the expense tag.',
+        '- ONLY when the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or inn rooms), emit once inside <plan>:',
+        '  <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" /> (whole integer silver).'
+    ].join('\n');
+}
+
+export function npcIntroductionPacket(profiles, immortalProfile) {
+    return [
+        '- Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
+        ...profiles.map((profile, index) =>
+            `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
+            (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
+        ),
+        '- Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
+        '- If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
+        ' - CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
+        ` - Player Seed: Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
+        ' - Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
+    ].join('\n');
+}
+
+export function instanceIdentityPacket(instance, spineRecord) {
+    const spineEstablished = spineRecord?.established === true;
+    const factionNames = Array.isArray(spineRecord?.keyFactions)
+        ? spineRecord.keyFactions.join(', ')
+        : null;
+    const tensionText = typeof spineRecord?.publicTension === 'string'
+        ? spineRecord.publicTension
+        : null;
+
+    return [
+        'PRIVATE SAVED INSTANCE IDENTITY — do not recite.',
+        `Instance: ${instance.presentation.name}.`,
+        `Kind: ${instance.presentation.kind}.`,
+        `Atmosphere: ${instance.presentation.atmosphere}.`,
+        'Keep later room descriptions consistent with this identity and the saved geography.',
+        'Room count, exits, threats, rewards, and clearance still come only from the engine.',
+        '',
+        'The site\'s occupants are a hostile presence, not neutral locals. Let their purpose and the scene\'s details make that clear on their own.',
+        ...(spineEstablished && (tensionText || factionNames)
+            ? [
+                'Where it fits naturally, tie the site\'s occupants to the region\'s antagonist forces rather than inventing a new faction:',
+                ...(tensionText ? [`- Regional pressure: ${tensionText}`] : []),
+                ...(factionNames ? [`- Antagonist factions: ${factionNames}`] : [])
+            ]
+            : [])
+    ].join('\n');
+}
+
+export function instanceThemeRequestPacket(contextState, instance) {
+    const geography =
+        contextState.world?.zones?.[instance.zone]?.geography?.description ||
+        'the local region';
+    const archetype =
+        INSTANCE_ARCHETYPES[instance.archetypeId] ||
+        INSTANCE_ARCHETYPES.pre_calamity_ruin;
+    const roles = archetype.roomRoles;
+
+    return [
+        'PRIVATE INSTANCE IDENTITY REQUEST.',
+        `Engine-issued instance ID: ${instance.id}.`,
+        `Saved geography: ${geography}.`,
+        `Site archetype: ${archetype.label}.`,
+        `Expected threat ecology: ${archetype.ecology}`,
+        ...(instance.label && !/^(?:Known|Hidden|Regional|Contract)\b/i.test(instance.label)
+            ? [`Established site name (keep this exact name): ${instance.label}.`]
+            : []),
+        instance.kind === 'hidden'
+            ? `This is a rare, off-the-map hidden ${archetype.label.toLowerCase()}. ` +
+                'Choose a short locally fitting name, kind of place, ' +
+                'and one sentence of atmosphere, optionally weaving ' +
+                'in a brief narrative scrap of local or Pre-Calamity lore.'
+            : `This is a finite fixed site (${archetype.label}). Choose a short ` +
+                'locally fitting name, a kind of place, ' +
+                'and one sentence of atmosphere.',
+        'Also provide short, diegetic room names (2–4 words, ' +
+            'no numbers like "Chamber 1") for these room IDs:',
+        ...Object.values(instance.rooms || {}).map(room => {
+            const role =
+                room.id === 'entrance'
+                    ? roles.entrance
+                    : room.id === 'inner_chamber'
+                        ? roles.inner_chamber
+                        : room.id === 'vault_chamber'
+                            ? roles.vault_chamber
+                            : room.feature === 'lore'
+                                ? roles.lore
+                                : room.feature === 'scenic'
+                                    ? roles.scenic
+                                    : roles.chamber;
+            return `- ${room.id}: ${role}`;
+        }),
+        'In this reply, place exactly this form ' +
+            'inside <plan>, replacing the JSON values:',
+        `<AETHERMOOR:INSTANCE_THEME instance=${
+            instance.id
+        }>{"name":"Local site name","kind":"kind of place","atmosphere":"Short atmospheric description","rooms":{${
+            Object.keys(instance.rooms || {})
+                .map(id => `"${id}":"Room name"`)
+                .join(',')
+        }}}</AETHERMOOR:INSTANCE_THEME>`,
+        'You are naming presentation only. Do not ' +
+            'add rooms, exits, enemies, puzzles, ' +
+            'loot, bosses, or rewards.',
+        'Describe the arrival or current room ' +
+            'naturally; do not discuss this request.'
+    ].join('\n');
+}
+
+export function questCargoDeliveryPacket(quest, cargo) {
+    return [
+        'PRIVATE QUEST-CARGO HANDOVER — do not recite.',
+        `Quest: ${quest.title} (${quest.id}).`,
+        `Recipient: ${quest.turnIn.recipient}.`,
+        `Cargo: ${cargo.name}.`,
+        'The cargo is secured and delivery is ready.',
+        'Arrival and conversation alone do not complete ' +
+            'the quest. Give the player an opportunity ' +
+            'to hand over this cargo.',
+        'ONLY if the crew actually gives this quest’s ' +
+            'cargo to the recipient in this reply, ' +
+            'portray that handover and report:',
+        `<plan><AETHERMOOR:DELIVERED quest_id=${
+            quest.id
+        }></plan>`,
+        'Do not show a completion window or claim ' +
+            'rewards have been paid yet. The extension ' +
+            'validates and pays after this reply; its ' +
+            'saved completion result informs the next one.',
+        'Another accepted retrieval quest has its own ' +
+            'cargo, quest ID, and delivery.'
+    ].join('\n');
+}
+
+export function dungeonCluePacket(clue) {
+    return [
+        'PRIVATE DUNGEON CLUE — do not recite this heading.',
+        'This region\'s main dungeon is undiscovered. The crew has reached a tile seeded as a clue to its location. Invent the clue yourself and deliver it diegetically in this reply, through whatever natural source fits the scene.',
+        `Clue register: ${clue.register}. Register guidance: ${clue.guidance}`,
+        `The clue points ${clue.entranceDirection === 'the settlement itself' ? 'toward the settlement\'s surroundings' : `to the ${clue.entranceDirection}`}. Invent the specific landmark, witness, record, or sign — source it from this region's spine tension, factions, terrain, established locals, or any Pre-Calamity flavor already in play. Do not reuse clue details from previous regions; keep each clue native to this region.`,
+        'Keep it a lead, not a door: it should tell the crew roughly WHERE to go and give a reason to search there, without handing them a mechanism or a promise of what they will find.',
+        'The clue is already saved; no tag is needed. When the crew follows it and reaches the indicated area, the engine reveals the dungeon entrance on their arrival there.'
+    ].join('\n');
+}
+
+export function dungeonDiscoveryPacket(discovery) {
+    return [
+        'PRIVATE ZONE DUNGEON DISCOVERY — do not recite this heading.',
+        `The crew has uncovered the entrance to this region's main dungeon (engine instance: ${discovery.instanceId}, presented name: ${discovery.entranceLabel}).`,
+        'Narrate the reveal diegetically, following however the crew searched or the clue directed them. Do NOT enter the dungeon, spawn enemies, or grant loot in this reply.',
+        'The entrance is now pinned on the regional map; entering is the player\'s decision (Instance tab / engine enter command).',
+        `Inside: ${discovery.wingCount} sealed wings, each guarded by an Elite, and a Boss chamber that unlocks once every wing is cleared (${discovery.bossUnlock}).`
+    ].join('\n');
+}
+
+export function subplotContextPacket(activeSubplots) {
+    return [
+        'ONGOING SUBPLOTS (campaign-wide; travel with the crew across regions):',
+        ...activeSubplots.map(entry => `- [${entry.id}] ${entry.text}`),
+        'Keep these threads alive when the fiction touches them; do not force them into every scene. To introduce or escalate one, or to settle one, emit inside <plan>: <AETHERMOOR:SUBPLOT id="short-stable-id" status="active">one-sentence current state of the subplot</AETHERMOOR:SUBPLOT> (use status="resolved" with a brief closing sentence when the thread ends). Resolved subplots stop appearing in this list.'
+    ].join('\n');
+}
+
+export function zoneSpineAmbientPacket(state, zoneRecord) {
+    const spine = zoneRecord.spine;
+    const msqCompleted = zoneRecord?.msq?.status === 'completed';
+    const isCivic = spine.locusId
+        ? spine.locusId === 'settlement_civic'
+        : spine.axisId === 'faction_friction';
+    const forcesLabel = isCivic ? 'Active factions' : 'Key forces';
+    const locusNote =
+        !msqCompleted && spine.locusId === 'wilds_autonomous'
+            ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
+            : null;
+    const spineLogLines = (zoneRecord?.spineLogs || [])
+        .map(entry => `- ${entry.text}`);
+
+    return [
+        ...(msqCompleted
+            ? [
+                `${zoneDisplayName(state, state.zone)} (Aftermath): ` +
+                `The main crisis—${spine.publicTension}—was broken ` +
+                `when the crew defeated ${spine.bossConcept}. ` +
+                'The defeated threat has not vanished overnight, but it is broken, ' +
+                'stabilized, or laying low while the crew finishes up in the region.',
+                `${forcesLabel}: ${spine.keyFactions.join(', ')}.`
+            ]
+            : [
+                `${zoneDisplayName(state, state.zone)} — Open pressure: ${spine.publicTension}`,
+                `${forcesLabel}: ${spine.keyFactions.join(', ')}.`,
+                ...(locusNote ? [locusNote] : [])
+            ]),
+        ...(spineLogLines.length > 0
+            ? [
+                'Story so far in this region:',
+                ...spineLogLines
+            ]
+            : []),
+        'CONTINUITY RULE: When a quest, contract, or main story chapter here reaches its outcome in prose (objective secured, cargo delivered, threat defeated, deal struck), emit ONE concise free-form outcome paragraph (1–3 sentences) inside <plan>: <AETHERMOOR:SPINE_LOG>what happened and its regional consequences</AETHERMOOR:SPINE_LOG>. These entries persist for this region only. Do not log trivial errands or achievements.'
+    ].join('\n');
+}
+
+export function settlementSocialContextPacket(contextState, settlement) {
+    const pendingWork = Object.values(
+        contextState.socialOpportunities?.contacts || {}
+    ).find(contact =>
+        contact.settlementId === settlement.id &&
+        (
+            (contact.result === 'offer' && contact.pendingQuest) ||
+            (contact.result === 'rumor' && contact.pendingRumor)
+        )
+    );
+
+    const castEntries = Object.values(settlement.cast || {});
+    const castLines = castEntries.map(
+        entry => `- ${entry.name} (${entry.role}): ${entry.blurb}`
+    );
+
+    const workPacket = settlementWorkContextPacket(
+        contextState,
+        settlement
+    );
+
+    return {
+        packet: [
+            workPacket,
+            ...(castLines.length > 0
+                ? [
+                    'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
+                    ...castLines
+                ]
+                : [
+                    '- **CAST PINNING:** When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
+                ])
+        ].filter(Boolean).join('\n\n'),
+        ...(pendingWork
+            ? {
+                pendingWorkReveal: {
+                    settlementId: settlement.id,
+                    socialId: pendingWork.id
+                }
+            }
+            : {})
+    };
+}
+
 // This is the end of narration.js

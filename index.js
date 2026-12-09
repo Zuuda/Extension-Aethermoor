@@ -15630,8 +15630,6 @@ function composeAethermoorMemo(entries, state = null) {
             ])
     ].join('\n'));
 
-    const nameRows = state ? dealNameLedger(state, NAME_LEDGER_ROWS) : [];
-
     if (state?.crew) {
         const statusLine = aethermoorUi.aethermoorStatusReadouts(state).map(r => {
             if (r.key === 'qtik') return `<span style="color:#4ade80;">${r.text}</span>`;
@@ -15647,15 +15645,10 @@ function composeAethermoorMemo(entries, state = null) {
             ...(hasCombat
                 ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood (only 0 shatters it and downs her)."]
                 : []),
-            `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`,
-            ...(nameRows.length > 0
-                ? [
-                    '- If a new local must be named this reply, take names in order from this ledger; never invent one. If the ledger runs out, leave them unnamed.',
-                    ...nameRows.map((row, index) => `  ${index + 1}. ${row.masc} (fem: ${row.fem})`)
-                ]
-                : [])
+            `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
         ].join('\n'));
     }
+
 
     if (events.length > 0) {
         sections.push(
@@ -17030,18 +17023,20 @@ globalThis.aethermoorMechanicsInterceptor =
                 packet: gmProposalContextPacket(contextState)
             });
         }
-
-        if (freeZoneSettlement(contextState)) {
+        if (contextState) {
             const savedUserPosition = lastUserIndex >= 0
                 ? chat.slice(0, lastUserIndex).filter(item => item?.is_system !== true).length
                 : chat.filter(item => item?.is_system !== true).length;
-            const profiles = statelessTurnNpcProfiles(contextState, savedUserPosition);
+            const profiles = freeZoneSettlement(contextState)
+                ? statelessTurnNpcProfiles(contextState, savedUserPosition)
+                : [];
             const immortalProfile = statelessTurnImmortalProfile(contextState, savedUserPosition);
+            const nameRows = dealNameLedger(contextState, NAME_LEDGER_ROWS);
 
             entries.push({
                 id: 'npc-introduction-context',
                 type: 'npc_introduction_context',
-                packet: npcIntroductionPacket(profiles, immortalProfile)
+                packet: npcIntroductionPacket(profiles, immortalProfile, nameRows)
             });
         }
  

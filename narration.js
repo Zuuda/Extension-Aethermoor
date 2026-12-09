@@ -1535,9 +1535,10 @@ export function questDiscoveryContextPacket(quest, state) {
                 '* **Obstacle vs. real fight:** If the obstacle involves living ' +
                     'hostile creatures and the crew chooses to FIGHT them to ' +
                     'incapacity or death, do NOT narrate the fight yourself — ' +
-                    'emit `<AETHERMOOR:REQUEST_ENCOUNTER>` first and let the ' +
-                    'engine roll the foes. Non-combat bypasses (luring, ' +
-                    'distracting, sneaking, trapping) stay narrative with no tag.',
+                    'emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` or ' +
+                    '`<AETHERMOOR:REQUEST_ENCOUNTER type="elite">` inside `<plan>` ' +
+                    'first and let the engine roll the foes. Non-combat bypasses ' +
+                    '(luring, distracting, sneaking, trapping) stay narrative with no tag.',
                 '* **Telegraph before break:** If the crew tries a risky or ' +
                     'mismatched approach, show the clear warning sign once ' +
                     '(e.g. metal groaning before shearing, footing slipping) and ' +
@@ -1635,9 +1636,8 @@ export function questDiscoveryReminderPacket(quest) {
 
     return [
         `* **ACTIVE QUEST HERE:** ${quest.title} (${quest.id}) — Objective: ${quest.currentGate.objective}`,
-        `* **Follow your locked <template>** for ${discovery.name} and any obstacle (if a fight breaks out, use \`<AETHERMOOR:REQUEST_ENCOUNTER>\`). When actually recovered or exposed, emit: \`<plan><AETHERMOOR:FOUND quest_item=${discovery.id}></plan>\``
+        `* **Follow your locked <template>** for ${discovery.name} and any obstacle (if a fight breaks out, emit \`<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">\` or \`type="elite"\` inside \`<plan>\`). When actually recovered or exposed, emit: \`<plan><AETHERMOOR:FOUND quest_item=${discovery.id}></plan>\``
     ].join('\n');
-}
 
 export function questTerminalNarrationPacket(encounter, quest) {
     return [

@@ -832,14 +832,15 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
         RUMOR_DELIVERY_GUIDANCE[fallbackDelivery];
 
     return [
-        `RUMOR HOOK (loose prompt — dress it to fit this region): ${rumor.claim}`,
-        `Map label: ${rumor.targetLabel || rumor.placeLabel} (invent a specific, natural local spot in prose rather than repeating generic wording like "old structure").`,
-        guidance,
-        'Do NOT have a stranger beeline to Q’tik and Tansy or interrupt them just to recite a rumor.',
-        'Whether the claim is true has NOT been established. The crew has not visited that place or received a quest.',
-        'After portraying the rumor in-world, display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+        `- **Rumor hook** (loose prompt — dress it to fit this region): ${rumor.claim}`,
+        `- **Map label:** ${rumor.targetLabel || rumor.placeLabel} — invent a specific, natural local spot in prose rather than repeating generic wording like "old structure".`,
+        `- **${guidance}`,
+        '- Nobody beelines to Q’tik and Tansy or interrupts them just to recite a rumor.',
+        '- The claim is unverified: the crew has not visited the place and no quest exists yet.',
+        '- After portraying the rumor in-world, display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
         rumorLoggedCardHtml(rumor)
     ];
+
 }
 
 function socialSeedNarrationLines(social) {

@@ -15614,19 +15614,19 @@ function composeAethermoorMemo(entries, state = null) {
 
     const sections = [];
 
-    // Layer 0: world physics, phrased as how things work rather than a
-    // wall of prohibitions. The work-deflection line is omitted on turns
-    // where a work event exists so the two never contradict each other.
+    // Layer 0: how the world works, phrased as physics rather than a wall
+    // of prohibitions. The work-deflection line is omitted on turns where
+    // a work event exists so the two never contradict each other.
     sections.push([
-        '## STANDING RULES (world physics, in force every reply)',
-        '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. Never invent, price, roll, or award any of these.',
-        '- The engine reports its results in this handoff and reads your `<plan>` tags. Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
-        '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors — never System silver, XP, or Salvage.',
-        '- If the fiction leads to violence where a fight is the expected outcome, do NOT roleplay the fight. Emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` (coordinated group of 3–5 foes) or `type="elite"` (one significant foe) inside `<plan>` before the first blow. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.',
+        '## HOW THIS WORLD WORKS (in force every reply)',
+        '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. You never invent, price, roll, or award any of these; the engine reports its results in this handoff and reads your `<plan>` tags.',
+        '- Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
+        '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors.',
+        '- If the fiction leads to violence where a fight is the expected outcome, hand it to the engine before the first blow: emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` (coordinated group of 3–5 foes) or `type="elite"` (one significant foe) inside `<plan>`. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.',
         ...(hasWorkEvent
             ? []
             : [
-                '- No NPC has a quest, contract, or paid job to offer this reply, and none should hint that someone else might. Deflect naturally, in character.'
+                '- If the crew asks about work: no NPC has a quest, contract, or paid job to offer this reply — deflect naturally, in character.'
             ])
     ].join('\n'));
 

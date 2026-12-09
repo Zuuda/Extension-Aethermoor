@@ -15714,7 +15714,7 @@ function composeAethermoorMemo(entries, state = null) {
         ...(hasWorkEvent
             ? []
             : [
-                '- **NO QUESTS OR PAID WORK THIS REPLY:** There are no quests or contracts available from an NPC, even if asked about, nor should an NPC mention that they might know someone who does (solicited or unsolicited). This is presented as per the NPC's social seed.'
+                '- **NO QUESTS OR PAID WORK THIS REPLY:** There are no quests or contracts available from an NPC, even if asked about, nor should an NPC mention that they might know someone who does (solicited or unsolicited). This is presented as per the NPCs social seed.'
             ])
     ];
 

@@ -17166,12 +17166,22 @@ globalThis.aethermoorMechanicsInterceptor =
                 id: 'narrative-encounter-request-context',
                 type: 'narrative_encounter_request',
                 packet:
-                    'The extension cannot see the fiction. Random overland and site encounters are already rolled by the engine—do NOT invent unprovoked ambushes on quiet turns. ' +
-                    'ONLY when the crew’s own actions, a failed negotiation, or an already-established threat in the scene directly leads to a confrontation, tell the extension inside ' +
-                    '<plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> or ' +
-                    '<AETHERMOOR:REQUEST_ENCOUNTER type="elite">. The extension rolls the foes and leaves them spotted, not engaged.'
+                    'COMBAT ROUTING RULE (applies to every scene, including quest obstacles): ' +
+                    'Any fight resolved to incapacity or death — creatures defending a site, ' +
+                    'beasts blocking a task, a negotiation turning violent — is a REAL ' +
+                    'encounter and MUST go through the extension. Do not narrate kills yourself, ' +
+                    'even when the target is an authored quest obstacle. Before hostilities start, ' +
+                    'emit inside <plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> ' +
+                    '(a coordinated group of 3–5 foes) or <AETHERMOOR:REQUEST_ENCOUNTER type="elite"> ' +
+                    '(ONE significant foe — use this for a single boss animal, champion, or ' +
+                    'lone monstrosity). The extension rolls stats and leaves them SPOTTED, not engaged; ' +
+                    'dress the roster to fit the scene. Only fully non-violent resolutions ' +
+                    '(luring, distracting, sneaking past, trapping without a fight) stay narrative. ' +
+                    'When unsure whether something is a fight, use the tag — a spotted encounter ' +
+                    'the crew avoids costs nothing; a narrated kill bypasses the engine.'
             });
-                    if (
+
+        if (
             contextState &&
             !contextState.currentJourney &&
             !contextState.activeInstanceId &&

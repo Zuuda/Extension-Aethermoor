@@ -15580,37 +15580,33 @@ function composeAethermoorMemo(entries, state = null) {
     const hasCombat = candidates.some(entry => entry.type === 'combat');
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
-    // Layer 1: locked engine facts. They pass through untouched and lead the
-    // reply. Work reveals join them only on combat turns, where the steps
-    // layer is suppressed and the reveal must still ship and be consumed.
-    const events = candidates.filter(
+    // Every entry the GM must act on is a step. Engine-locked results are
+    // steps too, but prefixed as unalterable so "skip if not applicable"
+    // never reaches them. Ordinary steps are plain instructions.
+    const isLockedResult = entry =>
+        COMPOSER_EVENT_TYPES.has(entry.type) ||
+        Boolean(entry.pendingWorkReveal);
+
+    const locked = candidates.filter(isLockedResult);
+    const ordinary = candidates.filter(
         entry =>
-            COMPOSER_EVENT_TYPES.has(entry.type) ||
-            (hasCombat && Boolean(entry.pendingWorkReveal))
+            !isLockedResult(entry) &&
+            COMPOSER_STEP_TYPES.has(entry.type)
     );
-    // Layer 2: this turn's recipe (one-shot packets, including work
-    // reveals — a rumor or job offer is an instruction, not a fact).
-    const steps = hasCombat
-        ? []
-        : candidates.filter(
-            entry =>
-                !COMPOSER_EVENT_TYPES.has(entry.type) &&
-                (
-                    COMPOSER_STEP_TYPES.has(entry.type) ||
-                    Boolean(entry.pendingWorkReveal)
-                )
-        );
     // Layer 3: lookup tables for whatever the scene touches.
     const reference = candidates.filter(
-        entry => !events.includes(entry) && !steps.includes(entry)
+        entry =>
+            !isLockedResult(entry) &&
+            !COMPOSER_STEP_TYPES.has(entry.type)
     );
 
-    events.sort(
+    // Locked results lead the recipe in event order; ordinary steps follow.
+    locked.sort(
         (a, b) =>
             (COMPOSER_EVENT_SORT[a.type] ?? 9) -
             (COMPOSER_EVENT_SORT[b.type] ?? 9)
     );
-
+    const steps = [...locked, ...ordinary];
     const sections = [];
 
     // Layer 0: how the world works, phrased as physics rather than a wall
@@ -15656,20 +15652,16 @@ function composeAethermoorMemo(entries, state = null) {
         );
     }
 
-    if (events.length > 0) {
-        sections.push(
-            '## ENGINE RESULTS (locked facts — resolve in this reply)\n\n' +
-            events.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n---\n\n')
-        );
-    }
-
-    // Steps ship last: the end of the prompt carries the most weight, and
-    // "what to do now" reads naturally as the closing instruction.
     if (steps.length > 0) {
         sections.push(
-            "## TODAY'S STEPS (work through in order; skip a step only if its condition does not arise)\n\n" +
+            "## TODAY'S STEPS (work through in order; ENGINE RESULT steps are locked and must be resolved exactly as written)\n\n" +
             steps
-                .map((entry, index) => `${index + 1}. ${entry.packet}`)
+                .map((entry, index) => {
+                    const prefix = isLockedResult(entry)
+                        ? '**ENGINE RESULT — resolve exactly as written; do not alter outcomes:** '
+                        : '';
+                    return `${index + 1}. ${prefix}${entry.packet}`;
+                })
                 .join('\n\n')
         );
     }

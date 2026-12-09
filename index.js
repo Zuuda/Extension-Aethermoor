@@ -101,8 +101,13 @@ import {
     gmProposalContextPacket,
     zoneSpineBlueprint,
     zoneSpineRequestPacket,
-    stockNamingRequestPacket
+    stockNamingRequestPacket,
+    regionNodeDisplayLabel,
+    equippedKitLine,
+    crewLocationStatusLine,
+    settlementShopBriefingPacket
 } from './narration.js';
+
 import { createAethermoorUi } from './ui.js';
 
 
@@ -1105,34 +1110,6 @@ function ensureRegionalMap(state, zone = state.zone) {
     return true;
 }
 
-function regionNodeDisplayLabel(state, regionMap, nodeId) {
-    const node = regionMap?.nodes?.[nodeId];
-    if (!node) return state.places?.[nodeId]?.label || nodeId;
-
-    if (node.kind === 'settlement') {
-        const settlement = Object.values(state.world?.settlements || {}).find(
-            entry => entry.locationId === nodeId
-        );
-        return settlement?.label || node.label;
-    }
-
-    if (node.instanceId && state.instances?.[node.instanceId]?.label) {
-        return state.instances[node.instanceId].label;
-    }
-
-    if (node.kind === 'border' && node.onwardOptionId) {
-        const zoneRecord = state.world?.zones?.[regionMap.zone];
-        const opt = (zoneRecord?.onwardOptions || []).find(
-            entry => entry.id === node.onwardOptionId
-        );
-        if (opt) {
-            const named = opt.regionName || opt.settlementName || opt.flavorLabel;
-            return `${opt.direction} Border (${named})`;
-        }
-    }
-
-    return state.places?.[nodeId]?.label || node.label;
-}
 
 /*
  * Shortest safe path on a zone's regional overland map.
@@ -15528,72 +15505,7 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
         entries: queue
     };
 }
-function equippedKitLine(state) {
-    const fmtOwner = owner => {
-        const gear = state.crew?.gear?.[owner] || {};
-        const names = Object.values(gear)
-            .filter(item => item && Number(item.stat ?? item.rawStat ?? 0) > 0)
-            .map(item => item.name || 'unnamed gear');
-        return names.length > 0 ? names.join(', ') : 'nothing equipped';
-    };
-    return `- **Equipped Kit:** Tansy: ${fmtOwner('tansy')} | Q'tik: ${fmtOwner('qtik')}`;
-}
 
-function crewLocationStatusLine(state) {
-    const regionName = zoneDisplayName(state, state.zone);
-    const zoneRecord = state.world?.zones?.[state.zone];
-    const primarySettlement = zoneRecord
-        ? state.world?.settlements?.[zoneRecord.primarySettlementId]
-        : null;
-    const hubLabel = primarySettlement?.label || 'town';
-
-    if (state.activeInstanceId) {
-        const inst = state.instances?.[state.activeInstanceId];
-        const room = inst?.rooms?.[inst.currentRoomId];
-        const instLabel = inst?.label || 'an instance';
-        const roomLabel = room?.label ? ` — ${room.label}` : '';
-        return `**Location:** Inside ${instLabel}${roomLabel} (${regionName}). Do not leave the site or return to ${hubLabel} in prose without an engine move.`;
-    }
-
-    if (state.currentJourney) {
-        return `**Location:** Traveling on the road toward ${state.currentJourney.destinationLabel || 'the next destination'} (${regionName}). Do not arrive or return to ${hubLabel} in prose without an engine move.`;
-    }
-
-    const locId = state.currentLocationId;
-    const settlement = Object.values(state.world?.settlements || {}).find(
-        entry => entry.locationId === locId && entry.zone === state.zone
-    );
-    if (settlement) {
-        return `- **Location:** ${settlement.label} (settlement, ${regionName}).`;
-    }
-
-    const regionMap = zoneRecord?.regionMap;
-    const placeLabel = regionMap?.nodes?.[locId]
-        ? regionNodeDisplayLabel(state, regionMap, locId)
-        : (state.places?.[locId]?.label || 'the wilds');
-
-    let distanceText = '';
-    if (regionMap?.nodes?.[locId] && regionMap.hubId && regionMap.nodes[regionMap.hubId]) {
-        const dist = { [regionMap.hubId]: 0 };
-        const queue = [regionMap.hubId];
-        while (queue.length > 0) {
-            const cur = queue.shift();
-            if (cur === locId) break;
-            for (const nextId of regionMap.nodes[cur]?.exits || []) {
-                if (dist[nextId] === undefined) {
-                    dist[nextId] = dist[cur] + 1;
-                    queue.push(nextId);
-                }
-            }
-        }
-        if (Number.isInteger(dist[locId]) && dist[locId] > 0) {
-            const hops = dist[locId];
-            distanceText = ` — ${hops} ${hops === 1 ? 'stretch' : 'stretches'} out from ${hubLabel}`;
-        }
-    }
-
-    return `**Location:** ${placeLabel} (${regionName}${distanceText}). Do not march the crew back to ${hubLabel} or change locations in prose without an engine move.`;
-}
 
 /*
  * HANDOFF COMPOSER
@@ -15615,32 +15527,38 @@ function crewLocationStatusLine(state) {
 
 const NAME_LEDGER_ROWS = 2;
 
-const COMPOSER_SCENE_DIRECTIVE_TYPES = new Set([
-    'quest_context',
-    'quest_delivery_context',
-    'instance_theme_request',
-    'instance_identity',
-    'cosmetic_naming',
-    'zone_spine_request',
-    'shop_briefing',
-    'npc_introduction_context',
-    'social_context',
-    'civilian_expense',
-    'onward_roads_context',
-    'zone_spine_context',
-    'gm_proposal_context',
-    'narrative_encounter_request',
-    'subplot_context'
-]);
-
-const COMPOSER_FACT_TYPES = new Set([
+/*
+ * HANDOFF COMPOSER — three layers.
+ *
+ * STANDING RULES are composed fresh each turn (extension-voiced world
+ * physics, never per-packet prohibitions). ACTIVE EVENTS are locked
+ * engine facts that pass through untouched. STEPS are this turn's ordered
+ * recipe (one-shot packets; consumed with the handoff). REFERENCE is
+ * lookup material shipped only when the location warrants it.
+ *
+ * The combat-routing rule and the civilian expense standard moved into
+ * the standing rules / reference layers respectively, so their old
+ * per-turn entries are no longer pushed by the interceptor.
+ */
+const COMPOSER_EVENT_TYPES = new Set([
     'combat',
     'discovery',
     'rumor_arrival',
     'achievement'
 ]);
 
-const COMPOSER_FACT_SORT = {
+const COMPOSER_STEP_TYPES = new Set([
+    'zone_spine_request',
+    'cosmetic_naming',
+    'instance_theme_request',
+    'quest_context',
+    'quest_delivery_context',
+    'shop_briefing',
+    'npc_introduction_context'
+]);
+
+// Any other entry type present falls through to REFERENCE.
+const COMPOSER_EVENT_SORT = {
     combat: 0,
     rumor_arrival: 1,
     discovery: 2,
@@ -15653,7 +15571,7 @@ function composerEntryHasWorkEvent(entry) {
     if (entry.pendingWorkReveal) return true;
 
     // Locked discovery/rumor packets carry work offers inside their prose.
-    // Known event types only; unknown types never suppress the revocation.
+    // Known event types only; unknown types never suppress the deflection rule.
     if (
         entry.type === 'discovery' ||
         entry.type === 'rumor_arrival'
@@ -15672,55 +15590,48 @@ function composeAethermoorMemo(entries, state = null) {
     const hasCombat = candidates.some(entry => entry.type === 'combat');
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
-    // Locked results and pending settlement work offers always lead as active events.
-    // Scene-setting directives are dropped while combat narration leads.
-    const activeFacts = candidates.filter(
+    const events = candidates.filter(
         entry =>
-            COMPOSER_FACT_TYPES.has(entry.type) ||
+            COMPOSER_EVENT_TYPES.has(entry.type) ||
             Boolean(entry.pendingWorkReveal)
     );
-    const directives = candidates.filter(
+    // Engine facts lead a combat reply; this turn's recipe yields to them.
+    const steps = hasCombat
+        ? []
+        : candidates.filter(
+            entry =>
+                !entry.pendingWorkReveal &&
+                COMPOSER_STEP_TYPES.has(entry.type)
+        );
+    const reference = candidates.filter(
         entry =>
             !entry.pendingWorkReveal &&
-            COMPOSER_SCENE_DIRECTIVE_TYPES.has(entry.type) &&
-            !hasCombat
-    );
-    const leftovers = candidates.filter(
-        entry =>
-            !entry.pendingWorkReveal &&
-            !COMPOSER_FACT_TYPES.has(entry.type) &&
-            !COMPOSER_SCENE_DIRECTIVE_TYPES.has(entry.type)
+            !COMPOSER_EVENT_TYPES.has(entry.type) &&
+            !COMPOSER_STEP_TYPES.has(entry.type)
     );
 
-    activeFacts.sort(
+    events.sort(
         (a, b) =>
-            (COMPOSER_FACT_SORT[a.type] ?? 9) -
-            (COMPOSER_FACT_SORT[b.type] ?? 9)
+            (COMPOSER_EVENT_SORT[a.type] ?? 9) -
+            (COMPOSER_EVENT_SORT[b.type] ?? 9)
     );
 
-    const nameRows = state ? dealNameLedger(state, NAME_LEDGER_ROWS) : [];
-    const nameKitLines = nameRows.length > 0
-        ? [
-            '- **NAMING RULE:** NEVER invent a name for any local NPC. Every named local must take a name from the NAME LEDGER below, in order (first named character uses row 1, second uses row 2). If the ledger is empty, leave the character unnamed this reply.',
-            ...nameRows.map((row, index) => `${index + 1}. ${row.masc} (fem: ${row.fem})`),
-        ]
-        : [];
+    const sections = [];
 
-    const permanentLines = [
-        '## PRIVATE ROLEPLAY CONTEXT',
-        '- **Ownership:** You portray NPCs, dialogue, and the physical scene. The extension owns all mechanical facts (shops, prices, quests, rewards, encounters, loot)—never invent them.',
-        '- **System Rewards Only:** The System—NEVER an NPC—generates and pays quest XP, silver, Rep, and Salvage items. NPCs cannot see System cards and must never promise, mention, or offer System silver or Salvage items as payment.',
-        '- **Protocol:** Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs. Refer to regions by their in-world name. Never mention extension mechanics to the players.',
+    sections.push([
+        '## STANDING RULES (always in force)',
+        '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, rewards, dice, combat resolution, loot, quests, and prices. Never invent, price, roll, or award any of these.',
+        '- The engine reports its results in handoffs like this one and reads your `<plan>` tags. Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
+        '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors — never System silver, XP, or Salvage.',
+        '- If the fiction leads to violence (hostile entities, a break in negotiations, an ambush, etc) where a fight is the expected outcome then do NOT roleplay combat. Instead you will make a call to the engine before the first blow by emitting `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` for a coordinated group of 3–5 foes or `<AETHERMOOR:REQUEST_ENCOUNTER type="elite">`  for one significant foe) inside `<plan>`. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay purely narrative.',
         ...(hasWorkEvent
             ? []
             : [
-                '- **NO QUESTS OR PAID WORK THIS REPLY:** There are no quests or contracts available from an NPC, even if asked about, nor should an NPC mention that they might know someone who does (solicited or unsolicited). This is presented as per the NPCs social seed.'
+                '- Work: no NPC has a quest, contract, or paid job to offer this reply, and none should hint that someone else might. Deflect naturally, in character.'
             ])
-    ];
+    ].join('\n'));
 
-    permanentLines.push(...nameKitLines);
-
-    const sections = [permanentLines.join('\n')];
+    const nameRows = state ? dealNameLedger(state, NAME_LEDGER_ROWS) : [];
 
     if (state?.crew) {
         const statusLine = aethermoorUi.aethermoorStatusReadouts(state).map(r => {
@@ -15737,39 +15648,42 @@ function composeAethermoorMemo(entries, state = null) {
             ...(hasCombat
                 ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood (only 0 shatters it and downs her)."]
                 : []),
-            `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
+            `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`,
+            ...(nameRows.length > 0
+                ? [
+                    '- If a new local must be named this reply, take names in order from this ledger; never invent one. If the ledger runs out, leave them unnamed.',
+                    ...nameRows.map((row, index) => `  ${index + 1}. ${row.masc} (fem: ${row.fem})`)
+                ]
+                : [])
         ].join('\n'));
     }
 
-    if (activeFacts.length > 0) {
+    if (events.length > 0) {
         sections.push(
-            '## ACTIVE EVENTS (RESOLVE IN THIS REPLY)\n\n' +
-            activeFacts.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n---\n\n')
+            '## ACTIVE EVENTS (engine results — resolve in this reply)\n\n' +
+            events.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n---\n\n')
         );
     }
 
-    if (directives.length > 0) {
+    if (steps.length > 0) {
         sections.push(
-            '## SCENE DIRECTIVES\n\n' +
-            directives.map(entry =>
-                `### ${entry.type.toUpperCase()}\n` +
-                (entry.type === 'npc_introduction_context'
-                    ? `${nameRuleLine}\n${nameKitLines.join('\n')}\n\n${entry.packet}`
-                    : entry.packet)
-            ).join('\n\n')
+            '## THIS TURN\'S STEPS (work through in order; skip a step only if its condition does not arise)\n\n' +
+            steps
+                .map((entry, index) => `${index + 1}. ${entry.packet}`)
+                .join('\n\n')
         );
     }
 
-    if (leftovers.length > 0) {
+    if (reference.length > 0) {
         sections.push(
-            '## BACKGROUND\n\n' +
-            leftovers.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
+            '## REFERENCE (consult as the scene touches it)\n\n' +
+            reference.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
         );
     }
 
     return {
         text: sections.join('\n\n---\n\n'),
-        keptEntries: [...activeFacts, ...directives, ...leftovers]
+        keptEntries: [...events, ...steps, ...reference]
     };
 }
 
@@ -16551,41 +16465,6 @@ function travelStepId(message) {
  * whether a job exists. Apply the same delayed-handshake principle to
  * future vendor and site interactions.
  */
-function settlementShopBriefingPacket(state, settlement) {
-    const stock = resolveVendorAction({
-        action: 'stock',
-        zone: state.zone,
-        state
-    });
-
-    const gearNames = stock.catalog.flatMap(entry =>
-        entry.variants.map(option => option.displayName)
-    );
-
-    const potions = herbalistStock(state.zone).map(item => {
-        const name = cosmeticStockName(
-            state,
-            potionCosmeticStockKey(item.id),
-            item.name
-        );
-        const effect = item.type === 'potion'
-            ? `heals ${item.heal} HP`
-            : 'clears debuffs';
-
-        return `${name} (${effect}): ${item.buyPrice}s`;
-    });
-
-    return [
-        `PRIVATE SHOP MENU BRIEFING — ${settlement.label} (${zoneDisplayName(state, state.zone)}).`,
-        `Blacksmith (Stat ${stock.stat}, ${stock.price}s each; pawn value ${stock.pawnValue}s): ` +
-            gearNames.join('; ') + '.',
-        `Herbalist: ${potions.join('; ')}.`,
-        'Civilian Silver Standard (Inn & Taverns): Silver (s) is the smallest and only coin (1s minimum; never coppers, gold, or decimals; basic morning labor pays ~5s). Small inns run a Daily Kitchen (one fresh regional breakfast/pot and one hearty nightly supper; larger towns or wealthier inns may offer richer specialties on request). Bread and a house drink are included with any meal. Benchmarks: 1s per breakfast or midday stew/pot portion; 2s per plate of tonight\'s house supper (3s per plate for a prime roast or upscale town dish); 1s bundled for table extras (olives, cheese, dessert, extra pitcher); 2s hot bath/tub; multiply per plate ordered (e.g. 4 plates). Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s.',
-        'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
-        'Write a compact <template> note recording these Blacksmith and Herbalist menus/prices, the Civilian Silver Standard, and the curio buyer rule so they stay in chat memory.'
-    ].join('\n');
-
-}
 
 globalThis.aethermoorMechanicsInterceptor =
     async function (chat) {
@@ -17258,13 +17137,9 @@ globalThis.aethermoorMechanicsInterceptor =
                 contextState.encounter?.status
             )
         ) {
-            entries.push({
-                id: 'narrative-encounter-request-context',
-                type: 'narrative_encounter_request',
-                packet:
-                    '- **COMBAT ROUTING RULE:**' +
-                    'Any fight about to start — the protagonists announcing they will fight, or creatures defending a site, beasts blocking a task, a negotiation turning violent — is handed to the extension to be resolved there. Before hostilities start, emit inside <plan>: <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack"> (a coordinated group of 3–5 foes) or <AETHERMOOR:REQUEST_ENCOUNTER type="elite"> (for a single significant foe — use this for a single boss animal, champion, or lone monstrosity). The extension rolls stats and leaves them SPOTTED, not engaged; dress the roster to fit the scene. Only fully non-violent resolutions (luring, distracting, sneaking past, trapping without a fight) stay narrative. Otherwise do not roleplay fights or narrate kills yourself, even when the target is an authored quest obstacle.'
-            });
+         entries.push({
+                id: `civilian-expense-context-${settlement.id}`,
+                type: 'civilian_expense',
 
             entries.push({
                 id: `gm-proposal-context-${contextState.zone}`,
@@ -17369,7 +17244,7 @@ globalThis.aethermoorMechanicsInterceptor =
 
                 entries.push({
                     id: `civilian-expense-context-${settlement.id}`,
-                    type: 'civilian_expense',
+                    type: 'economy_reference',
                     packet:
                         '- **Civilian Silver Standard:** Silver (s) is the only coin (1s minimum; never coppers or decimals). ' +
                         'Small inns run a Daily Kitchen (what is cooking on the hearth today, bread & house drink included; richer inns/towns can offer pricier cuts if asked). ' +
@@ -17424,9 +17299,15 @@ globalThis.aethermoorMechanicsInterceptor =
                         type: 'shop_briefing',
                         packet: settlementShopBriefingPacket(
                             contextState,
-                            settlement
+                            settlement,
+                            resolveVendorAction({
+                                action: 'stock',
+                                zone: contextState.zone,
+                                state: contextState
+                            })
                         )
                     });
+
                 } else if (
                     currentSpineEstablished &&
                     (contextState.inventory?.curios || []).length > 0 &&

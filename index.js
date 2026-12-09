@@ -15580,27 +15580,29 @@ function composeAethermoorMemo(entries, state = null) {
     const hasCombat = candidates.some(entry => entry.type === 'combat');
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
-    // Layer 1: locked engine facts. They pass through untouched and lead the reply.
+    // Layer 1: locked engine facts. They pass through untouched and lead the
+    // reply. Work reveals join them only on combat turns, where the steps
+    // layer is suppressed and the reveal must still ship and be consumed.
     const events = candidates.filter(
         entry =>
             COMPOSER_EVENT_TYPES.has(entry.type) ||
-            Boolean(entry.pendingWorkReveal)
+            (hasCombat && Boolean(entry.pendingWorkReveal))
     );
-    // Layer 2: this turn's recipe (one-shot packets). Dropped on combat replies,
-    // where engine facts own the scene.
+    // Layer 2: this turn's recipe (one-shot packets, including work
+    // reveals — a rumor or job offer is an instruction, not a fact).
     const steps = hasCombat
         ? []
         : candidates.filter(
             entry =>
-                !entry.pendingWorkReveal &&
-                COMPOSER_STEP_TYPES.has(entry.type)
+                !COMPOSER_EVENT_TYPES.has(entry.type) &&
+                (
+                    COMPOSER_STEP_TYPES.has(entry.type) ||
+                    Boolean(entry.pendingWorkReveal)
+                )
         );
     // Layer 3: lookup tables for whatever the scene touches.
     const reference = candidates.filter(
-        entry =>
-            !entry.pendingWorkReveal &&
-            !COMPOSER_EVENT_TYPES.has(entry.type) &&
-            !COMPOSER_STEP_TYPES.has(entry.type)
+        entry => !events.includes(entry) && !steps.includes(entry)
     );
 
     events.sort(

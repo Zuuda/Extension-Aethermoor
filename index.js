@@ -15668,7 +15668,7 @@ function composeAethermoorMemo(entries, state = null) {
 
     return {
         text: sections.join('\n\n---\n\n'),
-        keptEntries: [...events, ...steps, ...reference]
+        keptEntries: [...locked, ...ordinary, ...reference]
     };
 }
 

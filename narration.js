@@ -1564,10 +1564,22 @@ export function questDiscoveryContextPacket(quest, state) {
                     'clever use of powers, gear, or mundane work—never require ' +
                     'one secret password). If a <template> for this gate ' +
                     'already exists, enforce it strictly; do not soften or rewrite it.',
+                '* **Living-obstacle caveat:** If the locked obstacle names ' +
+                    'hostile creatures, fighting them is a real encounter — ' +
+                    'route it through <AETHERMOOR:REQUEST_ENCOUNTER> instead ' +
+                    'of narrating a kill.',
                 '* **Goal vs. method:** If the player states a desired outcome ' +
                     'without a workable method (e.g. "we clear it out of the way"), ' +
                     'narrate them starting the attempt, hitting the locked snag, ' +
                     'and stopping on that concrete resistance so they must decide how to tackle it.',
+                '* **Obstacle vs. real fight:** If this obstacle involves living, ' +
+                    'hostile creatures and the crew chooses to FIGHT them to ' +
+                    'incapacity or death, do NOT narrate the fight yourself — ' +
+                    'emit <AETHERMOOR:REQUEST_ENCOUNTER> first (see its rule) and ' +
+                    'let the engine roll the foes. The obstacle lock governs what ' +
+                    'SUCCESS requires, not permission to kill through it. Clever ' +
+                    'non-combat bypasses (luring, distracting, avoiding, trapping) ' +
+                    'stay fully narrative with no tag needed.',
                 '* **Telegraph before break:** If the crew tries a risky or ' +
                     'mismatched approach, show the clear warning sign once ' +
                     '(e.g. metal groaning before shearing, footing slipping) and ' +

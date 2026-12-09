@@ -105,7 +105,17 @@ import {
     regionNodeDisplayLabel,
     equippedKitLine,
     crewLocationStatusLine,
-    settlementShopBriefingPacket
+    settlementShopBriefingPacket,
+    civilianExpensePacket,
+    npcIntroductionPacket,
+    instanceIdentityPacket,
+    instanceThemeRequestPacket,
+    questCargoDeliveryPacket,
+    dungeonCluePacket,
+    dungeonDiscoveryPacket,
+    subplotContextPacket,
+    zoneSpineAmbientPacket,
+    settlementSocialContextPacket
 } from './narration.js';
 
 import { createAethermoorUi } from './ui.js';
@@ -15156,26 +15166,15 @@ async function runStoredMechanic(args) {
             caseResult.created &&
             caseResult.dungeonClue
         ) {
-            const zoneRecordForClue =
-                nextState.world?.zones?.[nextState.zone];
-            const spineForClue = zoneRecordForClue?.spine;
             appendAethermoorHandoff(
                 handoffQueue,
                 {
                     type: 'discovery',
-                    packet: [
-                        'PRIVATE DUNGEON CLUE — do not recite this heading.',
-                        'This region\'s main dungeon is undiscovered. The crew has reached a tile seeded as a clue to its location. Invent the clue yourself and deliver it diegetically in this reply, through whatever natural source fits the scene.',
-                        `Clue register: ${caseResult.dungeonClue.register}. Register guidance: ${caseResult.dungeonClue.guidance}`,
-                        `The clue points ${caseResult.dungeonClue.entranceDirection === 'the settlement itself' ? 'toward the settlement\'s surroundings' : `to the ${caseResult.dungeonClue.entranceDirection}`}. Invent the specific landmark, witness, record, or sign — source it from this region's spine tension, factions, terrain, established locals, or any Pre-Calamity flavor already in play. Do not reuse clue details from previous regions; keep each clue native to this region.`,
-                        'Keep it a lead, not a door: it should tell the crew roughly WHERE to go and give a reason to search there, without handing them a mechanism or a promise of what they will find.',
-                        'The clue is already saved; no tag is needed. When the crew follows it and reaches the indicated area, the engine reveals the dungeon entrance on their arrival there.'
-                    ].join('\n')
+                    packet: dungeonCluePacket(caseResult.dungeonClue)
                 },
                 revision
             );
         }
-
 
         if (
             batch &&
@@ -15187,13 +15186,7 @@ async function runStoredMechanic(args) {
                 handoffQueue,
                 {
                     type: 'discovery',
-                    packet: [
-                        'PRIVATE ZONE DUNGEON DISCOVERY — do not recite this heading.',
-                        `The crew has uncovered the entrance to this region's main dungeon (engine instance: ${caseResult.dungeonDiscovery.instanceId}, presented name: ${caseResult.dungeonDiscovery.entranceLabel}).`,
-                        'Narrate the reveal diegetically, following however the crew searched or the clue directed them. Do NOT enter the dungeon, spawn enemies, or grant loot in this reply.',
-                        'The entrance is now pinned on the regional map; entering is the player\'s decision (Instance tab / engine enter command).',
-                        `Inside: ${caseResult.dungeonDiscovery.wingCount} sealed wings, each guarded by an Elite, and a Boss chamber that unlocks once every wing is cleared (${caseResult.dungeonDiscovery.bossUnlock}).`
-                    ].join('\n')
+                    packet: dungeonDiscoveryPacket(caseResult.dungeonDiscovery)
                 },
                 revision
             );
@@ -15590,12 +15583,14 @@ function composeAethermoorMemo(entries, state = null) {
     const hasCombat = candidates.some(entry => entry.type === 'combat');
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
+    // Layer 1: locked engine facts. They pass through untouched and lead the reply.
     const events = candidates.filter(
         entry =>
             COMPOSER_EVENT_TYPES.has(entry.type) ||
             Boolean(entry.pendingWorkReveal)
     );
-    // Engine facts lead a combat reply; this turn's recipe yields to them.
+    // Layer 2: this turn's recipe (one-shot packets). Dropped on combat replies,
+    // where engine facts own the scene.
     const steps = hasCombat
         ? []
         : candidates.filter(
@@ -15603,6 +15598,7 @@ function composeAethermoorMemo(entries, state = null) {
                 !entry.pendingWorkReveal &&
                 COMPOSER_STEP_TYPES.has(entry.type)
         );
+    // Layer 3: lookup tables for whatever the scene touches.
     const reference = candidates.filter(
         entry =>
             !entry.pendingWorkReveal &&
@@ -15618,16 +15614,19 @@ function composeAethermoorMemo(entries, state = null) {
 
     const sections = [];
 
+    // Layer 0: world physics, phrased as how things work rather than a
+    // wall of prohibitions. The work-deflection line is omitted on turns
+    // where a work event exists so the two never contradict each other.
     sections.push([
-        '## STANDING RULES (always in force)',
-        '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, rewards, dice, combat resolution, loot, quests, and prices. Never invent, price, roll, or award any of these.',
-        '- The engine reports its results in handoffs like this one and reads your `<plan>` tags. Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
+        '## STANDING RULES (world physics, in force every reply)',
+        '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. Never invent, price, roll, or award any of these.',
+        '- The engine reports its results in this handoff and reads your `<plan>` tags. Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
         '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors — never System silver, XP, or Salvage.',
-        '- If the fiction leads to violence (hostile entities, a break in negotiations, an ambush, etc) where a fight is the expected outcome then do NOT roleplay combat. Instead you will make a call to the engine before the first blow by emitting `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` for a coordinated group of 3–5 foes or `<AETHERMOOR:REQUEST_ENCOUNTER type="elite">`  for one significant foe) inside `<plan>`. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay purely narrative.',
+        '- If the fiction leads to violence where a fight is the expected outcome, do NOT roleplay the fight. Emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` (coordinated group of 3–5 foes) or `type="elite"` (one significant foe) inside `<plan>` before the first blow. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.',
         ...(hasWorkEvent
             ? []
             : [
-                '- Work: no NPC has a quest, contract, or paid job to offer this reply, and none should hint that someone else might. Deflect naturally, in character.'
+                '- No NPC has a quest, contract, or paid job to offer this reply, and none should hint that someone else might. Deflect naturally, in character.'
             ])
     ].join('\n'));
 
@@ -15660,14 +15659,14 @@ function composeAethermoorMemo(entries, state = null) {
 
     if (events.length > 0) {
         sections.push(
-            '## ACTIVE EVENTS (engine results — resolve in this reply)\n\n' +
+            '## ENGINE RESULTS (locked facts — resolve in this reply)\n\n' +
             events.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n---\n\n')
         );
     }
 
     if (steps.length > 0) {
         sections.push(
-            '## THIS TURN\'S STEPS (work through in order; skip a step only if its condition does not arise)\n\n' +
+            "## TODAY'S STEPS (work through in order; skip a step only if its condition does not arise)\n\n" +
             steps
                 .map((entry, index) => `${index + 1}. ${entry.packet}`)
                 .join('\n\n')
@@ -16962,28 +16961,7 @@ globalThis.aethermoorMechanicsInterceptor =
                     entries.push({
                         id: `cargo-delivery-${quest.id}`,
                         type: 'quest_delivery_context',
-                        packet: [
-                            'PRIVATE QUEST-CARGO HANDOVER — do not recite.',
-                            `Quest: ${quest.title} (${quest.id}).`,
-                            `Recipient: ${quest.turnIn.recipient}.`,
-                            `Cargo: ${cargo.name}.`,
-                            'The cargo is secured and delivery is ready.',
-                            'Arrival and conversation alone do not complete ' +
-                                'the quest. Give the player an opportunity ' +
-                                'to hand over this cargo.',
-                            'ONLY if the crew actually gives this quest’s ' +
-                                'cargo to the recipient in this reply, ' +
-                                'portray that handover and report:',
-                            `<plan><AETHERMOOR:DELIVERED quest_id=${
-                                quest.id
-                            }></plan>`,
-                            'Do not show a completion window or claim ' +
-                                'rewards have been paid yet. The extension ' +
-                                'validates and pays after this reply; its ' +
-                                'saved completion result informs the next one.',
-                            'Another accepted retrieval quest has its own ' +
-                                'cargo, quest ID, and delivery.'
-                        ].join('\n')
+                        packet: questCargoDeliveryPacket(quest, cargo)
                     });
                 }
             }
@@ -17014,110 +16992,19 @@ globalThis.aethermoorMechanicsInterceptor =
                 contextState.currentLocationId === instance.entranceId
             ) {
                 if (instance.presentation?.established === true) {
-                    const spineRecord =
-                        contextState.world?.zones?.[instance.zone]?.spine;
-                    const spineEstablished =
-                        spineRecord?.established === true;
-                    const factionNames =
-                        Array.isArray(spineRecord?.keyFactions)
-                            ? spineRecord.keyFactions.join(', ')
-                            : null;
-                    const tensionText =
-                        typeof spineRecord?.publicTension === 'string'
-                            ? spineRecord.publicTension
-                            : null;
-
                     entries.push({
                         id: `instance-identity-${instance.id}`,
                         type: 'instance_identity',
-                        packet: [
-                            'PRIVATE SAVED INSTANCE IDENTITY — do not recite.',
-                            `Instance: ${instance.presentation.name}.`,
-                            `Kind: ${instance.presentation.kind}.`,
-                            `Atmosphere: ${
-                                instance.presentation.atmosphere
-                            }.`,
-                            'Keep later room descriptions consistent with this identity and the saved geography.',
-                            'Room count, exits, threats, rewards, and clearance still come only from the engine.',
-                            '',
-                            'The site\'s occupants are a hostile presence, not neutral locals. Let their purpose and the scene\'s details make that clear on their own.',
-                            ...(spineEstablished && (tensionText || factionNames)
-                                ? [
-                                    'Where it fits naturally, tie the site\'s occupants to the region\'s antagonist forces rather than inventing a new faction:',
-                                    ...(tensionText
-                                        ? [`- Regional pressure: ${tensionText}`]
-                                        : []),
-                                    ...(factionNames
-                                        ? [`- Antagonist factions: ${factionNames}`]
-                                        : [])
-                                ]
-                                : [])
-                        ].join('\n')
+                        packet: instanceIdentityPacket(
+                            instance,
+                            contextState.world?.zones?.[instance.zone]?.spine || null
+                        )
                     });
                 } else {
-
-                    const geography =
-                        contextState.world?.zones?.[
-                            instance.zone
-                        ]?.geography?.description ||
-                        'the local region';
-                    const archetype =
-                        INSTANCE_ARCHETYPES[instance.archetypeId] ||
-                        INSTANCE_ARCHETYPES.pre_calamity_ruin;
-                    const roles = archetype.roomRoles;
-
                     entries.push({
                         id: `instance-theme-request-${instance.id}`,
                         type: 'instance_theme_request',
-                        packet: [
-                            'PRIVATE INSTANCE IDENTITY REQUEST.',
-                            `Engine-issued instance ID: ${instance.id}.`,
-                            `Saved geography: ${geography}.`,
-                            `Site archetype: ${archetype.label}.`,
-                            `Expected threat ecology: ${archetype.ecology}`,
-                            ...(instance.label && !/^(?:Known|Hidden|Regional|Contract)\b/i.test(instance.label)
-                                ? [`Established site name (keep this exact name): ${instance.label}.`]
-                                : []),
-                            instance.kind === 'hidden'
-                                ? `This is a rare, off-the-map hidden ${archetype.label.toLowerCase()}. ` +
-                                    'Choose a short locally fitting name, kind of place, ' +
-                                    'and one sentence of atmosphere, optionally weaving ' +
-                                    'in a brief narrative scrap of local or Pre-Calamity lore.'
-                                : `This is a finite fixed site (${archetype.label}). Choose a short ` +
-                                    'locally fitting name, a kind of place, ' +
-                                    'and one sentence of atmosphere.',
-                            'Also provide short, diegetic room names (2–4 words, ' +
-                                'no numbers like "Chamber 1") for these room IDs:',
-                            ...Object.values(instance.rooms || {}).map(room => {
-                                const role =
-                                    room.id === 'entrance'
-                                        ? roles.entrance
-                                        : room.id === 'inner_chamber'
-                                            ? roles.inner_chamber
-                                            : room.id === 'vault_chamber'
-                                                ? roles.vault_chamber
-                                                : room.feature === 'lore'
-                                                    ? roles.lore
-                                                    : room.feature === 'scenic'
-                                                        ? roles.scenic
-                                                        : roles.chamber;
-                                return `- ${room.id}: ${role}`;
-                            }),
-                            'In this reply, place exactly this form ' +
-                                'inside <plan>, replacing the JSON values:',
-                            `<AETHERMOOR:INSTANCE_THEME instance=${
-                                instance.id
-                            }>{"name":"Local site name","kind":"kind of place","atmosphere":"Short atmospheric description","rooms":{${
-                                Object.keys(instance.rooms || {})
-                                    .map(id => `"${id}":"Room name"`)
-                                    .join(',')
-                            }}}</AETHERMOOR:INSTANCE_THEME>`,
-                            'You are naming presentation only. Do not ' +
-                                'add rooms, exits, enemies, puzzles, ' +
-                                'loot, bosses, or rewards.',
-                            'Describe the arrival or current room ' +
-                                'naturally; do not discuss this request.'
-                        ].join('\n')
+                        packet: instanceThemeRequestPacket(contextState, instance)
                     });
                 }
             }
@@ -17137,10 +17024,6 @@ globalThis.aethermoorMechanicsInterceptor =
                 contextState.encounter?.status
             )
         ) {
-         entries.push({
-                id: `civilian-expense-context-${settlement.id}`,
-                type: 'civilian_expense',
-
             entries.push({
                 id: `gm-proposal-context-${contextState.zone}`,
                 type: 'gm_proposal_context',
@@ -17158,18 +17041,7 @@ globalThis.aethermoorMechanicsInterceptor =
             entries.push({
                 id: 'npc-introduction-context',
                 type: 'npc_introduction_context',
-                packet: [
-                    '- Profiles for NEWLY NAMED <NPC> locals interacting with the crew this turn (use in order; skip passersby, prior NPCs, or seeded travelers):',
-                    ...profiles.map((profile, index) =>
-                        `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
-                        (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
-                    ),
-                    '- Play these with everyday restraint—let them show through word choice, pacing, and priorities rather than theatrical caricature. Only write a 1-line <template> if this NPC is likely to recur (shopkeeper, contact, or carries an active wrinkle). Characterization only—never turn a seeded NPC into a quest-giver, broker, or combat encounter.',
-                    '- If an unseeded player appears or speaks in this scene (do not force one; use only when natural in a settlement/hub or if the crew engages players), NEVER use an NPC profile—use this rotated player seed instead:',
-                    ' - CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
-                    ` - Player Seed: Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
-                    ' - Ground whatever they are doing in the actual current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims that the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.'
-                ].join('\n')
+                packet: npcIntroductionPacket(profiles, immortalProfile)
             });
         }
  
@@ -17204,15 +17076,7 @@ globalThis.aethermoorMechanicsInterceptor =
                     )
                 );
 
-                const castEntries = Object.values(
-                    settlement.cast || {}
-                );
-                const castLines = castEntries.map(
-                    entry =>
-                        `- ${entry.name} (${entry.role}): ${entry.blurb}`
-                );
-
-                const workPacket = settlementWorkContextPacket(
+                const socialContext = settlementSocialContextPacket(
                     contextState,
                     settlement
                 );
@@ -17220,37 +17084,16 @@ globalThis.aethermoorMechanicsInterceptor =
                 entries.push({
                     id: `settlement-work-context-${settlement.id}`,
                     type: 'social_context',
-                    packet: [
-                        workPacket,
-                        ...(castLines.length > 0
-                            ? [
-                                'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
-                                ...castLines
-                            ]
-                            : [
-                                '- **CAST PINNING:** When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
-                            ])
-                    ].filter(Boolean).join('\n\n'),
-                    ...(pendingWork
-                        ? {
-                            pendingWorkReveal: {
-                                settlementId: settlement.id,
-                                socialId: pendingWork.id
-                            }
-                        }
+                    packet: socialContext.packet,
+                    ...(socialContext.pendingWorkReveal
+                        ? { pendingWorkReveal: socialContext.pendingWorkReveal }
                         : {})
                 });
-
 
                 entries.push({
                     id: `civilian-expense-context-${settlement.id}`,
                     type: 'economy_reference',
-                    packet:
-                        '- **Civilian Silver Standard:** Silver (s) is the only coin (1s minimum; never coppers or decimals). ' +
-                        'Small inns run a Daily Kitchen (what is cooking on the hearth today, bread & house drink included; richer inns/towns can offer pricier cuts if asked). ' +
-                        'Benchmarks: 1s per breakfast/stew portion, 2s per plate of tonight\'s house supper (3s per plate for a prime roast/upscale specialty), 1s bundled for table extras (olives, dessert, extra drinks), 2s hot bath; multiply per plate ordered (beds 1s/2s/5s via UI). ' +
-                        'ONLY when the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or Inn beds), ' +
-                        'emit once inside <plan>: <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" /> (whole integer silver).'
+                    packet: civilianExpensePacket()
                 });
 
                 const onwardRoadsPacket =
@@ -17331,47 +17174,13 @@ globalThis.aethermoorMechanicsInterceptor =
             const currentSpine = currentZoneRecord?.spine;
 
         if (currentSpine?.established === true) {
-            const msqCompleted =
-                currentZoneRecord?.msq?.status === 'completed';
-            const isCivic = currentSpine.locusId
-                ? currentSpine.locusId === 'settlement_civic'
-                : currentSpine.axisId === 'faction_friction';
-            const forcesLabel = isCivic ? 'Active factions' : 'Key forces';
-            const locusNote =
-                !msqCompleted && currentSpine.locusId === 'wilds_autonomous'
-                    ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
-                    : null;
-            const spineLogLines = (currentZoneRecord?.spineLogs || [])
-                .map(entry => `- ${entry.text}`);
-
             entries.push({
                 id: `zone-spine-ambient-${contextState.zone}`,
                 type: 'zone_spine_context',
-                packet: [
-                    ...(msqCompleted
-                        ? [
-                            `${zoneDisplayName(contextState, contextState.zone)} (Aftermath): ` +
-                            `The main crisis—${currentSpine.publicTension}—was broken ` +
-                            `when the crew defeated ${currentSpine.bossConcept}. ` +
-                            'The defeated threat has not vanished overnight, but it is broken, ' +
-                            'stabilized, or laying low while the crew finishes up in the region.',
-                            `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`
-                        ]
-                        : [
-                            `${zoneDisplayName(contextState, contextState.zone)} — Open pressure: ${currentSpine.publicTension}`,
-                            `${forcesLabel}: ${currentSpine.keyFactions.join(', ')}.`,
-                            ...(locusNote ? [locusNote] : [])
-                        ]),
-                    ...(spineLogLines.length > 0
-                        ? [
-                            'Story so far in this region:',
-                            ...spineLogLines
-                        ]
-                        : []),
-                    'CONTINUITY RULE: When a quest, contract, or main story chapter here reaches its outcome in prose (objective secured, cargo delivered, threat defeated, deal struck), emit ONE concise free-form outcome paragraph (1–3 sentences) inside <plan>: <AETHERMOOR:SPINE_LOG>what happened and its regional consequences</AETHERMOOR:SPINE_LOG>. These entries persist for this region only. Do not log trivial errands or achievements.'
-                ].join('\n')
+                packet: zoneSpineAmbientPacket(contextState, currentZoneRecord)
             });
         }
+
             else if (
                 !entries.some(
                     entry =>
@@ -17402,13 +17211,7 @@ globalThis.aethermoorMechanicsInterceptor =
                     .sort()
                     .join('-')}`,
                 type: 'subplot_context',
-                packet: [
-                    'ONGOING SUBPLOTS (campaign-wide; travel with the crew across regions):',
-                    ...activeSubplots.map(
-                        entry => `- [${entry.id}] ${entry.text}`
-                    ),
-                    'Keep these threads alive when the fiction touches them; do not force them into every scene. To introduce or escalate one, or to settle one, emit inside <plan>: <AETHERMOOR:SUBPLOT id="short-stable-id" status="active">one-sentence current state of the subplot</AETHERMOOR:SUBPLOT> (use status="resolved" with a brief closing sentence when the thread ends). Resolved subplots stop appearing in this list.'
-                ].join('\n')
+                packet: subplotContextPacket(activeSubplots)
             });
         }
 

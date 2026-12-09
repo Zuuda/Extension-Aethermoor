@@ -15701,7 +15701,7 @@ function composeAethermoorMemo(entries, state = null) {
     const nameRows = state ? dealNameLedger(state, NAME_LEDGER_ROWS) : [];
     const nameKitLines = nameRows.length > 0
         ? [
-            '- **NAMING RULE:** NEVER invent a name for any local NPC. Every named local must take a name from the NAME LEDGER below, in order (first named character uses row 1, second uses row 2). If the ledger is empty, leave the character unnamed this reply.';
+            '- **NAMING RULE:** NEVER invent a name for any local NPC. Every named local must take a name from the NAME LEDGER below, in order (first named character uses row 1, second uses row 2). If the ledger is empty, leave the character unnamed this reply.',
             ...nameRows.map((row, index) => `${index + 1}. ${row.masc} (fem: ${row.fem})`),
         ]
         : [];

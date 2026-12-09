@@ -71,6 +71,7 @@ import {
     GEAR_SLOT_LABELS,
     gearSlotLabel,
     formatGearLabel,
+    acquiredItemsCardHtml,
     achievementUnlockedCardHtml,
     shadowBindNarrationPacket,
     TRADE_MARKET_LABELS,
@@ -15699,7 +15700,7 @@ function composeAethermoorMemo(entries, state = null) {
     const nameKitLines = nameRows.length > 0
         ? [
             '**NAME LEDGER (emergency supply — use ONLY if a character must be named):**',
-            ...nameRows.map((row, index) => `${index + 1}. ${row.masc}`),
+            ...nameRows.map((row, index) => `${index + 1}. ${row.masc} (fem: ${row.fem})`),
             'If you invent a name yourself (acceptable when the fiction demands one), it must not be a name already established in this chat, and pin it with <AETHERMOOR:NPC name="..." role="...">one line of characterization</AETHERMOOR:NPC> so it is remembered.'
         ]
         : [];
@@ -15760,9 +15761,6 @@ function composeAethermoorMemo(entries, state = null) {
             leftovers.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
         );
     }
-
-    return sections.join('\n\n---\n\n');
-}
 
     return {
         text: sections.join('\n\n---\n\n'),
@@ -17579,7 +17577,7 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        if (!metadata || entries.length === 0) {
+        if (!metadata || (entries.length === 0 && !contextState?.crew)) {
             console.log('[Aethermoor] No handoff queued');
             return;
         }

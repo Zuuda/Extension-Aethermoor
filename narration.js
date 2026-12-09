@@ -2576,7 +2576,7 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
 
     if (nameRows.length > 0) {
         lines.push(
-            'NAMES — if any character must be named this reply (local or traveler), take names in order from this ledger; never invent one. If the ledger runs out, leave them unnamed:',
+            'NAMES — if any character must be named this reply (local or traveler), take names in order from this ledger; never invent one (SKIP this step if no character needs a name this reply):',
             ...nameRows.map((row, index) => `  ${index + 1}. ${row.masc} (fem: ${row.fem})`)
         );
     }
@@ -2594,7 +2594,7 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
     }
 
     lines.push(
-        'PLAYERS — only if an unseeded player naturally appears or the crew engages one (do not force it). <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
+        'PLAYERS — <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company. If an unseeded player naturally appears or the crew engages one use the following (SKIP this step if no player needs a name this reply):',
         `  Player seed — Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
         '  Ground them in the actual region, terrain, settlement, or regional tension — do not invent monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag.'
     );

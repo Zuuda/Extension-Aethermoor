@@ -15607,22 +15607,29 @@ function composeAethermoorMemo(entries, state = null) {
             (COMPOSER_EVENT_SORT[b.type] ?? 9)
     );
     const steps = [...locked, ...ordinary];
+    // Swap-slot: the deflection step is the default first step; a real
+    // work event (locked packet announcing QUEST FOUND / OFFER / RUMOR,
+    // or a pending work reveal) replaces it instead of coexisting.
+    if (!hasWorkEvent) {
+        steps.unshift({
+            type: 'no_quests_step',
+            packet:
+                'NO QUESTS THIS REPLY: No NPC/player has a quest, contract, or paid job to offer in this reply. If they ask around about work, deflect naturally, in character. Do not invent, hint at, or foreshadow any job, bounty, or reward.'
+        });
+    }
+
     const sections = [];
 
     // Layer 0: how the world works, phrased as physics rather than a wall
-    // of prohibitions. The work-deflection line is omitted on turns where
-    // a work event exists so the two never contradict each other.
+    // of prohibitions. Work deflection lives in the steps layer as a
+    // swap-slot: NO QUESTS by default, replaced by real event steps when
+    // a work event exists.
     sections.push([
         '## HOW THIS WORLD WORKS (in force every reply)',
         '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. You never invent, price, roll, or award any of these; the engine reports its results in this handoff and reads your `<plan>` tags.',
         '- Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
         '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors.',
-        '- If the fiction leads to violence where a fight is the expected outcome, hand it to the engine before the first blow: emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` (coordinated group of 3–5 foes) or `type="elite"` (one significant foe) inside `<plan>`. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.',
-        ...(hasWorkEvent
-            ? []
-            : [
-                '- If the crew asks about work: no NPC has a quest, contract, or paid job to offer this reply — deflect naturally, in character.'
-            ])
+        '- If the fiction leads to violence where a fight is the expected outcome, hand it to the engine before the first blow: emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` (coordinated group of 3–5 foes) or `type="elite"` (one significant foe) inside `<plan>`. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.'
     ].join('\n'));
 
     if (state?.crew) {
@@ -15660,7 +15667,7 @@ function composeAethermoorMemo(entries, state = null) {
                     const prefix = isLockedResult(entry)
                         ? '**ENGINE RESULT — resolve exactly as written; do not alter outcomes:** '
                         : '';
-                    return `${index + 1}. ${prefix}${entry.packet}`;
+                    return `STEP ${index + 1}: ${prefix}${entry.packet}`;
                 })
                 .join('\n\n')
         );

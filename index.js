@@ -11590,7 +11590,7 @@ function resolveGmQuestProposal(test) {
             offered.quest.pitch = pending.pitch;
         }
 
-        state.gmQuestProposals.pending = null;
+        offered.state.gmQuestProposals.pending = null;
 
         return {
             ok: true,
@@ -14299,13 +14299,17 @@ async function resetAethermoorCampaign() {
         );
 
         metadata[AETHERMOOR_METADATA_KEY] = {
-            revision: stored.revision + 1,
-            state: freshState,
-            handoffQueue: []
+            revision,
+            state: nextState,
+            handoffQueue,
+            ...(previous?.lastTurnHandoff
+                ? { lastTurnHandoff: previous.lastTurnHandoff }
+                : {})
         };
 
         try {
             await context.saveMetadata();
+
         } catch (error) {
             metadata[AETHERMOOR_METADATA_KEY] = previous;
             throw error;
@@ -15624,11 +15628,9 @@ const COMPOSER_SCENE_DIRECTIVE_TYPES = new Set([
     'civilian_expense',
     'onward_roads_context',
     'zone_spine_context',
-    'zone_spine_ambient',
     'gm_proposal_context',
     'narrative_encounter_request',
-    'subplot_context',
-    'name_ledger'
+    'subplot_context'
 ]);
 
 const COMPOSER_FACT_TYPES = new Set([
@@ -15710,13 +15712,12 @@ function composeAethermoorMemo(entries, state = null) {
         '- **Ownership:** You portray NPCs, dialogue, and the physical scene. The extension owns all mechanical facts (shops, prices, quests, rewards, encounters, loot)—never invent them.',
         '- **System Rewards Only:** The System—NEVER an NPC—generates and pays quest XP, silver, Rep, and Salvage items. NPCs cannot see System cards and must never promise, mention, or offer System silver or Salvage items as payment.',
         '- **Protocol:** Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs. Refer to regions by their in-world name. Never mention extension mechanics to the players.',
-        '**NO QUESTS OR PAID WORK THIS REPLY** — do NOT have any NPC offer, mention, or hint at a job, contract, bounty, errand, or silver-for-task (solicited or unsolicited). Applies everywhere: settlements, wilds, instances, meals, conversations.'
+        ...(hasWorkEvent
+            ? []
+            : [
+                '**NO QUESTS OR PAID WORK THIS REPLY** — do NOT have any NPC offer, mention, or hint at a job, contract, bounty, errand, or silver-for-task (solicited or unsolicited). Applies everywhere: settlements, wilds, instances, meals, conversations.'
+            ])
     ];
-
-    if (hasWorkEvent) {
-        // Swap-slot: a work event fired, so the revocation yields to it.
-        permanentLines.splice(4, 1);
-    }
 
     permanentLines.push(...nameKitLines);
 

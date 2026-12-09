@@ -14286,12 +14286,9 @@ async function resetAethermoorCampaign() {
         );
 
         metadata[AETHERMOOR_METADATA_KEY] = {
-            revision,
-            state: nextState,
-            handoffQueue,
-            ...(previous?.lastTurnHandoff
-                ? { lastTurnHandoff: previous.lastTurnHandoff }
-                : {})
+            revision: 1,
+            state: freshState,
+            handoffQueue: []
         };
 
         try {

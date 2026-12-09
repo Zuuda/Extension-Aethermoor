@@ -2521,19 +2521,18 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
         : null;
 
     return [
-        'PRIVATE COSMETIC STOCK NAMING REQUEST.',
-        `Region: ${zoneDisplayName(state, targetZone)}.`,
+        `STEP: name the region's stock to fit ${zoneDisplayName(state, targetZone)}, then emit the tag below inside <plan>.`,
         `Geography: ${zoneRecord.geography.description}.`,
         ...(flavor
             ? [
                 `Regional Flavor: ${flavor.label} — ${flavor.hook}`,
                 ...(flavor.splinterVariant
                     ? [
-                        'SPLINTER VARIANT: This flavor appeared earlier' +
+                        'Splinter variant: this flavor appeared earlier' +
                             (flavor.previousRegionName
                                 ? ` in ${flavor.previousRegionName}`
                                 : '') +
-                            '. Give the region, settlement, and gear a distinct splinter twist.'
+                            ' — give the names a distinct splinter twist.'
                     ]
                     : [])
             ]
@@ -2541,29 +2540,17 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
         ...(blueprint
             ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
             : []),
-        'In this reply, fill in the JSON template below. Copy every key ' +
-            'EXACTLY as written, including any ":standard", ":vitality", ' +
-            '":luck", or ":bulwark" ending, and replace only the placeholder ' +
-            'values with fictional item names:',
+        'Copy every key EXACTLY as written (including any ":standard", ":vitality", ":luck", or ":bulwark" ending) and replace only the placeholder values:',
         ...missingNamingEntries.map(entry =>
             `- ${entry.key}: ${entry.description}`
         ),
-        'Put it inside this exact form in <plan>, preserving every key:',
         `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>${JSON.stringify(
             Object.fromEntries(
                 missingNamingEntries.map(entry => [entry.key, 'cosmetic name'])
             )
         )}</AETHERMOOR:STOCK_NAMES>`,
-        'Replace the example JSON with ALL requested ' +
-            'keys. Use the keys exactly. Give each item ' +
-            'a distinct, evocative, locally grounded name ' +
-            '(vary materials, craft styles, and motifs—do ' +
-            'not repeat the same material prefix across ' +
-            'every item). Names are cosmetic only: no ' +
-            'numbers, HP, prices, tiers, stats, or ' +
-            'mechanical claims.',
-        'Do not recite this request or delay the ' +
-            'ordinary scene to discuss naming.'
+        'Give each item a distinct, evocative, locally grounded name — vary materials, craft styles, and motifs rather than repeating one material prefix. Names are cosmetic only: no numbers, HP, prices, tiers, stats, or mechanical claims.',
+        'Handle this quietly within the reply; do not pause the ordinary scene to discuss naming.'
     ].join('\n');
 }
 

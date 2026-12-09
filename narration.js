@@ -16,7 +16,10 @@ import {
     SHADOW_TYPE_LABELS,
     shadowSummaryText,
     formatAchievementBonus,
-    narrativeFoeLabel
+    narrativeFoeLabel,
+    herbalistStock,
+    cosmeticStockName,
+    potionCosmeticStockKey
 } from './core.js';
 
 function findSavedQuest(state, questId) {
@@ -2255,6 +2258,135 @@ export function onwardRoadsContextPacket(state) {
                 (option.transitBridge ? ` Via ${option.transitBridge}.` : '')
             );
         })
+    ].join('\n');
+}
+
+export function regionNodeDisplayLabel(state, regionMap, nodeId) {
+    const node = regionMap?.nodes?.[nodeId];
+    if (!node) return state.places?.[nodeId]?.label || nodeId;
+
+    if (node.kind === 'settlement') {
+        const settlement = Object.values(state.world?.settlements || {}).find(
+            entry => entry.locationId === nodeId
+        );
+        return settlement?.label || node.label;
+    }
+
+    if (node.instanceId && state.instances?.[node.instanceId]?.label) {
+        return state.instances[node.instanceId].label;
+    }
+
+    if (node.kind === 'border' && node.onwardOptionId) {
+        const zoneRecord = state.world?.zones?.[regionMap.zone];
+        const opt = (zoneRecord?.onwardOptions || []).find(
+            entry => entry.id === node.onwardOptionId
+        );
+        if (opt) {
+            const named = opt.regionName || opt.settlementName || opt.flavorLabel;
+            return `${opt.direction} Border (${named})`;
+        }
+    }
+
+    return state.places?.[nodeId]?.label || node.label;
+}
+
+export function equippedKitLine(state) {
+    const fmtOwner = owner => {
+        const gear = state.crew?.gear?.[owner] || {};
+        const names = Object.values(gear)
+            .filter(item => item && Number(item.stat ?? item.rawStat ?? 0) > 0)
+            .map(item => item.name || 'unnamed gear');
+        return names.length > 0 ? names.join(', ') : 'nothing equipped';
+    };
+    return `- **Equipped Kit:** Tansy: ${fmtOwner('tansy')} | Q'tik: ${fmtOwner('qtik')}`;
+}
+
+export function crewLocationStatusLine(state) {
+    const regionName = zoneDisplayName(state, state.zone);
+    const zoneRecord = state.world?.zones?.[state.zone];
+    const primarySettlement = zoneRecord
+        ? state.world?.settlements?.[zoneRecord.primarySettlementId]
+        : null;
+    const hubLabel = primarySettlement?.label || 'town';
+
+    if (state.activeInstanceId) {
+        const inst = state.instances?.[state.activeInstanceId];
+        const room = inst?.rooms?.[inst.currentRoomId];
+        const instLabel = inst?.label || 'an instance';
+        const roomLabel = room?.label ? ` — ${room.label}` : '';
+        return `**Location:** Inside ${instLabel}${roomLabel} (${regionName}). Do not leave the site or return to ${hubLabel} in prose without an engine move.`;
+    }
+
+    if (state.currentJourney) {
+        return `**Location:** Traveling on the road toward ${state.currentJourney.destinationLabel || 'the next destination'} (${regionName}). Do not arrive or return to ${hubLabel} in prose without an engine move.`;
+    }
+
+    const locId = state.currentLocationId;
+    const settlement = Object.values(state.world?.settlements || {}).find(
+        entry => entry.locationId === locId && entry.zone === state.zone
+    );
+    if (settlement) {
+        return `- **Location:** ${settlement.label} (settlement, ${regionName}).`;
+    }
+
+    const regionMap = zoneRecord?.regionMap;
+    const placeLabel = regionMap?.nodes?.[locId]
+        ? regionNodeDisplayLabel(state, regionMap, locId)
+        : (state.places?.[locId]?.label || 'the wilds');
+
+    let distanceText = '';
+    if (regionMap?.nodes?.[locId] && regionMap.hubId && regionMap.nodes[regionMap.hubId]) {
+        const dist = { [regionMap.hubId]: 0 };
+        const queue = [regionMap.hubId];
+        while (queue.length > 0) {
+            const cur = queue.shift();
+            if (cur === locId) break;
+            for (const nextId of regionMap.nodes[cur]?.exits || []) {
+                if (dist[nextId] === undefined) {
+                    dist[nextId] = dist[cur] + 1;
+                    queue.push(nextId);
+                }
+            }
+        }
+        if (Number.isInteger(dist[locId]) && dist[locId] > 0) {
+            const hops = dist[locId];
+            distanceText = ` — ${hops} ${hops === 1 ? 'stretch' : 'stretches'} out from ${hubLabel}`;
+        }
+    }
+
+    return `**Location:** ${placeLabel} (${regionName}${distanceText}). Do not march the crew back to ${hubLabel} or change locations in prose without an engine move.`;
+}
+
+/*
+ * Shop menu briefing for the handoff. The caller (index.js) computes the
+ * vendor stock, keeping this module free of mechanics imports.
+ */
+export function settlementShopBriefingPacket(state, settlement, stock) {
+    const gearNames = stock.catalog.flatMap(entry =>
+        entry.variants.map(option => option.displayName)
+    );
+
+    const potions = herbalistStock(state.zone).map(item => {
+        const name = cosmeticStockName(
+            state,
+            potionCosmeticStockKey(item.id),
+            item.name
+        );
+        const effect = item.type === 'potion'
+            ? `heals ${item.heal} HP`
+            : 'clears debuffs';
+
+        return `${name} (${effect}): ${item.buyPrice}s`;
+    });
+
+    return [
+        `PRIVATE SHOP MENU BRIEFING — ${settlement.label} (${zoneDisplayName(state, state.zone)}).`,
+        `Blacksmith (Stat ${stock.stat}, ${stock.price}s each; pawn value ${stock.pawnValue}s): ` +
+            gearNames.join('; ') + '.',
+        `Herbalist: ${potions.join('; ')}.`,
+        'Civilian Silver Standard (Inn & Taverns): Silver (s) is the smallest and only coin (1s minimum; never coppers, gold, or decimals; basic morning labor pays ~5s). Small inns run a Daily Kitchen (one fresh regional breakfast/pot and one hearty nightly supper; larger towns or wealthier inns may offer richer specialties on request). Bread and a house drink are included with any meal. Benchmarks: 1s per breakfast or midday stew/pot portion; 2s per plate of tonight\'s house supper (3s per plate for a prime roast or upscale town dish); 1s bundled for table extras (olives, cheese, dessert, extra pitcher); 2s hot bath/tub; multiply per plate ordered (e.g. 4 plates). Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s.',
+        'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
+        'Write a compact <template> note recording these Blacksmith and Herbalist menus/prices, the Civilian Silver Standard, and the curio buyer rule so they stay in chat memory.'
     ].join('\n');
 }
 

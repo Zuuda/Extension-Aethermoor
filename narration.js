@@ -2571,27 +2571,34 @@ export function civilianExpensePacket() {
     ].join('\n');
 }
 export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) {
-    return [
-        ...(nameRows.length > 0
-            ? [
-                'NAME LEDGER: if any character must be named this reply (local or traveler), take names in order from this ledger; never invent one. If the ledger runs out, leave them unnamed:',
-                ...nameRows.map((row, index) => `  ${index + 1}. ${row.masc} (fem: ${row.fem})`)
-            ]
-            : []),
-        ...(profiles.length > 0
-            ? [
-                'NEW LOCALS: if you introduce newly named <NPC> locals this turn, use these profiles in order (skip passersby, prior NPCs, or seeded travelers):',
-                ...profiles.map((profile, index) =>
-                    `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
-                    (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
-                ),
-                'Show each profile through word choice, pacing, and priorities rather than caricature. Write a 1-line <template> only for likely-recurring NPCs (shopkeeper, contact, or an active wrinkle). These are characterization seeds only — a seeded NPC is never a quest-giver, broker, or combat encounter.'
-            ]
-            : []),
-        'PLAYERS (only if an unseeded player naturally appears or the crew engages one — do not force it): <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
+    const lines = [];
+
+    if (nameRows.length > 0) {
+        lines.push(
+            'NAMES — if any character must be named this reply (local or traveler), take names in order from this ledger; never invent one. If the ledger runs out, leave them unnamed:',
+            ...nameRows.map((row, index) => `  ${index + 1}. ${row.masc} (fem: ${row.fem})`)
+        );
+    }
+
+    if (profiles.length > 0) {
+        lines.push(
+            'LOCAL PROFILES — if you introduce newly named <NPC> locals this turn, use these in order (skip passersby, prior NPCs, or seeded travelers):',
+            ...profiles.map((profile, index) =>
+                `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
+                (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
+            ),
+            'Show each profile through word choice, pacing, and priorities rather than caricature. These are characterization seeds only — a seeded NPC is never a quest-giver, broker, or combat encounter.',
+            'CAST PINNING — when a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Write a 1-line <template> for the same recurring NPCs.'
+        );
+    }
+
+    lines.push(
+        'PLAYERS — only if an unseeded player naturally appears or the crew engages one (do not force it). <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
         `  Player seed — Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
         '  Ground them in the actual region, terrain, settlement, or regional tension — do not invent monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag.'
-    ].join('\n');
+    );
+
+    return lines.join('\n');
 }
 
 export function instanceIdentityPacket(instance, spineRecord) {
@@ -2804,9 +2811,7 @@ export function settlementSocialContextPacket(contextState, settlement) {
                     'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
                     ...castLines
                 ]
-                : [
-                    '- **CAST PINNING:** When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
-                ])
+                : [])
         ].filter(Boolean).join('\n\n'),
         ...(pendingWork
             ? {

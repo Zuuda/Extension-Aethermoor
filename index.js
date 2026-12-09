@@ -15669,17 +15669,22 @@ function composeAethermoorMemo(entries, state = null) {
     const hasCombat = candidates.some(entry => entry.type === 'combat');
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
+    // Locked results and pending settlement work offers always lead as active events.
     // Scene-setting directives are dropped while combat narration leads.
     const activeFacts = candidates.filter(
-        entry => COMPOSER_FACT_TYPES.has(entry.type)
+        entry =>
+            COMPOSER_FACT_TYPES.has(entry.type) ||
+            Boolean(entry.pendingWorkReveal)
     );
     const directives = candidates.filter(
         entry =>
+            !entry.pendingWorkReveal &&
             COMPOSER_SCENE_DIRECTIVE_TYPES.has(entry.type) &&
-            !(hasCombat && entry.type !== 'combat')
+            !hasCombat
     );
     const leftovers = candidates.filter(
         entry =>
+            !entry.pendingWorkReveal &&
             !COMPOSER_FACT_TYPES.has(entry.type) &&
             !COMPOSER_SCENE_DIRECTIVE_TYPES.has(entry.type)
     );
@@ -15759,20 +15764,30 @@ function composeAethermoorMemo(entries, state = null) {
     return sections.join('\n\n---\n\n');
 }
 
-function makeAethermoorHandoffMessage(entries, state = null) {
     return {
-        is_user: false,
-        is_system: true,
-        role: 'system',
-        name: 'Aethermoor Mechanics',
-        send_date: Date.now(),
-        extra: {
-            type: 'narrator'
-        },
-        mes:
-            `${AETHERMOOR_HANDOFF_MARKER}\n` +
-            composeAethermoorMemo(entries, state) +
-            `\n${AETHERMOOR_HANDOFF_MARKER}`
+        text: sections.join('\n\n---\n\n'),
+        keptEntries: [...activeFacts, ...directives, ...leftovers]
+    };
+}
+
+function makeAethermoorHandoffMessage(entries, state = null) {
+    const { text, keptEntries } = composeAethermoorMemo(entries, state);
+    return {
+        keptEntries,
+        message: {
+            is_user: false,
+            is_system: true,
+            role: 'system',
+            name: 'Aethermoor Mechanics',
+            send_date: Date.now(),
+            extra: {
+                type: 'narrator'
+            },
+            mes:
+                `${AETHERMOOR_HANDOFF_MARKER}\n` +
+                text +
+                `\n${AETHERMOOR_HANDOFF_MARKER}`
+        }
     };
 }
 
@@ -17330,14 +17345,16 @@ globalThis.aethermoorMechanicsInterceptor =
                         `- ${entry.name} (${entry.role}): ${entry.blurb}`
                 );
 
+                const workPacket = settlementWorkContextPacket(
+                    contextState,
+                    settlement
+                );
+
                 entries.push({
                     id: `settlement-work-context-${settlement.id}`,
                     type: 'social_context',
                     packet: [
-                        settlementWorkContextPacket(
-                            contextState,
-                            settlement
-                        ),
+                        workPacket,
                         ...(castLines.length > 0
                             ? [
                                 'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
@@ -17346,7 +17363,7 @@ globalThis.aethermoorMechanicsInterceptor =
                             : [
                                 'CAST PINNING: When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Pinned locals persist for this settlement.'
                             ])
-                    ].join('\n\n'),
+                    ].filter(Boolean).join('\n\n'),
                     ...(pendingWork
                         ? {
                             pendingWorkReveal: {
@@ -17356,6 +17373,7 @@ globalThis.aethermoorMechanicsInterceptor =
                         }
                         : {})
                 });
+
 
                 entries.push({
                     id: `civilian-expense-context-${settlement.id}`,
@@ -17568,10 +17586,13 @@ globalThis.aethermoorMechanicsInterceptor =
 
         // The handoff is inserted for generation. Retain its exact object
         // and metadata reference so cleanup cannot affect another chat.
-        const message = makeAethermoorHandoffMessage(entries, contextState);
+        const { message, keptEntries } = makeAethermoorHandoffMessage(
+            entries,
+            contextState
+        );
 
         recordNarrationDebug('handoff_injected', {
-            handoffIds: entries.map(entry => entry.id),
+            handoffIds: keptEntries.map(entry => entry.id),
             text: message.mes
         });
         chat.splice(
@@ -17588,8 +17609,8 @@ globalThis.aethermoorMechanicsInterceptor =
             metadata,
             userIndex: lastUserIndex,
             persistentEntries,
-            ids: entries.map(entry => entry.id),
-            pendingWorkReveals: entries
+            ids: keptEntries.map(entry => entry.id),
+            pendingWorkReveals: keptEntries
                 .map(entry => entry.pendingWorkReveal)
                 .filter(Boolean),
             deferredCompletionNotice
@@ -17598,8 +17619,8 @@ globalThis.aethermoorMechanicsInterceptor =
         console.log(
             '[Aethermoor] Injected ordered mechanics handoff',
             {
-                count: entries.length,
-                ids: entries.map(entry => entry.id)
+                count: keptEntries.length,
+                ids: keptEntries.map(entry => entry.id)
             }
         );
     };

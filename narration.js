@@ -1651,6 +1651,7 @@ export function questDiscoveryContextPacket(quest, state) {
         );
     }
     lines.push(
+        '* **First-arrival briefing:** Record the subject, location, and any obstacle lock in `<template>` now; this full briefing will not be re-sent on later turns.',
         '* **If the object is actually recovered or exposed, report:**',
         `<plan><AETHERMOOR:FOUND quest_item=${discovery.id}></plan>`,
         '* Keep the story in-world. Do not recite these instructions, ' +
@@ -1658,6 +1659,26 @@ export function questDiscoveryContextPacket(quest, state) {
     );
 
     return lines.join('\n');
+}
+
+export function questDiscoveryReminderPacket(quest) {
+    if (
+        quest?.status !== 'in_progress' ||
+        quest.objectiveResolution
+    ) {
+        return null;
+    }
+
+    const discovery = quest.discoveries?.find(
+        item => item.id === quest.currentGate?.requiredDiscoveryId
+    );
+
+    if (!discovery || discovery.state === 'acquired') return null;
+
+    return [
+        `* **ACTIVE QUEST HERE:** ${quest.title} (${quest.id}) — Objective: ${quest.currentGate.objective}`,
+        `* **Follow your locked <template>** for ${discovery.name} and any obstacle (if a fight breaks out, use \`<AETHERMOOR:REQUEST_ENCOUNTER>\`). When actually recovered or exposed, emit: \`<plan><AETHERMOOR:FOUND quest_item=${discovery.id}></plan>\``
+    ].join('\n');
 }
 
 export function questTerminalNarrationPacket(encounter, quest) {

@@ -15589,56 +15589,131 @@ function crewLocationStatusLine(state) {
     return `**Location:** ${placeLabel} (${regionName}${distanceText}). Do not march the crew back to ${hubLabel} or change locations in prose without an engine move.`;
 }
 
-function makeAethermoorHandoffMessage(entries, state = null) {
-    const hasCombatHandoff = entries.some(entry => entry.type === 'combat');
+/*
+ * HANDOFF COMPOSER
+ *
+ * Single assembly point for the per-reply mechanics memo. The interceptor
+ * produces candidate entries; this function classifies them, resolves
+ * conflicts, orders sections, and emits one document. Design rules:
+ * - Locked engine-result entries (combat, discovery, rumor_arrival,
+ *   achievement) are FACT packets: they pass through untouched.
+ * - Recomposable context (state, name kit, revocations) is composed fresh
+ *   every turn; a swipe re-runs the composer but locked entries survive
+ *   via lastTurnHandoff, so nothing engine-owned is lost or re-rolled.
+ * - Swap-slots: positions where two packets compete and code picks one.
+ *   Currently: NO_QUESTS vs a work event (QUEST FOUND / OFFER / RUMOR).
+ * - Combat override: combat FACTs lead; scene-setting DIRECTIVE packets
+ *   (shop menus, naming requests, theme requests, NPC profiles) are
+ *   dropped for that reply. Facts always survive.
+ */
 
-    const hasQuestOrRumorOffer = entries.some(entry =>
-        Boolean(entry.pendingWorkReveal) ||
-        /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|RUMOR HOOK)/.test(
+const NAME_LEDGER_ROWS = 2;
+
+const COMPOSER_SCENE_DIRECTIVE_TYPES = new Set([
+    'quest_context',
+    'quest_delivery_context',
+    'instance_theme_request',
+    'instance_identity',
+    'cosmetic_naming',
+    'zone_spine_request',
+    'shop_briefing',
+    'npc_introduction_context',
+    'social_context',
+    'civilian_expense',
+    'onward_roads_context',
+    'zone_spine_context',
+    'zone_spine_ambient',
+    'gm_proposal_context',
+    'narrative_encounter_request',
+    'subplot_context',
+    'name_ledger'
+]);
+
+const COMPOSER_FACT_TYPES = new Set([
+    'combat',
+    'discovery',
+    'rumor_arrival',
+    'achievement'
+]);
+
+const COMPOSER_FACT_SORT = {
+    combat: 0,
+    rumor_arrival: 1,
+    discovery: 2,
+    achievement: 3
+};
+
+function composerEntryHasWorkEvent(entry) {
+    if (!entry) return false;
+
+    if (entry.pendingWorkReveal) return true;
+
+    // Locked discovery/rumor packets carry work offers inside their prose.
+    // Known event types only; unknown types never suppress the revocation.
+    if (
+        entry.type === 'discovery' ||
+        entry.type === 'rumor_arrival'
+    ) {
+        return /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|RUMOR HOOK)/.test(
             entry.packet || ''
-        )
-    );
-
-
-    const activeTypes = new Set([
-        'combat',
-        'discovery',
-        'rumor_arrival',
-        'achievement'
-    ]);
-    const directiveTypes = new Set([
-        'quest_context',
-        'quest_delivery_context',
-        'instance_theme_request',
-        'instance_identity',
-        'cosmetic_naming',
-        'zone_spine_request',
-        'shop_briefing'
-    ]);
-
-    const activeEntries = [];
-    const directiveEntries = [];
-    const backgroundEntries = [];
-
-    for (const entry of entries) {
-        if (activeTypes.has(entry.type) || entry.pendingWorkReveal) {
-            activeEntries.push(entry);
-        } else if (directiveTypes.has(entry.type)) {
-            directiveEntries.push(entry);
-        } else {
-            backgroundEntries.push(entry);
-        }
+        );
     }
 
-    const formatEntry = entry =>
-        `### ${entry.type.toUpperCase()}\n${entry.packet}`;
+    return false;
+}
 
-    const sections = [
-        '## PRIVATE ROLEPLAY CONTEXT\n' +
-        '- **Ownership:** You portray NPCs, dialogue, and the physical scene. The extension owns all mechanical facts (shops, prices, quests, rewards, encounters, loot)—never invent them.\n' +
-        '- **System Rewards Only:** The System—NEVER an NPC—generates and pays quest XP, silver, Rep, and Salvage items. NPCs cannot see System cards and must never promise, mention, or offer System silver or Salvage items as payment (even if an item’s name fits their trade).\n' +
-        '- **Protocol & Naming:** Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs. Refer to regions by their in-world name, never "Zone 1/2". Never mention this split to the players.'
+function composeAethermoorMemo(entries, state = null) {
+    const candidates = Array.isArray(entries) ? entries.slice() : [];
+
+    const hasCombat = candidates.some(entry => entry.type === 'combat');
+    const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
+
+    // Scene-setting directives are dropped while combat narration leads.
+    const activeFacts = candidates.filter(
+        entry => COMPOSER_FACT_TYPES.has(entry.type)
+    );
+    const directives = candidates.filter(
+        entry =>
+            COMPOSER_SCENE_DIRECTIVE_TYPES.has(entry.type) &&
+            !(hasCombat && entry.type !== 'combat')
+    );
+    const leftovers = candidates.filter(
+        entry =>
+            !COMPOSER_FACT_TYPES.has(entry.type) &&
+            !COMPOSER_SCENE_DIRECTIVE_TYPES.has(entry.type)
+    );
+
+    activeFacts.sort(
+        (a, b) =>
+            (COMPOSER_FACT_SORT[a.type] ?? 9) -
+            (COMPOSER_FACT_SORT[b.type] ?? 9)
+    );
+
+    const nameRows = state ? dealNameLedger(state, NAME_LEDGER_ROWS) : [];
+    const nameKitLines = nameRows.length > 0
+        ? [
+            '**NAME LEDGER (emergency supply — use ONLY if a character must be named):**',
+            ...nameRows.map((row, index) => `${index + 1}. ${row.masc}`),
+            'If you invent a name yourself (acceptable when the fiction demands one), it must not be a name already established in this chat, and pin it with <AETHERMOOR:NPC name="..." role="...">one line of characterization</AETHERMOOR:NPC> so it is remembered.'
+        ]
+        : [];
+
+    const permanentLines = [
+        '## PRIVATE ROLEPLAY CONTEXT',
+        '- **Ownership:** You portray NPCs, dialogue, and the physical scene. The extension owns all mechanical facts (shops, prices, quests, rewards, encounters, loot)—never invent them.',
+        '- **System Rewards Only:** The System—NEVER an NPC—generates and pays quest XP, silver, Rep, and Salvage items. NPCs cannot see System cards and must never promise, mention, or offer System silver or Salvage items as payment.',
+        '- **Protocol:** Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs. Refer to regions by their in-world name. Never mention extension mechanics to the players.',
+        '**NO QUESTS OR PAID WORK THIS REPLY** — do NOT have any NPC offer, mention, or hint at a job, contract, bounty, errand, or silver-for-task (solicited or unsolicited). Applies everywhere: settlements, wilds, instances, meals, conversations.'
     ];
+
+    if (hasWorkEvent) {
+        // Swap-slot: a work event fired, so the revocation yields to it.
+        permanentLines.splice(4, 1);
+    }
+
+    permanentLines.push(...nameKitLines);
+
+    const sections = [permanentLines.join('\n')];
 
     if (state?.crew) {
         const statusLine = aethermoorUi.aethermoorStatusReadouts(state).map(r => {
@@ -15647,48 +15722,43 @@ function makeAethermoorHandoffMessage(entries, state = null) {
             return r.text;
         }).join(' | ');
 
-        const statusLines = [
+        sections.push([
             '## CREW STATUS',
             statusLine,
             crewLocationStatusLine(state),
             equippedKitLine(state),
-            ...(hasCombatHandoff
-                ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood, and restorative potions, proper rest, or life-siphon replenish it (only 0 shatters it and downs her)."]
+            ...(hasCombat
+                ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood (only 0 shatters it and downs her)."]
                 : []),
-            `**Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change—used, eaten, bought, lost—emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
-        ];
-        sections.push(statusLines.join('\n'));
+            `**Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
+        ].join('\n'));
     }
 
-    if (activeEntries.length > 0) {
+    if (activeFacts.length > 0) {
         sections.push(
             '## ACTIVE EVENTS (RESOLVE IN THIS REPLY)\n\n' +
-            activeEntries.map(formatEntry).join('\n\n---\n\n')
+            activeFacts.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n---\n\n')
         );
     }
 
-    if (directiveEntries.length > 0) {
+    if (directives.length > 0) {
         sections.push(
             '## SCENE DIRECTIVES\n\n' +
-            directiveEntries.map(formatEntry).join('\n\n')
+            directives.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
         );
     }
 
-    const backgroundBlocks = backgroundEntries.map(formatEntry);
-    if (!hasQuestOrRumorOffer) {
-        backgroundBlocks.push(
-            '### NO QUESTS OR PAID WORK THIS REPLY\n' +
-            'Do NOT have any NPC offer a job, contract, bounty, errand, silver-for-task, or ruin-clearing pitch (solicited or unsolicited).'
-        );
-    }
-
-    if (backgroundBlocks.length > 0) {
+    if (leftovers.length > 0) {
         sections.push(
-            '## BACKGROUND TOOLS & GUARDRAILS\n\n' +
-            backgroundBlocks.join('\n\n')
+            '## BACKGROUND\n\n' +
+            leftovers.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
         );
     }
 
+    return sections.join('\n\n---\n\n');
+}
+
+function makeAethermoorHandoffMessage(entries, state = null) {
     return {
         is_user: false,
         is_system: true,
@@ -15700,7 +15770,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
         },
         mes:
             `${AETHERMOOR_HANDOFF_MARKER}\n` +
-            sections.join('\n\n---\n\n') +
+            composeAethermoorMemo(entries, state) +
             `\n${AETHERMOOR_HANDOFF_MARKER}`
     };
 }
@@ -15776,7 +15846,7 @@ async function burnDealtNamesFromReply(replyText) {
 
     if (!stored?.state) return;
 
-    const dealt = dealNameLedger(stored.state, 6);
+    const dealt = dealNameLedger(stored.state, NAME_LEDGER_ROWS);
     const used = dealt.filter(
         row => replyText.includes(row.masc) || replyText.includes(row.fem)
     );
@@ -17222,32 +17292,7 @@ globalThis.aethermoorMechanicsInterceptor =
             });
         }
 
-        /*
-         * Stable 6-row name ledger. Rows persist across turns and only
-         * refill once consumed names are burned from an assistant reply.
-         * Covers any mix of 1–4+ newly named locals or players.
-         */
-        if (
-            contextState &&
-            contextState.encounter?.status !== 'active'
-        ) {
-            const ledgerRows = dealNameLedger(contextState, 6);
-
-            if (ledgerRows.length > 0) {
-                entries.push({
-                    id: `name-ledger-${ledgerRows.map(row => row.masc).join('-')}`,
-                    type: 'name_ledger',
-                    packet: [
-                        'NAME LEDGER — when introducing a NEW named character (local NPC or player), take the next unused number below IN ORDER and use its exact spelling (pick the masc/fem form that fits the character). Do not invent your own names. Skip numbers already used by characters established in the scene. Leftover rows stay available on later turns.',
-                        ...ledgerRows.map(
-                            (row, index) =>
-                                `${index + 1}. ${row.masc} (fem form: ${row.fem})`
-                        )
-                    ].join('\n')
-                });
-            }
-        }
-
+ 
         /*
          * Supply the interaction rule on ordinary settlement replies,
          * not only after a quest result has already been queued. Include

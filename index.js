@@ -17076,14 +17076,16 @@ globalThis.aethermoorMechanicsInterceptor =
                     settlement
                 );
 
-                entries.push({
-                    id: `settlement-work-context-${settlement.id}`,
-                    type: 'social_context',
-                    packet: socialContext.packet,
-                    ...(socialContext.pendingWorkReveal
-                        ? { pendingWorkReveal: socialContext.pendingWorkReveal }
-                        : {})
-                });
+                if (socialContext.packet) {
+                    entries.push({
+                        id: `settlement-work-context-${settlement.id}`,
+                        type: 'social_context',
+                        packet: socialContext.packet,
+                        ...(socialContext.pendingWorkReveal
+                            ? { pendingWorkReveal: socialContext.pendingWorkReveal }
+                            : {})
+                    });
+                }
 
                 entries.push({
                     id: `civilian-expense-context-${settlement.id}`,

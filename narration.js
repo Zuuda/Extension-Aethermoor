@@ -1228,14 +1228,60 @@ const PUBLIC_QUEST_FACT_KEYS = {
     courier_recovery: ['sponsor', 'item', 'place', 'stakes']
 };
 
-export function publicQuestFactLines(quest) {
+/*
+ * Fact keys render as the diegetic questions a GM actually answers in
+ * prose; the engine's internal keys never leak into the packet.
+ */
+const QUEST_FACT_QUESTIONS = {
+    sponsor: "Who's affected",
+    cache: "What's hidden",
+    item: "What's missing",
+    person: "Who's missing",
+    task: "What's needed",
+    threat: 'The threat',
+    site: 'Where',
+    place: 'Where',
+    stakes: 'Why it matters'
+};
+
+/*
+ * Shared body for every System quest offer (social, overland/rumor,
+ * pack drop, and MSQ). One shape with three variable parts: the
+ * headline, how the crew heard about it, and any archetype- or
+ * chapter-specific extra lines. Callers never re-state reward rules,
+ * payment rules, or the label/tag instructions — this body owns them.
+ */
+function questOfferBodyLines({
+    quest,
+    state,
+    headline,
+    heardLines = [],
+    extraLines = [],
+    stagingLines = []
+}) {
     const keys = PUBLIC_QUEST_FACT_KEYS[quest.archetype?.id] || [];
-    return keys
+    const factLines = keys
         .filter(key => typeof quest.facts?.[key] === 'string')
         .map(key =>
-            `${key === 'sponsor' ? 'affected party' : key}: ` +
-            quest.facts[key]
+            `- **${QUEST_FACT_QUESTIONS[key] || key}:** ${quest.facts[key]}`
         );
+
+    return [
+        headline,
+        ...heardLines,
+        '',
+        ...(factLines.length > 0
+            ? ['What the region knows:', ...factLines]
+            : []),
+        ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
+        ...extraLines,
+        `- **Objective:** ${quest.currentGate.objective}`,
+        '',
+        ...stagingLines,
+        ...questLabelInstructionLines(quest),
+        '',
+        contractOfferedCardHtml(quest)
+    ];
 }
 
 export function sidequestSpineGuidance(quest, state) {
@@ -1287,10 +1333,6 @@ export function sidequestSpineGuidance(quest, state) {
             'or frontier life, separate from the region’s main faction tension.'
     ];
 }
-
-const SYSTEM_REWARD_BOUNDARY_LINES = [
-    '- **Constraint:** The NPC voices only the local problem or urgency—never mentions, promises, or substitutes for the System card’s silver, XP, Rep, or Salvage.'
-];
 
 function questLabelInstructionLines(quest) {
     if (!quest?.id || quest.labelEstablished === true) return [];
@@ -1367,73 +1409,73 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
             : [])
     ];
 
-    return [
-        '**MAIN STORY CHAPTER OFFERED!**',
-        `- **Region:** ${zoneDisplayName(state, zone)}.`,
-        ...(locus ? [`- **Story Locus:** ${locus.label} — ${locus.guidance}`] : []),
-        ...(populace ? [`- **Regional Folk / Actors:** ${populace.label} — ${populace.guidance}`] : []),
-        ...(driver ? [`- **Threat Driver:** ${driver.label} — ${driver.guidance}`] : []),
-        ...(approach ? [`- **Arc Approach:** ${approach.label} — ${approach.guidance}`] : []),
-        ...(legacyAxis ? [`- **Spine Axis:** ${legacyAxis.label} — ${legacyAxis.guidance}`] : []),
-        ...(legacyShape ? [`- **Arc Shape:** ${legacyShape.label} — ${legacyShape.guidance}`] : []),
-        ...(spine
-            ? [
-                `- **Visible Regional Pressure:** ${spine.publicTension}`,
-                `- **${forcesLabel}:** ${spine.keyFactions.join(', ')}.`
-            ]
-            : []),
-        ...secretLines,
-        ...deliveryLines,
-        ...dungeonLines,
-        ...(quest.inTown === true
+    const scopeLines =
+        quest.inTown === true
             ? ['- **Location Scope:** Takes place inside the settlement (no overland travel required).']
             : quest.contractType === 'site' || quest.contractType === 'msq_climax'
                 ? ['- **Location Scope:** Multi-room hostile site marked on the regional map.']
-                : []),
-        `- **Mechanical Skeleton:** ${quest.pitch}`,
-        ...publicQuestFactLines(quest).map(line => `- ${line}`),
-        `- **Objective:** ${quest.currentGate.objective}`,
-        '',
-        ...SYSTEM_REWARD_BOUNDARY_LINES,
-        ...questLabelInstructionLines(quest),
-        '- Do NOT mention total chapter count or meta story structure.',
-        quest.status === 'in_progress'
-            ? '- **Player Triggered & Accepted in UI:** The player chose to introduce and accept this Main Story chapter on this reply. Weave the in-world lead naturally into the current scene first, then display this exact System HTML card verbatim (the contract is already accepted in the UI, so no second confirmation turn is needed):'
-            : '- Portray the in-world hook first, then display this exact System HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
-        '',
-        contractOfferedCardHtml(quest)
-    ].join('\n');
+                : [];
+
+    return questOfferBodyLines({
+        quest,
+        state,
+        headline: '**MAIN STORY CHAPTER OFFERED!**',
+        heardLines: [
+            `- **Region:** ${zoneDisplayName(state, zone)}.`,
+            ...(locus ? [`- **Story Locus:** ${locus.label} — ${locus.guidance}`] : []),
+            ...(populace ? [`- **Regional Folk / Actors:** ${populace.label} — ${populace.guidance}`] : []),
+            ...(driver ? [`- **Threat Driver:** ${driver.label} — ${driver.guidance}`] : []),
+            ...(approach ? [`- **Arc Approach:** ${approach.label} — ${approach.guidance}`] : []),
+            ...(legacyAxis ? [`- **Spine Axis:** ${legacyAxis.label} — ${legacyAxis.guidance}`] : []),
+            ...(legacyShape ? [`- **Arc Shape:** ${legacyShape.label} — ${legacyShape.guidance}`] : []),
+            ...(spine
+                ? [
+                    `- **Visible Regional Pressure:** ${spine.publicTension}`,
+                    `- **${forcesLabel}:** ${spine.keyFactions.join(', ')}.`
+                ]
+                : [])
+        ],
+        extraLines: [
+            ...secretLines,
+            ...deliveryLines,
+            ...dungeonLines,
+            ...scopeLines,
+            `- **Chapter pitch:** ${quest.pitch}`,
+            '- Do NOT mention total chapter count or meta story structure.'
+        ],
+        stagingLines: [
+            quest.status === 'in_progress'
+                ? '- The player chose to introduce and accept this Main Story chapter in the UI. Weave the in-world lead naturally into the current scene first, then display this System offer card verbatim (already accepted; no second confirmation turn is needed).'
+                : '- Portray the in-world hook first, then display this System offer card verbatim. Leave accepting or declining to the crew.'
+        ]
+    }).join('\n');
 }
 
 export function questOfferNarrationPacket(quest, state = null) {
     const sourceText =
         quest.seed?.source === 'pack_drop'
-            ? 'Clearing the pack triggered a System-dropped Pre-Calamity lead (no living town sponsor).'
+            ? 'Clearing the pack surfaced a System-dropped Pre-Calamity lead.'
             : quest.seed?.channel === 'instance'
-                ? 'Examining the ruin clue revealed an old Pre-Calamity lead (no living town sponsor).'
+                ? 'Examining the ruin clue surfaced a System-registered Pre-Calamity lead.'
                 : {
-                    rumor: 'Following the rumor revealed a local concern.',
-                    overland: 'Exploring this stretch of the region turned up an active local concern or frontier lead.',
+                    rumor: 'Following a local rumor led here, and the System registered a contract around what the crew found.',
+                    overland: 'Exploring this stretch surfaced a concern the System has registered as a contract.',
                     social: 'A local concern was discovered.',
                     debug_test: 'A test trigger created this offer.'
                 }[quest.seed?.source] ||
-                  'A local concern has been established.';
+                  'The System registered a local concern as a contract.';
 
-    return [
-        '**QUEST OFFERED!**',
-        `- **Trigger:** ${sourceText}`,
-        `- **Concern:** ${quest.pitch || quest.title}`,
-        ...publicQuestFactLines(quest).map(line => `- ${line}`),
-        ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
-        `- **First Objective:** ${quest.currentGate.objective}`,
-        '',
-        ...SYSTEM_REWARD_BOUNDARY_LINES,
-        ...questLabelInstructionLines(quest),
-        '- Portray the concern in-world first, then display this exact System offer HTML card verbatim (visible only to Q’tik and Tansy; do not accept it for them):',
-        '',
-        contractOfferedCardHtml(quest)
-    ].join('\n');
+    return questOfferBodyLines({
+        quest,
+        state,
+        headline: '**QUEST FOUND!**',
+        heardLines: [`- **How it surfaced:** ${sourceText}`],
+        stagingLines: [
+            '- Portray the concern in-world first (the local problem, urgency, or sign that triggered it), then display this System offer card verbatim. Leave accepting or declining to the crew.'
+        ]
+    }).join('\n');
 }
+
 
 export function inventoryActionNarrationPacket(result, action) {
     if (action === 'equip') {
@@ -2424,29 +2466,24 @@ export function settlementWorkContextPacket(state, settlement) {
     }
 
     const quest = pending.pendingQuest;
-    const zoneFlavor = state.world?.zones?.[state.zone]?.flavor;
-    const flavorHint = zoneFlavor?.label
-        ? `${zoneFlavor.label} (${zoneFlavor.hook})`
-        : 'the current settlement';
+    const scopeLine = quest.inTown === true
+        ? '- **Location Scope:** Inside this settlement (no overland travel).'
+        : quest.contractType === 'site'
+            ? '- **Location Scope:** A hostile multi-room site out in the region.'
+            : null;
 
-    return [
-        '**QUEST FOUND!**',
-        `- **Skeleton:** ${quest.pitch}`,
-        ...publicQuestFactLines(quest).map(line => `- ${line}`),
-        ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
-        `- **Dressing:** Ground the sponsor, target, and motive in ${settlement.label}'s locals, tensions, and regional flavor (${flavorHint}).`,
-        ...(quest.inTown === true
-            ? ['- **Scope:** Inside this settlement (no overland travel).']
-            : quest.contractType === 'site'
-                ? ['- **Scope:** Hostile multi-room site out in the region.']
-                : []),
-        `- **Objective:** ${quest.currentGate.objective}`,
-        ...SYSTEM_REWARD_BOUNDARY_LINES,
-        ...questLabelInstructionLines(quest),
-        '- **Constraints:** Surface the concern in-world first, then display this System offer card verbatim (do not accept it for the crew; do not add gates, encounters, or rewards; keep separate from any other quest). Record the quest in `<template>`.',
-        '',
-        contractOfferedCardHtml(quest)
-    ].join('\n');
+    return questOfferBodyLines({
+        quest,
+        state,
+        headline: '**QUEST FOUND!**',
+        heardLines: [
+            `- **Heard here in ${settlement.label}:** a local concern has just been raised with the crew.`
+        ],
+        extraLines: scopeLine ? [scopeLine] : [],
+        stagingLines: [
+            '- Portray the concern in-world first (whoever raises it, grounded in this settlement\'s locals and current tensions), then display this System offer card verbatim. Leave accepting or declining to the crew, and record the quest in a one-line `<template>`.'
+        ]
+    }).join('\n');
 }
 
 /*

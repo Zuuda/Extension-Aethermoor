@@ -339,11 +339,12 @@ export const QUEST_ARCHETYPES = [
                     'The missing contact is stuck or lying low at a nearby ' +
                     'sheltered spot and needs an escort back.',
                 facts: {
-                    sponsor: 'a local contact or faction',
-                    person: 'the missing contact',
-                    place: 'the last known location',
-                    evidence: 'signs left along their route',
-                    obstacle: 'the trail becomes difficult to follow'
+                    sponsor: 'a family member, work crew foreman, or caravan outfit waiting on them',
+                    person: 'a forager, courier, surveyor, or hired hand who missed their check-in',
+                    place: 'a sheltered spot along their last known route — a waystation hollow, ruined lean-to, or stand of cover',
+                    evidence: 'signs left along their route — a dropped pack strap, trampled brush, a cold campfire ring',
+                    obstacle: 'the trail goes cold where the terrain turns difficult',
+                    stakes: 'the crew’s work or livelihood stalls while they’re missing, and something out there may have found them first'
                 }
             },
             {
@@ -355,11 +356,12 @@ export const QUEST_ARCHETYPES = [
                 truth:
                     'A hostile group is holding the person at a nearby site.',
                 facts: {
-                    sponsor: 'the missing person’s affected party',
-                    person: 'the abducted person',
-                    place: 'the last known location',
-                    evidence: 'signs showing where the person was taken',
-                    obstacle: 'the group holding the person'
+                    sponsor: 'the family, employer, or crew left behind',
+                    person: 'a worker, trader, or settler taken off a known route',
+                    place: 'a defensible hold the abductors passed through — a ruined outpost, mine mouth, or fortified camp',
+                    evidence: 'dragged tracks, a scattered cargo, or a torn-off marker left at the ambush point',
+                    obstacle: 'an armed group holding the person',
+                    stakes: 'the taken person won’t last long in hostile hands, and the route stays unsafe until the group is dealt with'
                 }
             }
         ],
@@ -379,10 +381,11 @@ export const QUEST_ARCHETYPES = [
                     'The strongbox survived intact in a tucked-away recess, ' +
                     'its latch frozen by centuries of mineral crust.',
                 facts: {
-                    cache: 'the sealed paymaster strongbox',
-                    place: 'the old Imperial recess',
-                    evidence: 'faded Imperial sector markings',
-                    obstacle: 'a corroded bolt-seal hiding the locker'
+                    cache: 'a paymaster strongbox still holding sealed Imperial scrip, tool requisitions, or unissued kit',
+                    place: 'an old Imperial recess tucked into a culvert, bridge footing, or collapsed wall',
+                    evidence: 'faded Imperial sector markings and a tally chit that names the locker',
+                    obstacle: 'a corroded bolt-seal hiding the locker',
+                    stakes: 'intact Imperial pay goods are worth a fortune to the right buyer — and others may be hunting the same markings'
                 }
             },
             {
@@ -395,10 +398,11 @@ export const QUEST_ARCHETYPES = [
                     'A recessed cache sits behind a false inspection plate ' +
                     'that opens once its release pin is found.',
                 facts: {
-                    cache: 'the hidden service compartment',
-                    place: 'the marked Imperial structure',
-                    evidence: 'matching alignment marks etched into the stone',
-                    obstacle: 'a recessed release mechanism hidden in the stonework'
+                    cache: 'a maintenance compartment sealed with field spares, gauges, or sealed status scrolls',
+                    place: 'a standing Imperial structure — conduit pylon, relay shed, or archway marker',
+                    evidence: 'matching alignment marks etched into the stone, half-grown over',
+                    obstacle: 'a recessed release mechanism hidden in the stonework',
+                    stakes: 'working Imperial components fetch premium salvage prices and can’t be replicated today'
                 }
             },
             {
@@ -411,10 +415,11 @@ export const QUEST_ARCHETYPES = [
                     'The waterproof pack was wedged out of sight and never ' +
                     'retrieved by whoever cached it.',
                 facts: {
-                    cache: 'the unclaimed dead-drop cache',
-                    place: 'the marked drop site',
+                    cache: 'a waterproof pack holding an earlier surveyor’s samples, notes, or unreported finds',
+                    place: 'a drop site wedged out of sight — under a root shelf, in a drainage lip, or behind a split boulder',
                     evidence: 'a faded scratch-mark left by the previous delver',
-                    obstacle: 'loose rubble and brush concealing the drop'
+                    obstacle: 'loose rubble and brush concealing the drop',
+                    stakes: 'the notes may point to finds nobody else has claimed — and whoever cached them never came back'
                 }
             }
         ]
@@ -433,10 +438,11 @@ export const QUEST_ARCHETYPES = [
                     'The leyline-fed constructs never received a shutdown ' +
                     'order and attack anything entering their patrol zone.',
                 facts: {
-                    site: 'the active Imperial patrol section',
-                    threat: 'the rogue Pre-Calamity constructs',
-                    evidence: 'fresh scrape-marks and faint arcane-copper hum',
-                    obstacle: 'an automated choke-point guarding the sector'
+                    site: 'a still-patrolled stretch of old Imperial ground — a conduit gallery, paved approach, or warded gate line',
+                    threat: 'rogue Pre-Calamity constructs running their last standing order',
+                    evidence: 'fresh scrape-marks and a faint arcane-copper hum locals have learned to avoid',
+                    obstacle: 'an automated choke-point guarding the sector',
+                    stakes: 'the patrol zone keeps widening, and every traveler who cuts through it becomes a security incident'
                 }
             },
             {
@@ -449,10 +455,11 @@ export const QUEST_ARCHETYPES = [
                     'A hostile monster pack or aether-warped threat has ' +
                     'claimed the breached vault as its den.',
                 facts: {
-                    site: 'the breached sister-vault',
-                    threat: 'the hostile den-dwellers',
-                    evidence: 'recent tracks passing through the cracked seal',
-                    obstacle: 'a narrow approach watched from inside the breach'
+                    site: 'a sister-vault whose outer seal has cracked open',
+                    threat: 'a hostile pack or warped thing that denned inside',
+                    evidence: 'recent tracks passing through the breach and stock or salvage dragged partway out',
+                    obstacle: 'a narrow approach watched from inside the breach',
+                    stakes: 'whatever denned there is working up to ranging further out, and the vault’s contents sit unguarded behind it'
                 }
             },
 
@@ -466,10 +473,11 @@ export const QUEST_ARCHETYPES = [
                     'A hostile threat has nested around the leaking aether ' +
                     'conduit and fiercely defends the ground.',
                 facts: {
-                    site: 'the leaking Imperial conduit node',
-                    threat: 'the conduit-warped threat',
-                    evidence: 'scorched mineral crust and erratic aether static',
-                    obstacle: 'unstable ground around the leaking conduit'
+                    site: 'a leaking Imperial conduit node still hissing raw aether',
+                    threat: 'a conduit-warped threat nesting around the leak',
+                    evidence: 'scorched mineral crust, warped growth, and erratic aether static on cheap compasses',
+                    obstacle: 'unstable ground around the leaking conduit',
+                    stakes: 'the leak is warping everything downstream of it, and the node itself is a prize for salvagers — or a bomb'
                 }
             }
         ]
@@ -486,11 +494,12 @@ export const QUEST_ARCHETYPES = [
                 truth:
                     'The hostile threat is actively holding the target site.',
                 facts: {
-                    sponsor: 'a local contact or faction',
-                    site: 'the contested site',
-                    threat: 'the hostile threat',
-                    evidence: 'fresh signs of hostile activity',
-                    obstacle: 'hostiles holding the area'
+                    sponsor: 'settlers, a work crew, or a caravan outfit losing ground to it',
+                    site: 'a contested spot on their doorstep — a wood lot, ford, paddock, or roadside stretch',
+                    threat: 'an aggressive pack, nest, or war-band holding the ground',
+                    evidence: 'fresh kills, scattered tools, and tracks coming closer each week',
+                    obstacle: 'the hostiles holding the area',
+                    stakes: 'the ground is worth working but unusable until it’s cleared, and the losses are adding up'
                 }
             }
         ]
@@ -508,11 +517,12 @@ export const QUEST_ARCHETYPES = [
                     'The objective can be completed on site once its ' +
                     'practical obstacle is handled.',
                 facts: {
-                    sponsor: 'a local contact or faction',
-                    task: 'the field objective',
-                    place: 'the target site',
-                    evidence: 'signs pointing to the objective',
-                    obstacle: 'a practical obstacle or complication at the site'
+                    sponsor: 'a guild clerk, landholder, or work crew that can’t spare the hands',
+                    task: 'a specific hands-on job — an inspection, a repair, a clearance, or a quiet bit of sabotage',
+                    place: 'the work site — a conduit junction, levee stretch, derelict structure, or claim boundary',
+                    evidence: 'work orders, marked stakes, or a half-finished job abandoned mid-task',
+                    obstacle: 'a practical complication at the site — jammed hardware, contested ground, or something that moved in',
+                    stakes: 'the job blocks the sponsor’s next step, and every day undone costs them'
                 }
             }
         ]
@@ -530,11 +540,12 @@ export const QUEST_ARCHETYPES = [
                     'The target item is waiting at the recovery site and ' +
                     'must be brought back to the sponsor.',
                 facts: {
-                    sponsor: 'a local contact or faction',
-                    item: 'the target item or consignment',
-                    place: 'the recovery site',
-                    evidence: 'clues pointing to where it ended up',
-                    obstacle: 'an obstacle keeping the item out of reach'
+                    sponsor: 'the merchant, guild clerk, or household waiting on the delivery',
+                    item: 'a consignment that never arrived — sealed goods, a document case, or a commissioned piece',
+                    place: 'where the trail ends — a washed-out ford, a waystation floor, or the last stop before the handover',
+                    evidence: 'a carrier who never checked in, a torn manifest, or drag marks off the road',
+                    obstacle: 'whatever waylaid the consignment — weather, thieves, or the terrain itself',
+                    stakes: 'the consignment is promised onward to someone else, and the sponsor’s standing rides on it'
                 }
             }
         ]

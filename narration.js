@@ -1840,6 +1840,13 @@ export function questActionNarrationPacket(result, questAction) {
     const quest = result.quest;
 
     if (questAction === 'accept') {
+        const factKeys = PUBLIC_QUEST_FACT_KEYS[quest.archetype?.id] || [];
+        const factLines = factKeys
+            .filter(key => typeof quest.facts?.[key] === 'string')
+            .map(key =>
+                `- **${QUEST_FACT_QUESTIONS[key] || key}:** ${quest.facts[key]}`
+            );
+
         return [
             `The crew accepted the contract: ${quest.title}.`,
             `The payout is ${quest.payout.xp} XP and ` +
@@ -1854,7 +1861,7 @@ export function questActionNarrationPacket(result, questAction) {
                     ? ['LOCATION: This contract opened a multi-room hostile site on the regional map.']
                     : []),
             quest.pitch || 'The accepted request is now active.',
-            ...publicQuestFactLines(quest),
+            ...factLines,
             `Objective: ${quest.currentGate.objective}`,
             'Do not reveal coreTruth or change established quest facts.'
         ].join('\n');

@@ -2458,26 +2458,38 @@ export function gmProposalContextPacket(state) {
     const suppressed =
         proposals?.suppressedZones?.[state.zone] === true;
 
+    const encounterRequestLines = [
+        '',
+        '- ENCOUNTER REQUEST (optional): If the fiction leads to violence where a fight is the expected outcome, hand it to the engine before the first blow:',
+        ' - <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack" /> (coordinated group of 3–5 foes)',
+        ' - <AETHERMOOR:REQUEST_ENCOUNTER type="elite" /> (one significant foe)',
+        '- The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.'
+    ];
+
     if (suppressed) {
         return [
-            'GM QUEST PROPOSALS are disabled for this region at the player\'s request.',
-            'Do not emit <AETHERMOOR:PROPOSE_QUEST> in this zone.'
+            '- GM QUEST PROPOSALS are disabled for this region at the player\'s request.',
+            '- Do not emit <AETHERMOOR:PROPOSE_QUEST> in this zone.',
+            ...encounterRequestLines
         ].join('\n');
     }
 
     if (proposals?.pending) {
         return [
-            `A GM quest proposal ("${proposals.pending.title}") is awaiting the player's Accept/Decline decision.`,
-            'Do not emit another <AETHERMOOR:PROPOSE_QUEST> until it is decided, and do not press the crew toward it in prose — let the fiction breathe naturally.'
+            `- A GM quest proposal ("${proposals.pending.title}") is awaiting the player's Accept/Decline decision.`,
+            '- Do not emit another <AETHERMOOR:PROPOSE_QUEST> until it is decided, and do not press the crew toward it in prose — let the fiction breathe naturally.',
+            ...encounterRequestLines
         ].join('\n');
     }
 
     return [
-        'OPTIONAL: when an organic plot the crew is genuinely investigating or biting on (a conspiracy, a site to raid, a scheme to unravel) could grow into real tracked work, you may propose it once inside <plan>:',
-        '  <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="1–3 sentence pitch of the plot and what pursuing it would involve" />',
+        '## OPTIONAL GM TOOLS:',
+        '',
+        '- QUEST PROPOSAL — when an organic plot the crew is genuinely investigating or biting on (a conspiracy, a site to raid, a scheme to unravel) could grow into real tracked work, you may propose it once inside <plan>:',
+        ' - <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="1–3 sentence pitch of the plot and what pursuing it would involve" />',
         'kind="local" is an overland/investigation thread; kind="site" signals a hostile location worth raiding. The engine decides the mechanical shape, rewards, and destination — keep those out of the tag.',
-        'Use it rarely, only for plots the crew has genuinely engaged with, never as a random job pitch, and never more than one at a time.',
-        'Ordinary settlement contracts still come from the engine as usual; this tag is only for organic plots.'
+        '- Use it rarely, only for plots the crew has genuinely engaged with, never as a random job pitch, and never more than one at a time.Ordinary settlement contracts still come from the engine as usual; this tag is only for organic plots.',
+        ...encounterRequestLines
     ].join('\n');
 }
 
@@ -2521,8 +2533,38 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
         ? zoneSpineBlueprint(state.world, targetZone)
         : null;
 
+    const groupOrder = ['world', 'onward', 'gear', 'potion'];
+    const groupLabels = {
+        world: 'World & Region Names',
+        onward: 'Onward Road Names',
+        gear: 'Blacksmith Gear Names',
+        potion: 'Herbalist Potion Names'
+    };
+
+    const grouped = {};
+    for (const entry of missingNamingEntries) {
+        const prefix = entry.key.split(':')[0];
+        (grouped[prefix] ||= []).push(`- ${entry.key}: ${entry.description}`);
+    }
+
+    const namingLines = [];
+    for (const prefix of groupOrder) {
+        if (grouped[prefix]?.length) {
+            namingLines.push(`**${groupLabels[prefix] || prefix}:**`);
+            namingLines.push(...grouped[prefix]);
+            namingLines.push('');
+        }
+    }
+    for (const [prefix, lines] of Object.entries(grouped)) {
+        if (!groupOrder.includes(prefix)) {
+            namingLines.push(`**${prefix}:**`);
+            namingLines.push(...lines);
+            namingLines.push('');
+        }
+    }
+
     return [
-        `STEP: name the region's stock to fit ${zoneDisplayName(state, targetZone)}, then emit the tag below inside <plan>.`,
+        `Name the region's stock to fit ${zoneDisplayName(state, targetZone)}, then emit the tag below inside <plan>.`,
         `Geography: ${zoneRecord.geography.description}.`,
         ...(flavor
             ? [
@@ -2542,9 +2584,7 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
             ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
             : []),
         'Copy every key EXACTLY as written (including any ":standard", ":vitality", ":luck", or ":bulwark" ending) and replace only the placeholder values:',
-        ...missingNamingEntries.map(entry =>
-            `- ${entry.key}: ${entry.description}`
-        ),
+        ...namingLines,
         `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>${JSON.stringify(
             Object.fromEntries(
                 missingNamingEntries.map(entry => [entry.key, 'cosmetic name'])

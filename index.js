@@ -15655,10 +15655,22 @@ function composeAethermoorMemo(entries, state = null) {
     }
 
 
+    const REFERENCE_LABELS = {
+        gm_proposal_context: 'GM TOOLS (optional)',
+        economy_reference: 'Civilian Silver Standard',
+        onward_roads_context: 'Roads Out of the Region',
+        npc_introduction_context: 'NPC & Player Seeds',
+        instance_identity: 'Saved Instance Identity',
+        zone_spine_context: 'Regional Story Spine',
+        subplot_context: 'Ongoing Subplots'
+    };
+
     if (reference.length > 0) {
         sections.push(
             '## REFERENCE (consult as the scene touches it)\n\n' +
-            reference.map(entry => `### ${entry.type.toUpperCase()}\n${entry.packet}`).join('\n\n')
+            reference.map(entry =>
+                `### ${REFERENCE_LABELS[entry.type] || entry.type.toUpperCase()}\n${entry.packet}`
+            ).join('\n\n')
         );
     }
 

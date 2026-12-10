@@ -16101,9 +16101,28 @@ function extractAethermoorQuestEvents(text) {
     );
 }
 
+/*
+ * MESSAGE_RECEIVED and CHARACTER_MESSAGE_RENDERED both fire for the same
+ * assistant reply. Process each reply's protocol tags exactly once; a
+ * second notification for identical text is a duplicate, not a new event.
+ */
+const processedAssistantEventKeys = new Set();
+
 async function processAethermoorAssistantEvents(data) {
     const message = getAssistantMessageText(data);
     if (!message) return;
+
+    const dedupeKey =
+        `${message.messageId ?? 'none'}:${worldHash(message.text)}`;
+
+    if (processedAssistantEventKeys.has(dedupeKey)) return;
+
+    processedAssistantEventKeys.add(dedupeKey);
+    if (processedAssistantEventKeys.size > 50) {
+        processedAssistantEventKeys.delete(
+            processedAssistantEventKeys.values().next().value
+        );
+    }
 
     /*
      * Leak detection is intentionally disabled. The handoff contains
@@ -16112,9 +16131,8 @@ async function processAethermoorAssistantEvents(data) {
      * helpers below for possible future use. The Narration Recorder is the
      * diagnostic source when an actual exposure is suspected.
      */
-    
-    await burnDealtNamesFromReply(message.text);
 
+    await burnDealtNamesFromReply(message.text);
     const events = extractAethermoorQuestEvents(message.text);
     if (events.length === 0) return;
 

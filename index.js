@@ -15632,7 +15632,9 @@ function composeAethermoorMemo(entries, state = null) {
         '## HOW THIS WORLD WORKS (in force every reply)',
         '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. You never invent, price, roll, or award any of these; the engine reports its results in this handoff and reads your `<plan>` tags.',
         '- Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
-        '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors.'
+        '- The System announces rewards with HTML cards; ordinary people cannot see them.',
+        '- Quests exist only when a handoff announces one with a System offer card. Never invent quests, contract terms, gates, extra encounters, or rewards beyond what a card shows, and never merge two quests into one.',
+        '- The crew decides whether to accept or decline an offered card; never accept or decline for them.'
     ].join('\n'));
 
     if (state?.crew) {
@@ -15676,15 +15678,8 @@ function composeAethermoorMemo(entries, state = null) {
 
     if (steps.length > 0) {
         sections.push(
-            "## TODAY'S STEPS (work through in order; ENGINE RESULT steps are locked and must be resolved exactly as written)\n\n" +
-            steps
-                .map((entry, index) => {
-                    const prefix = isLockedResult(entry)
-                        ? '**ENGINE RESULT — resolve exactly as written; do not alter outcomes:** '
-                        : '';
-                    return `STEP ${index + 1}: ${prefix}${entry.packet}`;
-                })
-                .join('\n\n')
+            "## TODAY'S STEPS (work through in order; engine-locked results resolve exactly as written)\n\n" +
+            steps.map(entry => entry.packet).join('\n\n')
         );
     }
 

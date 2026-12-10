@@ -15558,15 +15558,19 @@ const COMPOSER_EVENT_SORT = {
 function composerEntryHasWorkEvent(entry) {
     if (!entry) return false;
 
-    if (entry.pendingWorkReveal) return true;
+    // A pending social OFFER is a work event; a pending social rumor is not.
+    if (entry.pendingWorkReveal) {
+        return /\bQUEST FOUND!/.test(entry.packet || '');
+    }
 
-    // Locked discovery/rumor packets carry work offers inside their prose.
-    // Known event types only; unknown types never suppress the deflection rule.
+    // Only actual quest/contract offers suppress the deflection rule.
+    // Local rumors are unverified leads, NOT paying work — they must
+    // coexist with the NO QUESTS deflection, not replace it.
     if (
         entry.type === 'discovery' ||
         entry.type === 'rumor_arrival'
     ) {
-        return /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!|LOCAL RUMOR HEARD|RUMOR HOOK)/.test(
+        return /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!)/.test(
             entry.packet || ''
         );
     }
@@ -15628,8 +15632,7 @@ function composeAethermoorMemo(entries, state = null) {
         '## HOW THIS WORLD WORKS (in force every reply)',
         '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. You never invent, price, roll, or award any of these; the engine reports its results in this handoff and reads your `<plan>` tags.',
         '- Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
-        '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors.',
-        '- If the fiction leads to violence where a fight is the expected outcome, hand it to the engine before the first blow: emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` (coordinated group of 3–5 foes) or `type="elite"` (one significant foe) inside `<plan>`. The engine rolls the roster and leaves it SPOTTED; dress it to fit the scene. Only fully nonviolent outcomes (luring, sneaking past, trapping without a fight) stay narrative.'
+        '- The System announces rewards with HTML cards; ordinary people cannot see them. NPCs pay only in thanks, goods, or favors.'
     ].join('\n'));
 
     if (state?.crew) {

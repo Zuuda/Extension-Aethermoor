@@ -15698,7 +15698,7 @@ function makeAethermoorHandoffMessage(entries, state = null) {
             mes:
                 `${AETHERMOOR_HANDOFF_MARKER}\n` +
                 text +
-                `\n${AETHERMOOR_HANDOFF_MARKER}`
+                `\n</aethermoor-mechanics-handoff>`
         }
     };
 }

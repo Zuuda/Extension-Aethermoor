@@ -15632,7 +15632,7 @@ function composeAethermoorMemo(entries, state = null) {
         '## HOW THIS WORLD WORKS (in force every reply)',
         '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. You never invent, price, roll, or award any of these; the engine reports its results in this handoff and reads your `<plan>` tags.',
         '- Emit `<AETHERMOOR:...>` tags inside `<plan>` only when their stated condition occurs, and never mention the engine, tags, or mechanics in story prose.',
-        '- The System announces rewards with HTML cards; ordinary people cannot see them.',
+        '- The System announces rewards with HTML cards; ordinary people cannot see them. All card payouts (XP, silver, salvage) are paid by The System invisibly at completion — no NPC ever provides, owes, promises, or handles them, and an NPC describing a problem is never an employer quoting wages.',
         '- Quests exist only when a handoff announces one with a System offer card. Never invent quests, contract terms, gates, extra encounters, or rewards beyond what a card shows, and never merge two quests into one.',
         '- The crew decides whether to accept or decline an offered card; never accept or decline for them.'
     ].join('\n'));

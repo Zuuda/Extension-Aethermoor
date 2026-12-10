@@ -1276,6 +1276,7 @@ function questOfferBodyLines({
         ...sidequestSpineGuidance(quest, state).map(line => `- ${line}`),
         ...extraLines,
         `- **Objective:** ${quest.currentGate.objective}`,
+        '- **Who pays:** The System alone pays the card\'s XP and silver, invisibly and at completion — no one in the scene provides, promises, or handles those rewards. The NPC raising this concern is NOT an employer: they never quote, promise, or hand over payment for the task itself. Ordinary people may try to repay, or not, help in kind with whatever their own life gives them — that gratitude is theirs alone, sized to their means, unrelated to the card, and the crew may accept or wave it off.',
         '',
         ...stagingLines,
         ...questLabelInstructionLines(quest),
@@ -1852,6 +1853,7 @@ export function questActionNarrationPacket(result, questAction) {
             `The payout is ${quest.payout.xp} XP and ` +
                 `${quest.payout.silver} silver, plus ` +
                 `${quest.payout.repSteps} reputation step(s).`,
+            'That payout comes from The System, invisibly at completion — no NPC provides, owes, or handles it, and the accepting NPC is not an employer.',
             ...(quest.salvage?.name
                 ? [`The offered salvage is ${quest.salvage.name} (${quest.salvage.rarity}).`]
                 : []),

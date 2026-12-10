@@ -2576,27 +2576,46 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
 
     if (nameRows.length > 0) {
         lines.push(
-            'NAMES — if any character must be named this reply (local or traveler), take names in order from this ledger; never invent one (SKIP this step if no character needs a name this reply):',
-            ...nameRows.map((row, index) => `  ${index + 1}. ${row.masc} (fem: ${row.fem})`)
+            '### NAME LEDGER',
+            'If any character must be named this reply (local or traveler), take names in order from this ledger; never invent one. *(Skip if nobody needs a name this reply.)*',
+            ...nameRows.map((row, index) =>
+                `- **${index + 1}.** ${row.masc} (fem: ${row.fem})`
+            )
         );
     }
 
     if (profiles.length > 0) {
         lines.push(
-            'LOCAL PROFILES — if you introduce newly named <NPC> locals this turn, use these in order (skip passersby, prior NPCs, or seeded travelers):',
+            '### LOCAL PROFILES',
+            'If you introduce newly named <NPC> locals this turn, use these in order (skip passersby, prior NPCs, or seeded travelers):',
             ...profiles.map((profile, index) =>
-                `  ${index + 1}. Posture: ${profile.stance} | Outlook: ${profile.temperament}.` +
-                (profile.wrinkle ? ` | Wrinkle: ${profile.wrinkle}.` : '')
+                `- **${index + 1}.**\n` +
+                `  - Posture: ${profile.stance}\n` +
+                `  - Outlook: ${profile.temperament}\n` +
+                (profile.wrinkle
+                    ? `  - Wrinkle: ${profile.wrinkle}`
+                    : '')
             ),
-            'Show each profile through word choice, pacing, and priorities rather than caricature. These are characterization seeds only — a seeded NPC is never a quest-giver, broker, or combat encounter.',
-            'CAST PINNING — when a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>. One-off passersby do not need pinning. Write a 1-line <template> for the same recurring NPCs.'
+            'Show each profile through word choice, pacing, and priorities rather than caricature. These are characterization seeds only — a seeded NPC is never a quest-giver, broker, or combat encounter.'
         );
     }
 
     lines.push(
-        'PLAYERS — <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company. If an unseeded player naturally appears or the crew engages one use the following (SKIP this step if no player needs a name this reply):',
-        `  Player seed — Setup: ${immortalProfile.groupPosture} | Mindset: ${immortalProfile.mindset} | Toward the crew: ${immortalProfile.socialStance} | Handle style: ${immortalProfile.handleStyle}.`,
-        '  Ground them in the actual region, terrain, settlement, or regional tension — do not invent monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag.'
+        '### CAST PINNING',
+        '- When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside `<plan>`:',
+        '  `<AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>`',
+        '- One-off passersby do not need pinning. Write a 1-line `<template>` for the same recurring NPCs.'
+    );
+
+    lines.push(
+        '### PLAYERS (IMMORTALS)',
+        '- <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
+        '- If an unseeded player naturally appears or the crew engages one, use this seed. *(Skip if no player needs a name this reply.)*',
+        `  - Setup: ${immortalProfile.groupPosture}`,
+        `  - Mindset: ${immortalProfile.mindset}`,
+        `  - Toward the crew: ${immortalProfile.socialStance}`,
+        `  - Handle style: ${immortalProfile.handleStyle}`,
+        '- Ground them in the actual region, terrain, settlement, or regional tension — do not invent monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag.'
     );
 
     return lines.join('\n');

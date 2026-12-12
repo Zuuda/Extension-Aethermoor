@@ -336,32 +336,33 @@ export const QUEST_ARCHETYPES = [
                     'Someone failed to return or is stranded nearby, and ' +
                     'a local party wants them found and brought back safely.',
                 truth:
-                    'The missing contact is stuck or lying low at a nearby ' +
-                    'sheltered spot and needs an escort back.',
+                    'The missing contact is stuck, turned around, or lying low ' +
+                    'at a nearby spot and needs help getting back.',
                 facts: {
-                    sponsor: 'a family member, work crew foreman, or caravan outfit waiting on them',
-                    person: 'a forager, courier, surveyor, or hired hand who missed their check-in',
-                    place: 'a sheltered spot along their last known route — a waystation hollow, ruined lean-to, or stand of cover',
-                    evidence: 'signs left along their route — a dropped pack strap, trampled brush, a cold campfire ring',
-                    obstacle: 'the trail goes cold where the terrain turns difficult',
-                    stakes: 'the crew’s work or livelihood stalls while they’re missing, and something out there may have found them first'
+                    sponsor: 'a local household, work crew, or outfit waiting on them',
+                    person: 'a local worker, courier, or surveyor who missed their check-in',
+                    place: 'a spot along their expected route fitting the local geography',
+                    evidence: 'signs left along their route',
+                    obstacle: 'a complication keeping them from getting back on their own',
+                    stakes: 'their people are worried and something out there may find them first'
                 }
             },
             {
                 variantId: 'abducted',
                 ranks: ['C', 'B'],
                 pitch:
-                    'A person was taken from a known route. The affected party ' +
-                    'wants the crew to find and recover them.',
+                    'Someone is pinned down or cut off inside a hostile site ' +
+                    'overrun by non-human threats and cannot get out without a rescue.',
                 truth:
-                    'A hostile group is holding the person at a nearby site.',
+                    'Rogue constructs, shades, or warped monsters hold the site ' +
+                    'and have the missing person trapped inside until cleared.',
                 facts: {
-                    sponsor: 'the family, employer, or crew left behind',
-                    person: 'a worker, trader, or settler taken off a known route',
-                    place: 'a defensible hold the abductors passed through — a ruined outpost, mine mouth, or fortified camp',
-                    evidence: 'dragged tracks, a scattered cargo, or a torn-off marker left at the ambush point',
-                    obstacle: 'an armed group holding the person',
-                    stakes: 'the taken person won’t last long in hostile hands, and the route stays unsafe until the group is dealt with'
+                    sponsor: 'the family, work crew, or locals left behind',
+                    person: 'a local worker, surveyor, or traveler cut off inside the site',
+                    place: 'an overrun local site or ruin holding the trapped person',
+                    evidence: 'frightened signs of flight or a hasty distress mark near the approach',
+                    obstacle: 'hostile non-human threats prowling the site and blocking the way out',
+                    stakes: 'they cannot hold out inside for long while the site remains overrun'
                 }
             }
         ],
@@ -378,14 +379,13 @@ export const QUEST_ARCHETYPES = [
                     'An old Imperial tally points to a concealed paymaster ' +
                     'locker sealed before the Calamity.',
                 truth:
-                    'The strongbox survived intact in a tucked-away recess, ' +
-                    'its latch frozen by centuries of mineral crust.',
+                    'The cache survived intact at the site, guarded by a local complication.',
                 facts: {
-                    cache: 'a paymaster strongbox still holding sealed Imperial scrip, tool requisitions, or unissued kit',
-                    place: 'an old Imperial recess tucked into a culvert, bridge footing, or collapsed wall',
-                    evidence: 'faded Imperial sector markings and a tally chit that names the locker',
-                    obstacle: 'a corroded bolt-seal hiding the locker',
-                    stakes: 'intact Imperial pay goods are worth a fortune to the right buyer — and others may be hunting the same markings'
+                    cache: 'an intact Pre-Calamity paymaster cache or requisition locker',
+                    place: 'a tucked-away Imperial structure or recess fitting the region',
+                    evidence: 'old Imperial markings or tally notes pointing to the cache',
+                    obstacle: 'a safeguard or complication protecting access to the cache',
+                    stakes: 'intact Imperial goods are valuable, and other salvagers would gladly beat the crew to it'
                 }
             },
             {
@@ -395,14 +395,13 @@ export const QUEST_ARCHETYPES = [
                     'A surviving maintenance cipher indicates a hidden ' +
                     'service compartment built into a nearby Imperial structure.',
                 truth:
-                    'A recessed cache sits behind a false inspection plate ' +
-                    'that opens once its release pin is found.',
+                    'The compartment is still sealed inside the structure, waiting to be accessed.',
                 facts: {
-                    cache: 'a maintenance compartment sealed with field spares, gauges, or sealed status scrolls',
-                    place: 'a standing Imperial structure — conduit pylon, relay shed, or archway marker',
-                    evidence: 'matching alignment marks etched into the stone, half-grown over',
-                    obstacle: 'a recessed release mechanism hidden in the stonework',
-                    stakes: 'working Imperial components fetch premium salvage prices and can’t be replicated today'
+                    cache: 'a sealed Pre-Calamity maintenance compartment holding spares or records',
+                    place: 'a standing Imperial structure fitting the region',
+                    evidence: 'old alignment marks or cipher notes pointing to the compartment',
+                    obstacle: 'an active safeguard or local snag blocking access',
+                    stakes: 'working Imperial components fetch strong salvage value'
                 }
             },
             {
@@ -412,14 +411,13 @@ export const QUEST_ARCHETYPES = [
                     'A salvaged trail-note marks an unclaimed dead-drop left ' +
                     'behind by an earlier surveyor or delver.',
                 truth:
-                    'The waterproof pack was wedged out of sight and never ' +
-                    'retrieved by whoever cached it.',
+                    'The cached pack is still out at the drop site, unclaimed.',
                 facts: {
-                    cache: 'a waterproof pack holding an earlier surveyor’s samples, notes, or unreported finds',
-                    place: 'a drop site wedged out of sight — under a root shelf, in a drainage lip, or behind a split boulder',
-                    evidence: 'a faded scratch-mark left by the previous delver',
-                    obstacle: 'loose rubble and brush concealing the drop',
-                    stakes: 'the notes may point to finds nobody else has claimed — and whoever cached them never came back'
+                    cache: 'an earlier delver’s hidden pack of samples, notes, or finds',
+                    place: 'an out-of-the-way drop site fitting the local terrain',
+                    evidence: 'a marker or trail-note left by the previous delver',
+                    obstacle: 'a complication standing between the crew and claiming the drop',
+                    stakes: 'whatever the earlier delver hid is still out there waiting'
                 }
             }
         ]
@@ -438,68 +436,65 @@ export const QUEST_ARCHETYPES = [
                     'The leyline-fed constructs never received a shutdown ' +
                     'order and attack anything entering their patrol zone.',
                 facts: {
-                    site: 'a still-patrolled stretch of old Imperial ground — a conduit gallery, paved approach, or warded gate line',
-                    threat: 'rogue Pre-Calamity constructs running their last standing order',
-                    evidence: 'fresh scrape-marks and a faint arcane-copper hum locals have learned to avoid',
-                    obstacle: 'an automated choke-point guarding the sector',
-                    stakes: 'the patrol zone keeps widening, and every traveler who cuts through it becomes a security incident'
+                    site: 'an overrun Imperial site or patrolled ground fitting the region',
+                    threat: 'rogue Pre-Calamity constructs running a lethal standing order',
+                    evidence: 'fresh scrape-marks and a faint arcane-copper hum locals avoid',
+                    obstacle: 'active constructs guarding the sector',
+                    stakes: 'the patrol zone keeps widening and threatens anyone passing near it'
                 }
             },
             {
                 variantId: 'breached_seal',
                 ranks: ['E', 'D', 'C', 'B'],
                 pitch:
-                    'A damaged Imperial survey log points to a sister-vault ' +
-                    'whose outer seal collapsed, letting something move inside.',
+                    'A damaged Imperial survey log points to a vault or complex ' +
+                    'whose outer seal collapsed, letting hostile threats spill inside.',
                 truth:
-                    'A hostile monster pack or aether-warped threat has ' +
-                    'claimed the breached vault as its den.',
+                    'Warped monsters, shades, or rogue constructs now hold the breached site.',
                 facts: {
-                    site: 'a sister-vault whose outer seal has cracked open',
-                    threat: 'a hostile pack or warped thing that denned inside',
-                    evidence: 'recent tracks passing through the breach and stock or salvage dragged partway out',
-                    obstacle: 'a narrow approach watched from inside the breach',
-                    stakes: 'whatever denned there is working up to ranging further out, and the vault’s contents sit unguarded behind it'
+                    site: 'a breached vault or complex fitting the region',
+                    threat: 'aether-warped horrors, shades, or constructs holding the breach',
+                    evidence: 'signs of a broken seal and disturbed ground around the entrance',
+                    obstacle: 'hostile non-human threats entrenched past the breach',
+                    stakes: 'whatever moved inside is beginning to range further out'
                 }
             },
-
             {
                 variantId: 'leyline_anomaly',
                 ranks: ['D', 'C', 'B'],
                 pitch:
                     'An Imperial warning slate marks a leaking conduit node ' +
-                    'that has drawn or warped a dangerous local threat.',
+                    'that has warped or stirred up a dangerous local threat.',
                 truth:
-                    'A hostile threat has nested around the leaking aether ' +
-                    'conduit and fiercely defends the ground.',
+                    'Aether-warped horrors or haywire constructs have massed around the leaking conduit.',
                 facts: {
-                    site: 'a leaking Imperial conduit node still hissing raw aether',
-                    threat: 'a conduit-warped threat nesting around the leak',
-                    evidence: 'scorched mineral crust, warped growth, and erratic aether static on cheap compasses',
-                    obstacle: 'unstable ground around the leaking conduit',
-                    stakes: 'the leak is warping everything downstream of it, and the node itself is a prize for salvagers — or a bomb'
+                    site: 'a leaking Imperial conduit node hissing raw aether',
+                    threat: 'conduit-warped monsters or constructs defending the leak',
+                    evidence: 'warped growth, mineral scorch, and erratic aether static',
+                    obstacle: 'hostiles entrenched around the leaking node',
+                    stakes: 'the leak is warping everything downstream until the threat is cleared'
                 }
             }
         ]
     },
     {
         id: 'local_bounty',
-        label: 'Clear Threat',
+        label: 'Reclaim / Clear Site',
         scenarios: [
             {
                 ranks: ['F', 'E', 'D', 'C', 'B'],
                 pitch:
-                    'A hostile threat is causing trouble near the settlement ' +
-                    'and needs to be cleared out.',
+                    'A local site has been overrun by clearly hostile non-human threats ' +
+                    'and needs to be cleared out so the area is safe again.',
                 truth:
-                    'The hostile threat is actively holding the target site.',
+                    'Rogue constructs, shades, or warped monsters hold the site in force.',
                 facts: {
-                    sponsor: 'settlers, a work crew, or a caravan outfit losing ground to it',
-                    site: 'a contested spot on their doorstep — a wood lot, ford, paddock, or roadside stretch',
-                    threat: 'an aggressive pack, nest, or war-band holding the ground',
-                    evidence: 'fresh kills, scattered tools, and tracks coming closer each week',
-                    obstacle: 'the hostiles holding the area',
-                    stakes: 'the ground is worth working but unusable until it’s cleared, and the losses are adding up'
+                    sponsor: 'locals, a work crew, or travelers shut out by the threat',
+                    site: 'a local place, worksite, outpost, or ground overrun by the threat',
+                    threat: 'hostile non-human threats (constructs, shades, undead, or warped monsters)',
+                    evidence: 'abandoned tools, damage, or clear signs of the occupation',
+                    obstacle: 'the hostile non-human force holding the site',
+                    stakes: 'the ground stays unusable and dangerous until the site is cleared'
                 }
             }
         ]
@@ -512,17 +507,17 @@ export const QUEST_ARCHETYPES = [
                 ranks: ['F', 'E', 'D', 'C', 'B'],
                 pitch:
                     'A local contact needs a specific hands-on task, ' +
-                    'inspection, repair, or sabotage completed at a nearby site.',
+                    'inspection, repair, or delicate errand handled nearby.',
                 truth:
                     'The objective can be completed on site once its ' +
-                    'practical obstacle is handled.',
+                    'complication is resolved.',
                 facts: {
-                    sponsor: 'a guild clerk, landholder, or work crew that can’t spare the hands',
-                    task: 'a specific hands-on job — an inspection, a repair, a clearance, or a quiet bit of sabotage',
-                    place: 'the work site — a conduit junction, levee stretch, derelict structure, or claim boundary',
-                    evidence: 'work orders, marked stakes, or a half-finished job abandoned mid-task',
-                    obstacle: 'a practical complication at the site — jammed hardware, contested ground, or something that moved in',
-                    stakes: 'the job blocks the sponsor’s next step, and every day undone costs them'
+                    sponsor: 'a local guild, household, or crew that cannot spare the hands',
+                    task: 'a specific hands-on errand fitting the region’s trades or tensions',
+                    place: 'a local work site or spot fitting the region',
+                    evidence: 'notes, markers, or an unfinished job waiting on site',
+                    obstacle: 'a practical, social, or environmental snag at the site',
+                    stakes: 'the problem blocks the sponsor’s next step until sorted out'
                 }
             }
         ]
@@ -540,15 +535,58 @@ export const QUEST_ARCHETYPES = [
                     'The target item is waiting at the recovery site and ' +
                     'must be brought back to the sponsor.',
                 facts: {
-                    sponsor: 'the merchant, guild clerk, or household waiting on the delivery',
-                    item: 'a consignment that never arrived — sealed goods, a document case, or a commissioned piece',
-                    place: 'where the trail ends — a washed-out ford, a waystation floor, or the last stop before the handover',
-                    evidence: 'a carrier who never checked in, a torn manifest, or drag marks off the road',
-                    obstacle: 'whatever waylaid the consignment — weather, thieves, or the terrain itself',
-                    stakes: 'the consignment is promised onward to someone else, and the sponsor’s standing rides on it'
+                    sponsor: 'the merchant, guild, or household waiting on the item',
+                    item: 'a missing consignment, record, tool, or commissioned piece',
+                    place: 'the stretch or spot where the trail leads',
+                    evidence: 'a missed check-in, torn note, or trail sign',
+                    obstacle: 'whatever complication is keeping the item out of reach',
+                    stakes: 'someone is counting on the item being returned intact'
                 }
             }
         ]
+    }
+];
+
+/*
+ * Creative lenses for non-combat quests. Broad angles only — never scripts.
+ * The GM draws concrete details from the region's spine, cast, and terrain.
+ */
+export const QUEST_PROBLEM_LENSES = [
+    {
+        id: 'social_leverage',
+        label: 'Social / Leverage',
+        guidance:
+            'The obstacle is a person or competing party — a rival salvager, evasive witness, stubborn Immortal, or competing local claimant — rather than a stuck object. Talking, bluffing, trading favors, or outmaneuvering resolves it cleanly without bloodshed.'
+    },
+    {
+        id: 'stealth_timing',
+        label: 'Stealth / Slipping Past',
+        guidance:
+            'Getting to the objective means working around a patrolling hazard, watch, or perimeter ward without setting it off. If the crew blows a warning and chooses to fight instead of pivoting, emit <AETHERMOOR:REQUEST_ENCOUNTER> rather than narrating a free kill.'
+    },
+    {
+        id: 'field_deduction',
+        label: 'Deduction / Conflicting Trail',
+        guidance:
+            'Something at the site does not add up — a decoy, tampered records, contradictory signs, or two possible explanations. Inspecting clues and piecing together what really happened unlocks the objective.'
+    },
+    {
+        id: 'imperial_mechanism',
+        label: 'Active Imperial Mechanism',
+        guidance:
+            'A live Pre-Calamity device or ward responds to physical inputs — temperature, pressure, power routing, weight, or resonance — rather than being a rusted box stuck under debris. Clever use of Q’tik’s frost, Tansy’s weasels, or ordinary tools solves it.'
+    },
+    {
+        id: 'environmental_hazard',
+        label: 'Environmental Hazard',
+        guidance:
+            'An active environmental danger blocks access — venting aether, flooded ground, bitter current, volatile spores, or treacherous terrain — requiring practical preparation, tools, or powers to navigate safely.'
+    },
+    {
+        id: 'dirty_twist',
+        label: 'Unexpected Complication',
+        guidance:
+            'On arrival, the surface story is incomplete or skewed (a hidden motive, a second party with a fair claim, or an awkward truth about the item or person). Let the crew decide how to settle it; the System still pays once resolved.'
     }
 ];
 
@@ -574,82 +612,70 @@ export const QUEST_ARCHETYPES_BY_CHANNEL = {
 };
 
 export const INSTANCE_ARCHETYPES = {
-    bandit_camp: {
-        id: 'bandit_camp',
-        label: 'Outpost / Bandit Camp',
-        ecology: 'Hostile humanoids (bandits, raiders, deserters, or hired thugs), with optional guard beasts or scavenged traps.',
+    pre_calamity_ruin: {
+        id: 'pre_calamity_ruin',
+        label: 'Pre-Calamity Ruin / Vault',
+        ecology: 'Rogue Pre-Calamity constructs, defense golems, aether-shades, or conduit-warped monstrosities.',
         roomRoles: {
-            entrance: 'outer watchpost or perimeter gate',
-            chamber: 'guarded camp yard, barracks, or supply post',
-            inner_chamber: 'leader’s quarters or command tent',
-            vault_chamber: 'locked strongbox shed or stash room',
-            lore: 'abandoned side shack with local papers or loot records',
-            scenic: 'quiet lookout, campfire clearing, or overlook'
+            entrance: 'breached Imperial threshold or airlock',
+            chamber: 'guarded conduit gallery or security bay',
+            inner_chamber: 'core chamber or central control hall',
+            vault_chamber: 'sealed Imperial vault or paymaster strongroom'
         }
     },
-    cult_compound: {
-        id: 'cult_compound',
-        label: 'Cultist / Syndicate Compound',
-        ecology: 'Hostile cultists, syndicate operatives, rogue mages, or bound thralls and constructs.',
+    overrun_worksite: {
+        id: 'overrun_worksite',
+        label: 'Overrun Worksite / Manufactory',
+        ecology: 'Haywire labor constructs, malfunctioning Imperial machinery, or blight-mutated horrors that drove the workers out.',
         roomRoles: {
-            entrance: 'warded threshold or outer gatehouse',
-            chamber: 'guarded hall, workroom, or patrol corridor',
-            inner_chamber: 'inner sanctum or ringleader’s chamber',
-            vault_chamber: 'locked treasury or relic locker',
-            lore: 'side study, ledger room, or ritual alcove',
-            scenic: 'quiet courtyard, shrine nook, or observation gallery'
+            entrance: 'evacuated loading yard, quarry mouth, or gatehouse',
+            chamber: 'overrun workshop floor, foundry bay, or rail shed',
+            inner_chamber: 'central turbine room, crane hall, or pit heart',
+            vault_chamber: 'locked tool-crib, foreman’s strongroom, or salvage locker'
         }
     },
     abandoned_hamlet: {
         id: 'abandoned_hamlet',
-        label: 'Abandoned / Haunted Settlement',
-        ecology: 'Shades, restless spirits, ruthless scavengers, or aether-warped creatures nesting in the empty buildings.',
+        label: 'Evacuated / Haunted Settlement',
+        ecology: 'Aether-shades, restless undead, hollow armor, or warped monsters prowling the empty buildings.',
         roomRoles: {
-            entrance: 'overgrown village gate or ruined lane',
-            chamber: 'contested square, ruined inn, or boarded-up hall',
-            inner_chamber: 'manor hall, belltower, or heart of the haunt',
-            vault_chamber: 'sealed root cellar or buried strongroom',
-            lore: 'abandoned cottage, chapel, or ledger house',
-            scenic: 'still courtyard, collapsed bridge, or reclaimed garden'
+            entrance: 'empty village gate, overgrown lane, or quiet square',
+            chamber: 'overrun common hall, ruined courtyard, or boarded street',
+            inner_chamber: 'belltower, old manor hall, or heart of the haunt',
+            vault_chamber: 'sealed root cellar, parish strongroom, or buried cache'
         }
     },
-    pre_calamity_ruin: {
-        id: 'pre_calamity_ruin',
-        label: 'Pre-Calamity Ruin / Vault',
-        ecology: 'Rogue Pre-Calamity constructs, aether-warped beasts, or shades haunting the old machinery.',
+    corrupted_hollow: {
+        id: 'corrupted_hollow',
+        label: 'Blight-Warped Hollow / Monster Den',
+        ecology: 'Clearly hostile mana-warped monsters, mutated hive-creatures, or living aether anomalies (never ordinary wildlife or animals with young).',
         roomRoles: {
-            entrance: 'breached Imperial threshold or airlock',
-            chamber: 'guarded conduit gallery or security bay',
-            inner_chamber: 'core chamber or central control room',
-            vault_chamber: 'sealed Imperial vault or paymaster strongroom',
-            lore: 'side archive, maintenance closet, or terminal alcove',
-            scenic: 'flooded atrium, dead-machinery overlook, or crystalline fissure'
+            entrance: 'blighted trailhead, cracked cavern mouth, or warped thicket',
+            chamber: 'contested hollow, sunken gallery, or crystal-choked run',
+            inner_chamber: 'deepest cavern, hive heart, or anomaly core',
+            vault_chamber: 'sunken salvage pocket, drowned alcove, or old delver stash'
         }
     },
-    wilderness_den: {
-        id: 'wilderness_den',
-        label: 'Wilderness Den / Lair',
-        ecology: 'Clearly hostile predators, apex monsters, mutated wildlife, or aggressive monster-folk war-bands (never peaceful wildlife with young or civilian camps).',
+    overrun_outpost: {
+        id: 'overrun_outpost',
+        label: 'Overrun Watchpost / Waystation',
+        ecology: 'Awakened sentry constructs, spectral garrison echoes, or warped monsters that overran an abandoned post.',
         roomRoles: {
-            entrance: 'marked trailhead, cave mouth, or thicket breach',
-            chamber: 'contested hunting ground, burrow, or nesting ledge',
-            inner_chamber: 'alpha’s den or deepest hollow',
-            vault_chamber: 'bone-strewn cache or drowned hollow with old salvage',
-            lore: 'weathered hunter’s camp or old waystation alcove',
-            scenic: 'mossy grotto, waterfall ledge, or sunlit clearing'
+            entrance: 'broken perimeter gate or silent watchyard',
+            chamber: 'barrack wing, rampart walkway, or ruined supply court',
+            inner_chamber: 'command keep, signal tower, or inner bastion',
+            vault_chamber: 'sealed armory locker or quartermaster’s strongroom'
         }
     },
-    smuggler_worksite: {
-        id: 'smuggler_worksite',
-        label: 'Worksite / Smuggler Hold',
-        ecology: 'Hostile smugglers, ruthless claim-jumpers, corrupt guards, or monsters that overran the worksite.',
+    sealed_reliquary: {
+        id: 'sealed_reliquary',
+        label: 'Breached Conduit / Sealed Sanctum',
+        ecology: 'Bound stone or brass golems, ward-shades, undead custodians, or aether-fed constructs enforcing dead protocols.',
         roomRoles: {
-            entrance: 'loading dock, quarry mouth, or hidden slipway',
-            chamber: 'guarded sorting floor, timber-yard, or warehouse bay',
-            inner_chamber: 'foreman’s office, dock-vault, or boss’s hold',
-            vault_chamber: 'hidden contraband cache or locked tool-crib',
-            lore: 'side manifest office or abandoned bunkroom',
-            scenic: 'quiet sluiceway, crane catwalk, or riverside nook'
+            entrance: 'cracked ward-gate or sunken portico',
+            chamber: 'pillared nave, relay corridor, or warded cloister',
+            inner_chamber: 'inner sanctum, conduit altar, or warden’s hall',
+            vault_chamber: 'reliquary alcove, sealed offertory, or side treasury'
         }
     }
 };
@@ -749,13 +775,13 @@ export const ZONE_SPINE_DRIVERS = {
         id: 'blight_apex',
         label: 'Mutated / Blight-Maddened Monster Menace',
         guidance:
-            'An aether-warped terror, mana-blight apex, or corrupted monster pack is rampaging or spreading corruption—unambiguously hostile and destructive (never a starving animal or protective nesting mother).'
+            'An aether-warped terror, mana-blight apex, or corrupted monster swarm is rampaging or spreading corruption—unambiguously hostile and destructive (never an ordinary animal or protective nesting mother).'
     },
-    warband_aggressors: {
-        id: 'warband_aggressors',
-        label: 'Hostile Raiders, War-Party, or Ruthless Syndicate',
+    aetheric_haunt: {
+        id: 'aetheric_haunt',
+        label: 'Restless Aetheric Haunt / Revenant Surge',
         guidance:
-            'An armed, predatory fighting force (raider war-band, ruthless monster-folk war-chief, rogue Immortal PK/mercenary crew, or brutal syndicate enforcers) actively preying on the region. Strictly armed combatants—no non-combatants or families.'
+            'A cracked seal, disturbed Imperial burial, or leyline fracture is spilling aggressive aether-shades, hollow armor, and undead across the region, anchored by a dominant spectral or undead horror.'
     },
     awakened_guardian: {
         id: 'awakened_guardian',
@@ -763,11 +789,11 @@ export const ZONE_SPINE_DRIVERS = {
         guidance:
             'An Imperial security warden, war-construct, bound chimera, or hostile revenant broke loose from a breached vault or tripped seal and attacks anything in its expanding perimeter.'
     },
-    rival_escalation: {
-        id: 'rival_escalation',
-        label: 'Destructive Clash of Armed Forces',
+    construct_network: {
+        id: 'construct_network',
+        label: 'Expanding Construct Network / Haywire Protocol',
         guidance:
-            'Two aggressive armed factions (e.g., rival monster-folk war-parties, clashing mercenary crews, or raiders fighting over an Imperial weapon) are tearing up the region, centered on an aggressive warlord or hijacked war-engine.'
+            'A still-active Pre-Calamity manufactory, quarry grid, or survey network is fielding waves of rogue automata and golems to reclaim surrounding ground under a broken Imperial directive.'
     }
 };
 

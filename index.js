@@ -95,7 +95,9 @@ import {
     questDeliveryNarrationPacket,
     questActionNarrationPacket,
     avoidEncounterNarrationPacket,
+    narrativeFoeLabels,
     combatNarrationPacket,
+    combatRecapParts,
     combatRecapPrompt,
     onwardRoadsContextPacket,
     settlementWorkContextPacket,
@@ -3436,7 +3438,16 @@ function combatNarrativeTurn(
         ])
     );
 
-    const foeLabelOrFallback = id => labels.get(id) || 'An opponent';
+function combatNarrativeTurn(
+    encounter,
+    actions,
+    exchanges,
+    kills,
+    itemUse = {},
+    turnEffects = []
+) {
+    const labels = narrativeFoeLabels(encounter.foes);
+    const foeName = id => labels.get(id) || 'an opponent';
 
     const actionLabels = {
         fire_melee: 'Ice Melee',
@@ -3453,7 +3464,7 @@ function combatNarrativeTurn(
         raise_shadow: 'Raise Shadow',
         unfuse_shadow: 'Unfuse Shadow'
     };
-    
+
     const formatAction = (owner, action) => {
         const label = actionLabels[action] || action;
         if (action === 'drink' && itemUse?.[owner]?.itemName) {
@@ -3467,7 +3478,155 @@ function combatNarrativeTurn(
         return label;
     };
 
-    const slain = new Set(kills.map(kill => kill.id));
+    const hitSet = new Set();
+    const killedOrder = [...new Set((kills || []).map(kill => foeName(kill.id)))];
+    const notes = new Set();
+    const openingNotes = [];
+    const closingNotes = [];
+
+    for (const te of turnEffects || []) {
+        let m;
+        if ((m = /^Stun cancelled (.+)$/.exec(te))) {
+            openingNotes.push(`Stun cancelled ${m[1]}`);
+        } else if (te.startsWith('Boss reinforcements arrived:')) {
+            openingNotes.push('Enemy reinforcements arrived');
+        } else if ((m = /^Summoned (.+?);/.exec(te))) {
+            openingNotes.push(`Raised ${m[1]}`);
+        } else if ((m = /^Unfused (.+?);/.exec(te))) {
+            openingNotes.push(`Unfused ${m[1]}`);
+        } else if ((m = /^Swarm Momentum reformed (\d+)/.exec(te))) {
+            const n = Number(m[1]);
+            closingNotes.push(`Swarm Momentum reformed ${n} ${n === 1 ? 'weasel' : 'weasels'}`);
+        } else if (te.startsWith('Shadow-Mender cleansed')) {
+            closingNotes.push('Shadow-Mender cleansed an affliction');
+        }
+    }
+
+    let enemyMisses = 0;
+    let frontlineHits = 0;
+    let backlineHits = 0;
+    let describedBackline = false;
+    let weaselsLost = 0;
+    let weaselCause = null;
+
+    for (const exchange of exchanges || []) {
+        for (const hit of exchange.hits || []) {
+            if (labels.has(hit.id)) hitSet.add(labels.get(hit.id));
+        }
+        if (exchange.enemyMiss === true) enemyMisses += 1;
+        if (exchange.frontlineDamage > 0) frontlineHits += 1;
+        if (exchange.backlineDamage > 0) backlineHits += 1;
+
+        for (const effect of exchange.effects || []) {
+            let m;
+            if ((m = /^(.+) destroyed 1 melee weasel$/.exec(effect))) {
+                weaselsLost += 1;
+                weaselCause ||= m[1];
+            } else if (effect.startsWith('Frost Stomp interrupted')) {
+                notes.add('Frost Stomp interrupted enemy specialists');
+            } else if ((m = /^(\S+) lost its Ex1 response to Stun$/.exec(effect))) {
+                notes.add(`Stun disrupted ${foeName(m[1])}`);
+            } else if ((m = /^(\S+) intercepted Stun with Guard/.exec(effect))) {
+                notes.add(`${foeName(m[1])} intercepted Stun with Guard`);
+            } else if ((m = /^(\S+) intercepted with Guard$/.exec(effect))) {
+                notes.add(`${foeName(m[1])} intercepted with Guard`);
+            } else if (effect.startsWith('Brute Guard halved AoE')) {
+                notes.add('Bruiser Guard blunted AoE on the backline');
+            } else if ((m = /^Visor disrupted (\S+)/.exec(effect))) {
+                notes.add(`Visor disrupted ${foeName(m[1])}`);
+            } else if (effect.startsWith('Target exposed')) {
+                notes.add('Visor exposed a weak point');
+            } else if (effect.startsWith('Executioner’s Fang struck')) {
+                notes.add('Executioner’s Fang triggered');
+            } else if (effect.startsWith('Ember Burst hit')) {
+                notes.add('Ember Burst scorched the pack');
+            } else if (effect.startsWith('Siphon Fang dealt')) {
+                notes.add('Siphon Fang drained life for Tansy');
+            } else if (effect.startsWith('Sundering Charm dealt')) {
+                notes.add('Sundering Charm shredded enemy armor');
+            } else if (effect.startsWith('Rime Pulse chilled')) {
+                notes.add('Rime Pulse chilled the pack');
+            } else if (effect.startsWith('Bastion Seal absorbed')) {
+                notes.add('Bastion Seal absorbed frontline impact');
+            } else if ((m = /^Thorns Ward reflected .* to (\S+)$/.exec(effect))) {
+                notes.add(`Thorns Ward reflected damage onto ${foeName(m[1])}`);
+            } else if (effect.startsWith('Spiked Carapace reflected')) {
+                notes.add("Spiked Carapace reflected damage onto Q'tik");
+            } else if (effect.startsWith('Bodyguard blocked Sweeping Cleave')) {
+                notes.add("Q'tik shielded Tansy from Sweeping Cleave");
+            } else if (effect.startsWith('Sweeping Cleave dealt')) {
+                describedBackline = true;
+                notes.add("Sweeping Cleave splashed Tansy's Shadow-Veil");
+            } else if ((m = /^(\S+) Aether-Drain restored/.exec(effect))) {
+                notes.add(`${foeName(m[1])} siphoned health with Aether-Drain`);
+            } else if ((m = /^Bodyguard intercepted (\S+)'s shot/.exec(effect))) {
+                notes.add(`Q'tik intercepted ${foeName(m[1])}'s shot on Tansy`);
+            } else if ((m = /^Bodyguard split (\S+)'s shot/.exec(effect))) {
+                describedBackline = true;
+                notes.add(`Q'tik split ${foeName(m[1])}'s shot (grazing Tansy's Shadow-Veil)`);
+            } else if ((m = /^(\S+) dealt \d+ damage to Tansy$/.exec(effect))) {
+                describedBackline = true;
+                notes.add(`${foeName(m[1])} struck Tansy's Shadow-Veil`);
+            } else if ((m = /^(\S+) struck unshielded Tansy/.exec(effect))) {
+                describedBackline = true;
+                notes.add(`${foeName(m[1])} struck unshielded Tansy`);
+            } else if ((m = /^(\S+) healed (\S+) for \d+$/.exec(effect))) {
+                notes.add(`${foeName(m[1])} mended ${foeName(m[2])}`);
+            } else if ((m = /^(\S+) added \d+ hex stack/.exec(effect))) {
+                notes.add(`${foeName(m[1])} afflicted the crew`);
+            } else if ((m = /^(\S+) activated \+\d+ Pack DEF$/.exec(effect))) {
+                notes.add(`${foeName(m[1])} bolstered the pack's defenses`);
+            } else if ((m = /^Shadow-Mender drained \d+ HP from (\S+) and healed (Q'tik|Tansy)/.exec(effect))) {
+                notes.add(`Shadow-Mender drained ${foeName(m[1])} to mend ${m[2]}`);
+            } else if ((m = /^Shadow-Mender drained \d+ HP from (\S+)$/.exec(effect))) {
+                notes.add(`Shadow-Mender drained ${foeName(m[1])}`);
+            } else if (effect.startsWith('Shadow-Warder') && effect.includes('sacrificed itself')) {
+                describedBackline = true;
+                notes.add('Shadow-Warder sacrificed itself to save Tansy from a lethal blow');
+            } else if (effect.startsWith('Negative regeneration dealt')) {
+                notes.add("Grave-Chill sapped Q'tik's vitality");
+            } else if (effect.startsWith('Cleansing immunity blocked')) {
+                notes.add('Cleansing Tonic blocked enemy afflictions');
+            }
+        }
+    }
+
+    const parts = [...openingNotes];
+    const woundedOnly = [...hitSet].filter(name => !killedOrder.includes(name));
+
+    if (actions.flee === true) {
+        parts.push('Attempted to flee but failed');
+    } else if (killedOrder.length > 0 && woundedOnly.length > 0) {
+        parts.push(`Focused down and defeated ${killedOrder.join(', ')} (spillover struck ${woundedOnly.join(', ')})`);
+    } else if (killedOrder.length > 0) {
+        parts.push(`Defeated ${killedOrder.join(', ')}`);
+    } else if (woundedOnly.length > 0) {
+        parts.push(`Struck ${woundedOnly.join(', ')}`);
+    }
+
+    for (const note of notes) parts.push(note);
+
+    if (weaselsLost > 0) {
+        parts.push(
+            `${weaselCause || 'Enemy cleave'} destroyed ${weaselsLost} melee ${weaselsLost === 1 ? 'weasel' : 'weasels'}`
+        );
+    }
+    if (enemyMisses > 0) {
+        parts.push(
+            enemyMisses >= (exchanges?.length || 1)
+                ? 'evaded all enemy attacks'
+                : 'evaded an attack'
+        );
+    }
+    if (frontlineHits > 0) {
+        parts.push(frontlineHits === 1 ? "Q'tik took a hit" : "Q'tik absorbed enemy blows");
+    }
+    if (backlineHits > 0 && !describedBackline) {
+        parts.push("Tansy's Shadow-Veil absorbed a hit");
+    }
+    for (const note of closingNotes) parts.push(note);
+
+    const summary = parts.length > 0 ? `${parts.join('; ')}.` : 'Exchanged blows.';
 
     return {
         turn: encounter.turn,
@@ -3478,102 +3637,7 @@ function combatNarrativeTurn(
                 tansy: actions.tansy ? formatAction('tansy', actions.tansy) : 'Down (0 HP)',
                 target: labels.get(actions.target) || null
             },
-        exchanges: exchanges.map(exchange => {
-            const events = [];
-            const hitTargets = [
-                ...new Set(
-                    (exchange.hits || [])
-                        .map(hit => labels.get(hit.id))
-                        .filter(Boolean)
-                )
-            ];
-
-            if (hitTargets.length) {
-                events.push(`The crew struck ${hitTargets.join(', ')}.`);
-            }
-
-            const defeated = [
-                ...new Set(
-                    (exchange.hits || [])
-                        .filter(hit =>
-                            hit.hp === 0 && slain.has(hit.id)
-                        )
-                        .map(hit => labels.get(hit.id))
-                        .filter(Boolean)
-                )
-            ];
-
-            for (const foe of defeated) {
-                events.push(`${foe} was defeated.`);
-            }
-
-            if (exchange.enemyMiss === true) {
-                events.push('An enemy attack missed.');
-            }
-            if (exchange.frontlineDamage > 0) {
-                events.push("Q'tik was struck by the enemy.");
-            }
-
-            let describedBacklineHit = false;
-
-            for (const effect of exchange.effects || []) {
-                const bodyguardMatch = /^Bodyguard intercepted (\S+)'s shot/.exec(effect);
-                const rangedHitMatch = /^(\S+) dealt \d+ damage to Tansy$/.exec(effect);
-                const healedMatch = /^(\S+) healed (\S+) for \d+$/.exec(effect);
-                const hexMatch = /^(\S+) added \d+ hex stack/.exec(effect);
-                const bufferMatch = /^(\S+) activated \+\d+ Pack DEF$/.exec(effect);
-                const menderDrainHealMatch = /^Shadow-Mender drained \d+ HP from (\S+) and healed (Q'tik|Tansy) for \d+ HP$/.exec(effect);
-                const menderDrainOnlyMatch = /^Shadow-Mender drained \d+ HP from (\S+)$/.exec(effect);
-
-                const bodyguardSplitMatch = /^Bodyguard split (\S+)'s shot/.exec(effect);
-                if (bodyguardSplitMatch) {
-                    describedBacklineHit = true;
-                    events.push(`Q'tik absorbed half of ${foeLabelOrFallback(bodyguardSplitMatch[1])}'s strike on Tansy, with the remainder grazing Tansy's Shadow-Veil.`);
-                } else if (bodyguardMatch) {
-                    events.push(`Q'tik intercepted an attack from ${foeLabelOrFallback(bodyguardMatch[1])} aimed at Tansy.`);
-                } else if (effect.startsWith('Bodyguard blocked Sweeping Cleave')) {
-                    events.push("Q'tik shielded Tansy from the sweeping shockwave.");
-                } else if (rangedHitMatch) {
-                    describedBacklineHit = true;
-                    events.push(`${foeLabelOrFallback(rangedHitMatch[1])} struck Tansy's Shadow-Veil.`);
-                } else if (healedMatch) {
-                    events.push(`${foeLabelOrFallback(healedMatch[1])} restored ${foeLabelOrFallback(healedMatch[2])}.`);
-                } else if (hexMatch) {
-                    events.push(`${foeLabelOrFallback(hexMatch[1])} weakened the crew with a lingering affliction.`);
-                } else if (bufferMatch) {
-                    events.push(`${foeLabelOrFallback(bufferMatch[1])} bolstered the pack's defenses.`);
-                } else if (menderDrainHealMatch) {
-                    events.push(`Tansy's Shadow-Mender drained life from ${foeLabelOrFallback(menderDrainHealMatch[1])} to mend ${menderDrainHealMatch[2]}.`);
-                } else if (menderDrainOnlyMatch) {
-                    events.push(`Tansy's Shadow-Mender drained life from ${foeLabelOrFallback(menderDrainOnlyMatch[1])}.`);
-                } else if (effect.startsWith('Shadow-Warder ') && effect.includes('sacrificed itself')) {
-                    describedBacklineHit = true;
-                    events.push("Tansy's Shadow-Warder sacrificed itself to intercept a lethal blow on Tansy.");
-                } else if (effect.includes('intercepted')) {
-                    events.push('An opponent intercepted an attack.');
-                } else if (
-                    effect.includes('interrupted') ||
-                    effect.includes('disrupted')
-                ) {
-                    events.push('An enemy action was disrupted.');
-                } else if (effect.includes('reflected')) {
-                    events.push('A defensive effect reflected an attack.');
-                } else if (effect.includes('destroyed')) {
-                    events.push('A melee summon was destroyed.');
-                } else if (effect.includes('reinforcements')) {
-                    events.push('Enemy reinforcements arrived.');
-                }
-            }
-
-            if (exchange.backlineDamage > 0 && !describedBacklineHit) {
-                events.push("Tansy's Shadow-Veil absorbed an enemy hit.");
-            }
-
-            return {
-                exchange: exchange.exchange,
-                events
-            };
-        })
+        summary
     };
 }
 
@@ -4500,7 +4564,7 @@ function resolveTurn({ state, actions, rolls }) {
     }
 
     encounter.narrativeTurns ||= [];
-    encounter.narrativeTurns.push(combatNarrativeTurn(encounter, actions, logs, kills, itemUse));
+    encounter.narrativeTurns.push(combatNarrativeTurn(encounter, actions, logs, kills, itemUse, turnEffects));
 
     const casualties = recordEncounterCasualties(s);
     if (casualties && live(s).length > 0) {
@@ -4608,6 +4672,11 @@ function resolveTurn({ state, actions, rolls }) {
 
         encounter.victoryReceipt = {
             encounterId: encounter.id,
+            foeRoster: encounter.foes.map(foe => ({
+                id: foe.id,
+                role: foe.role,
+                level: foe.level
+            })),
             xp: encounterRewards.xp,
             silver: encounterRewards.silver,
             loot: clone(encounterRewards.loot),
@@ -14544,53 +14613,9 @@ async function resetAethermoorCampaign() {
             'Chat changed; campaign was not reset'
         );
 
-        const preservedLastTurnHandoff = previous.lastTurnHandoff
-            ? clone(previous.lastTurnHandoff)
-            : null;
-
-        if (
-            preservedLastTurnHandoff &&
-            Array.isArray(preservedLastTurnHandoff.entries)
-        ) {
-            if (resolvesSpottedEncounter && nextState.encounter?.id) {
-                preservedLastTurnHandoff.entries =
-                    preservedLastTurnHandoff.entries.filter(
-                        entry => !(
-                            (
-                                entry.type === 'combat' ||
-                                entry.subtype === 'encounter_spotted'
-                            ) &&
-                            entry.encounterId === nextState.encounter.id
-                        )
-                    );
-            }
-
-            if (
-                batch &&
-                oneCase?.kind === 'shadows' &&
-                oneCase.action === 'dismiss_imprints'
-            ) {
-                for (const entry of preservedLastTurnHandoff.entries) {
-                    if (
-                        entry.type === 'combat' &&
-                        typeof entry.packet === 'string'
-                    ) {
-                        entry.packet = entry.packet.replace(
-                            /\nSHADOW IMPRINTS DETECTED — [^\n]*\n[^\n]*/g,
-                            ''
-                        );
-                    }
-                }
-            }
-        }
-
         metadata[AETHERMOOR_METADATA_KEY] = {
-            revision,
-            state: nextState,
-            handoffQueue,
-            ...(preservedLastTurnHandoff
-                ? { lastTurnHandoff: preservedLastTurnHandoff }
-                : {})
+            revision: 1,
+            state: freshState
         };
 
         try {
@@ -14818,12 +14843,12 @@ function appendAethermoorHandoff(queue, entry, revision) {
         id: `${revision}-${queue.length + 1}`,
         type: entry.type,
         packet: entry.packet,
-        ...(entry.subtype
-            ? { subtype: entry.subtype }
-            : {}),
-        ...(entry.encounterId
-            ? { encounterId: entry.encounterId }
-            : {}),
+        ...(entry.stepTitle ? { stepTitle: entry.stepTitle } : {}),
+        ...(entry.location ? { location: entry.location } : {}),
+        ...(entry.battlePacket ? { battlePacket: entry.battlePacket } : {}),
+        ...(entry.aftermathPacket ? { aftermathPacket: entry.aftermathPacket } : {}),
+        ...(entry.subtype ? { subtype: entry.subtype } : {}),
+        ...(entry.encounterId ? { encounterId: entry.encounterId } : {}),
         ...(Array.isArray(entry.achievements)
             ? { achievements: clone(entry.achievements) }
             : {})
@@ -14832,19 +14857,27 @@ function appendAethermoorHandoff(queue, entry, revision) {
 
 /*
  * Bulk UI operations (equipping several items, listing several trades)
- * run as separate saved mechanics but reach the GM in one reply. Rather
- * than stacking one DISCOVERY section per click, routine entries of the
- * same mergeKind collapse into a single section with one bullet line
- * per action. These are routine facts; dramatic results (sales, whale
- * buyouts) keep their own dedicated packets.
+ * run as separate saved mechanics but reach the GM in one reply. Collapse
+ * only immediately adjacent entries of the same mergeKind (skipping
+ * trailing achievement cards unlocked by that action) so chronology
+ * across room moves or fights is never scrambled.
  */
-function appendMergedDiscoveryHandoff(queue, revision, mergeKind, header, line) {
-    const existing = queue.find(
-        entry => entry.type === 'discovery' && entry.mergeKind === mergeKind
-    );
+function appendMergedDiscoveryHandoff(
+    queue,
+    revision,
+    mergeKind,
+    header,
+    line,
+    stepTitle = null
+) {
+    let tailIndex = queue.length - 1;
+    while (tailIndex >= 0 && queue[tailIndex].type === 'achievement') {
+        tailIndex--;
+    }
 
-    if (existing) {
-        existing.packet = `${existing.packet}\n${line}`;
+    const tail = tailIndex >= 0 ? queue[tailIndex] : null;
+    if (tail && tail.type === 'discovery' && tail.mergeKind === mergeKind) {
+        tail.packet = `${tail.packet}\n${line}`;
         return;
     }
 
@@ -14852,8 +14885,30 @@ function appendMergedDiscoveryHandoff(queue, revision, mergeKind, header, line) 
         id: `${revision}-${queue.length + 1}-${mergeKind}`,
         type: 'discovery',
         mergeKind,
+        ...(stepTitle ? { stepTitle } : {}),
         packet: `${header}\n${line}`
     });
+}
+
+function shortLocationLabel(state) {
+    if (state.activeInstanceId) {
+        const inst = state.instances?.[state.activeInstanceId];
+        const room = inst?.rooms?.[inst.currentRoomId];
+        if (room?.label && inst?.label) return `${room.label} (${inst.label})`;
+        return room?.label || inst?.label || 'Instance';
+    }
+    if (state.currentJourney) {
+        return `Road toward ${state.currentJourney.destinationLabel || 'next destination'}`;
+    }
+    const locId = state.currentLocationId;
+    const settlement = Object.values(state.world?.settlements || {}).find(
+        entry => entry.locationId === locId && entry.zone === state.zone
+    );
+    if (settlement) return settlement.label;
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    return regionMap?.nodes?.[locId]
+        ? regionNodeDisplayLabel(state, regionMap, locId)
+        : (state.places?.[locId]?.label || zoneDisplayName(state, state.zone));
 }
 
 function encounterLocationSummary(state) {
@@ -15169,29 +15224,23 @@ async function runStoredMechanic(args) {
         }
 
         const fightLocation = isCombatTurn
-            ? encounterLocationSummary(savedState)
+            ? shortLocationLabel(savedState)
             : null;
 
-        const narrationPacket = completedFightReceipt
-            ? [
-                'PRIVATE COMPLETED FIGHT — narrate in this reply; do not recite this heading.',
-                `Fight location: ${fightLocation} (if the crew also moved to a new location this turn, narrate finishing this fight AND output all post-fight System HTML cards—including any ACHIEVEMENT UNLOCKED card—at ${fightLocation} BEFORE narrating their departure and arrival at the new location).`,
-                'Continue directly from the player’s fictional decision to engage.',
-                'The UI has already resolved the entire encounter. Do not ask',
-                'whether to fight, restart combat, or resolve another turn.',
-                combatRecapPrompt(completedFightReceipt, nextState)
-            ].join('\n')
+        const completedFightParts = completedFightReceipt
+            ? combatRecapParts(completedFightReceipt, nextState)
+            : null;
+
+        const narrationPacket = completedFightParts
+            ? `${completedFightParts.battlePacket}\n\n${completedFightParts.aftermathPacket}`
             : isCombatTurn
-                ? [
-                    `Fight location: ${fightLocation}.`,
-                    combatNarrationPacket(
-                        {
-                            ...caseResult,
-                            summary: stateSummary(nextState, revision)
-                        },
-                        batch ? oneCase.actions : args.actions
-                    )
-                ].join('\n')
+                ? combatNarrationPacket(
+                    {
+                        ...caseResult,
+                        summary: stateSummary(nextState, revision)
+                    },
+                    batch ? oneCase.actions : args.actions
+                )
                 : null;
 
         const questActionPacket =
@@ -15399,65 +15448,114 @@ async function runStoredMechanic(args) {
             }
         }
 
+        const stripImprints = text =>
+            typeof text === 'string'
+                ? text.replace(/\nSHADOW IMPRINTS DETECTED — [^\n]*\n[^\n]*/g, '')
+                : text;
+
         if (batch && oneCase?.kind === 'shadows' && oneCase.action === 'dismiss_imprints') {
             for (const entry of handoffQueue) {
-                if (entry.type === 'combat' && typeof entry.packet === 'string') {
-                    entry.packet = entry.packet.replace(
-                        /\nSHADOW IMPRINTS DETECTED — [^\n]*\n[^\n]*/g,
-                        ''
-                    );
+                if (entry.type === 'combat') {
+                    entry.packet = stripImprints(entry.packet);
+                    if (entry.aftermathPacket) {
+                        entry.aftermathPacket = stripImprints(entry.aftermathPacket);
+                    }
                 }
             }
         }
 
-    if (discoveryPacket) {
-        appendAethermoorHandoff(
-            handoffQueue,
-            {
-                type: 'discovery',
-                packet: discoveryPacket
-            },
-            revision
-        );
-    }
+        const isMoveDiscovery =
+            Boolean(caseResult.journey) ||
+            (batch && oneCase?.kind === 'travel' && caseResult.created) ||
+            (batch && oneCase?.kind === 'investigate_sign' && caseResult.created) ||
+            (batch && oneCase?.kind === 'instance' && ['enter', 'move', 'exit'].includes(oneCase.action) && caseResult.created);
 
-    if (batch && oneCase?.kind === 'gear' && oneCase.action === 'equip') {
-        const item = caseResult.equipped;
-        const replaced =
-            caseResult.replaced &&
-            Number(caseResult.replaced.stat) > 0
-                ? caseResult.replaced
-                : null;
-        appendMergedDiscoveryHandoff(
-            handoffQueue,
-            revision,
-            'gear_equip',
-            'PRIVATE GEAR EQUIPPED — do not recite; reflect naturally if relevant.',
-            `- ${item.owner === 'qtik' ? "Q'tik" : 'Tansy'} equipped ` +
-            `${item.name || 'unnamed gear'}` +
-            (replaced
-                ? ` (replacing ${replaced.name || 'the previous item'})`
-                : '')
-        );
-    }
+        const discoveryStepTitle =
+            batch && oneCase?.kind === 'instance' && oneCase.action === 'enter'
+                ? `ENTER ${String(nextState.instances?.[oneCase.instanceId]?.label || 'INSTANCE').toUpperCase()}`
+                : batch && oneCase?.kind === 'instance' && oneCase.action === 'move'
+                    ? `MOVE TO ${String(caseResult.roomLabel || 'NEXT ROOM').toUpperCase()}`
+                    : batch && oneCase?.kind === 'instance' && oneCase.action === 'exit'
+                        ? 'EXIT INSTANCE'
+                        : batch && oneCase?.kind === 'instance' && oneCase.action === 'open_chest'
+                            ? `OPEN CHEST (${String(caseResult.roomLabel || 'ROOM').toUpperCase()})`
+                            : batch && oneCase?.kind === 'travel' && caseResult.destinationLabel
+                                ? `MOVE TO ${String(caseResult.destinationLabel).toUpperCase()}`
+                                : batch && oneCase?.kind === 'travel'
+                                    ? 'OVERLAND TRAVEL'
+                                    : batch && oneCase?.kind === 'investigate_sign'
+                                        ? 'INVESTIGATE TRAIL SIGN'
+                                        : batch && oneCase?.kind === 'shadows' && oneCase.action === 'bind_imprints'
+                                            ? 'SHADOW IMPRINTS BOUND'
+                                            : batch && oneCase?.kind === 'consumable'
+                                                ? 'CONSUMABLE USED'
+                                                : batch && oneCase?.kind === 'inn'
+                                                    ? 'INN ROOM PAID'
+                                                    : batch && oneCase?.kind === 'trade'
+                                                        ? 'AETHER-NET SETTLEMENT'
+                                                        : questDeliveryPacket
+                                                            ? 'QUEST COMPLETED (DELIVERY)'
+                                                            : questActionPacket
+                                                                ? `QUEST ${String(oneCase.action || '').toUpperCase()}`
+                                                                : batch && oneCase?.kind === 'quest_event'
+                                                                    ? 'QUEST DISCOVERY'
+                                                                    : batch && oneCase?.kind === 'avoid'
+                                                                        ? 'ENCOUNTER AVOIDED'
+                                                                        : null;
 
-    if (
-        batch &&
-        oneCase?.kind === 'trade' &&
-        ['list', 'withdraw'].includes(oneCase.action) &&
-        caseResult.item
-    ) {
-        const verb = oneCase.action === 'list'
-            ? 'Listed on the Aether-Net'
-            : 'Withdrew from the Aether-Net';
-        appendMergedDiscoveryHandoff(
-            handoffQueue,
-            revision,
-            'trade_listing',
-            'PRIVATE AETHER-NET ACTIVITY — do not recite; reflect naturally if relevant.',
-            `- ${verb}: ${caseResult.item.name || 'unnamed item'}`
-        );
-    }
+        if (discoveryPacket) {
+            appendAethermoorHandoff(
+                handoffQueue,
+                {
+                    type: 'discovery',
+                    ...(isMoveDiscovery ? { subtype: 'move' } : {}),
+                    ...(discoveryStepTitle ? { stepTitle: discoveryStepTitle } : {}),
+                    packet: discoveryPacket
+                },
+                revision
+            );
+        }
+
+        if (batch && oneCase?.kind === 'gear' && oneCase.action === 'equip') {
+            const item = caseResult.equipped;
+            const replaced =
+                caseResult.replaced &&
+                Number(caseResult.replaced.stat) > 0
+                    ? caseResult.replaced
+                    : null;
+            const equipLoc = shortLocationLabel(nextState);
+            appendMergedDiscoveryHandoff(
+                handoffQueue,
+                revision,
+                'gear_equip',
+                'Reflect this equipment change naturally if relevant:',
+                `- ${item.owner === 'qtik' ? "Q'tik" : 'Tansy'} equipped ` +
+                `${item.name || 'unnamed gear'}` +
+                (replaced
+                    ? ` (replacing ${replaced.name || 'the previous item'})`
+                    : ''),
+                `GEAR EQUIPPED (AT ${equipLoc.toUpperCase()})`
+            );
+        }
+
+        if (
+            batch &&
+            oneCase?.kind === 'trade' &&
+            ['list', 'withdraw'].includes(oneCase.action) &&
+            caseResult.item
+        ) {
+            const verb = oneCase.action === 'list'
+                ? 'Listed on the Aether-Net'
+                : 'Withdrew from the Aether-Net';
+            appendMergedDiscoveryHandoff(
+                handoffQueue,
+                revision,
+                'trade_listing',
+                'Reflect this Aether-Net activity naturally if relevant:',
+                `- ${verb}: ${caseResult.item.name || 'unnamed item'}`,
+                'AETHER-NET LISTINGS'
+            );
+        }
 
         if (
             batch &&
@@ -15469,6 +15567,7 @@ async function runStoredMechanic(args) {
                 handoffQueue,
                 {
                     type: 'discovery',
+                    stepTitle: 'DUNGEON CLUE DISCOVERED',
                     packet: dungeonCluePacket(caseResult.dungeonClue)
                 },
                 revision
@@ -15485,6 +15584,7 @@ async function runStoredMechanic(args) {
                 handoffQueue,
                 {
                     type: 'discovery',
+                    stepTitle: 'ZONE DUNGEON DISCOVERED',
                     packet: dungeonDiscoveryPacket(caseResult.dungeonDiscovery)
                 },
                 revision
@@ -15497,6 +15597,7 @@ async function runStoredMechanic(args) {
                 {
                     type: 'discovery',
                     subtype: 'encounter_spotted',
+                    stepTitle: 'ENCOUNTER SPOTTED',
                     encounterId: nextEncounter?.id,
                     packet: encounterDiscoveryPacket
                 },
@@ -15510,6 +15611,15 @@ async function runStoredMechanic(args) {
                 {
                     type: 'combat',
                     encounterId: nextState.encounter?.id,
+                    ...(fightLocation ? { location: fightLocation } : {}),
+                    ...(completedFightParts
+                        ? {
+                            battlePacket: completedFightParts.battlePacket,
+                            aftermathPacket: completedFightParts.aftermathPacket
+                        }
+                        : {
+                            stepTitle: `COMBAT AT ${String(fightLocation || 'CURRENT LOCATION').toUpperCase()}`
+                        }),
                     packet: narrationPacket
                 },
                 revision
@@ -15522,6 +15632,7 @@ async function runStoredMechanic(args) {
                 handoffQueue,
                 {
                     type: 'rumor_arrival',
+                    stepTitle: 'RUMOR ARRIVAL',
                     packet
                 },
                 revision
@@ -15534,12 +15645,13 @@ async function runStoredMechanic(args) {
                     handoffQueue,
                     {
                         type: 'achievement',
+                        stepTitle: 'ACHIEVEMENT UNLOCKED',
                         ...(isCombatTurn && nextState.encounter?.id
                             ? { encounterId: nextState.encounter.id }
                             : {}),
                         achievements: unlockedAchievements,
                         packet: [
-                            'ACHIEVEMENT UNLOCKED — display this exact System HTML card ' +
+                            'Display this exact System Achievement HTML card ' +
                                 'verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
                             achievementUnlockedCardHtml(unlockedAchievements),
                             'The stat bonuses are already applied to saved state.'
@@ -15550,10 +15662,50 @@ async function runStoredMechanic(args) {
             }
         }
 
+        const preservedLastTurnHandoff = previous.lastTurnHandoff
+            ? clone(previous.lastTurnHandoff)
+            : null;
+
+        if (
+            preservedLastTurnHandoff &&
+            Array.isArray(preservedLastTurnHandoff.entries)
+        ) {
+            if (resolvesSpottedEncounter && nextState.encounter?.id) {
+                preservedLastTurnHandoff.entries =
+                    preservedLastTurnHandoff.entries.filter(
+                        entry => !(
+                            (
+                                entry.type === 'combat' ||
+                                entry.subtype === 'encounter_spotted'
+                            ) &&
+                            entry.encounterId === nextState.encounter.id
+                        )
+                    );
+            }
+
+            if (
+                batch &&
+                oneCase?.kind === 'shadows' &&
+                oneCase.action === 'dismiss_imprints'
+            ) {
+                for (const entry of preservedLastTurnHandoff.entries) {
+                    if (entry.type === 'combat') {
+                        entry.packet = stripImprints(entry.packet);
+                        if (entry.aftermathPacket) {
+                            entry.aftermathPacket = stripImprints(entry.aftermathPacket);
+                        }
+                    }
+                }
+            }
+        }
+
         metadata[AETHERMOOR_METADATA_KEY] = {
             revision,
             state: nextState,
-            handoffQueue
+            handoffQueue,
+            ...(preservedLastTurnHandoff
+                ? { lastTurnHandoff: preservedLastTurnHandoff }
+                : {})
         };
 
         try {
@@ -15866,12 +16018,18 @@ const COMPOSER_STEP_TYPES = new Set([
     'shop_briefing'
 ]);
 
-// Any other entry type present falls through to REFERENCE.
-const COMPOSER_EVENT_SORT = {
-    combat: 0,
-    rumor_arrival: 1,
-    discovery: 2,
-    achievement: 3
+const STEP_DEFAULT_TITLES = {
+    no_quests_step: 'NO QUESTS THIS REPLY',
+    zone_spine_request: 'GENERATE REGIONAL STORY SPINE',
+    cosmetic_naming: 'NAME REGIONAL STOCK',
+    instance_theme_request: 'NAME THIS INSTANCE',
+    quest_context: 'ACTIVE QUEST OBJECTIVE HERE',
+    quest_delivery_context: 'QUEST CARGO READY FOR HANDOVER',
+    shop_briefing: 'SHOP MENU BRIEFING',
+    rumor_arrival: 'RUMOR ARRIVAL',
+    achievement: 'ACHIEVEMENT UNLOCKED',
+    combat: 'COMBAT RESULT',
+    discovery: 'ENGINE EVENT'
 };
 
 function composerEntryHasWorkEvent(entry) {
@@ -15897,56 +16055,138 @@ function composerEntryHasWorkEvent(entry) {
     return false;
 }
 
+function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
+    const built = [];
+
+    if (!hasWorkEvent) {
+        built.push({
+            title: 'NO QUESTS THIS REPLY',
+            body:
+                'No NPC or player has a quest, contract, or paid job to offer in this reply. If asked about work, deflect naturally in character. Do not invent, hint at, or foreshadow any job, bounty, or reward.'
+        });
+    }
+
+    for (let i = 0; i < orderedEntries.length; i++) {
+        const entry = orderedEntries[i];
+
+        if (entry.type === 'combat' && entry.battlePacket && entry.aftermathPacket) {
+            const loc = entry.location
+                ? String(entry.location).toUpperCase()
+                : null;
+            built.push({
+                title: loc
+                    ? `FIGHT AT ${loc} (COMPLETED)`
+                    : 'FIGHT (COMPLETED)',
+                body: entry.battlePacket
+            });
+            built.push({
+                title: loc
+                    ? `FIGHT AFTERMATH & SYSTEM CARDS (AT ${loc})`
+                    : 'FIGHT AFTERMATH & SYSTEM CARDS',
+                body: entry.aftermathPacket
+            });
+            continue;
+        }
+
+        // Bundle consecutive achievement unlocks onto the triggering step
+        // right before them (e.g., Gear Equipped + Proper Kit / First Keystone).
+        if (entry.type === 'achievement') {
+            const combined = [];
+            const seenIds = new Set();
+            const rawPackets = [];
+            let j = i;
+            while (j < orderedEntries.length && orderedEntries[j].type === 'achievement') {
+                const achEntry = orderedEntries[j];
+                if (Array.isArray(achEntry.achievements) && achEntry.achievements.length > 0) {
+                    for (const ach of achEntry.achievements) {
+                        if (ach?.id && !seenIds.has(ach.id)) {
+                            seenIds.add(ach.id);
+                            combined.push(ach);
+                        }
+                    }
+                } else if (achEntry.packet) {
+                    rawPackets.push(achEntry.packet);
+                }
+                j++;
+            }
+            i = j - 1;
+
+            const achBody = combined.length > 0
+                ? [
+                    'Display this exact System Achievement HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+                    achievementUnlockedCardHtml(combined),
+                    'The stat bonuses are already applied to saved state.'
+                ].join('\n')
+                : rawPackets.join('\n\n');
+
+            const prev = built.at(-1);
+            if (prev && prev.title !== 'NO QUESTS THIS REPLY') {
+                prev.body = `${prev.body}\n\n${achBody}`;
+            } else {
+                built.push({
+                    title: 'ACHIEVEMENT UNLOCKED',
+                    body: achBody
+                });
+            }
+            continue;
+        }
+
+        // Bundle a move entry with an immediately following spotted encounter.
+        const next = orderedEntries[i + 1];
+        if (
+            entry.subtype === 'move' &&
+            next?.subtype === 'encounter_spotted'
+        ) {
+            const moveTitle = entry.stepTitle || 'MOVEMENT';
+            built.push({
+                title: `${moveTitle} & ENCOUNTER SPOTTED`,
+                body: `${entry.packet}\n\n${next.packet}`
+            });
+            i++;
+            continue;
+        }
+
+        const title =
+            entry.stepTitle ||
+            (entry.pendingWorkReveal
+                ? (/\bQUEST FOUND!/.test(entry.packet || '') ? 'LOCAL WORK OFFER' : 'LOCAL RUMOR HEARD')
+                : STEP_DEFAULT_TITLES[entry.type] || entry.type.toUpperCase());
+
+        built.push({
+            title,
+            body: entry.packet
+        });
+    }
+
+    return built;
+}
+
 function composeAethermoorMemo(entries, state = null) {
     const candidates = Array.isArray(entries) ? entries.slice() : [];
 
     const hasCombat = candidates.some(entry => entry.type === 'combat');
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
-    // Every entry the GM must act on is a step. Engine-locked results are
-    // steps too, but prefixed as unalterable so "skip if not applicable"
-    // never reaches them. Ordinary steps are plain instructions.
     const isLockedResult = entry =>
         COMPOSER_EVENT_TYPES.has(entry.type) ||
         Boolean(entry.pendingWorkReveal);
 
+    // Preserve exact chronological order from handoffQueue (no type-sorting).
     const locked = candidates.filter(isLockedResult);
     const ordinary = candidates.filter(
         entry =>
             !isLockedResult(entry) &&
             COMPOSER_STEP_TYPES.has(entry.type)
     );
-    // Layer 3: lookup tables for whatever the scene touches.
     const reference = candidates.filter(
         entry =>
             !isLockedResult(entry) &&
             !COMPOSER_STEP_TYPES.has(entry.type)
     );
 
-    // Locked results lead the recipe in event order; ordinary steps follow.
-    locked.sort(
-        (a, b) =>
-            (COMPOSER_EVENT_SORT[a.type] ?? 9) -
-            (COMPOSER_EVENT_SORT[b.type] ?? 9)
-    );
-    const steps = [...locked, ...ordinary];
-    // Swap-slot: the deflection step is the default first step; a real
-    // work event (locked packet announcing QUEST FOUND / OFFER / RUMOR,
-    // or a pending work reveal) replaces it instead of coexisting.
-    if (!hasWorkEvent) {
-        steps.unshift({
-            type: 'no_quests_step',
-            packet:
-                'NO QUESTS THIS REPLY: No NPC/player has a quest, contract, or paid job to offer in this reply. If they ask around about work, deflect naturally, in character. Do not invent, hint at, or foreshadow any job, bounty, or reward.'
-        });
-    }
-
+    const steps = buildChronologicalSteps([...locked, ...ordinary], hasWorkEvent);
     const sections = [];
 
-    // Layer 0: how the world works, phrased as physics rather than a wall
-    // of prohibitions. Work deflection lives in the steps layer as a
-    // swap-slot: NO QUESTS by default, replaced by real event steps when
-    // a work event exists.
     sections.push([
         '## HOW THIS WORLD WORKS (in force every reply)',
         '- A SillyTavern extension (the engine) owns every mechanic: silver, XP, dice, combat resolution, loot, quests, and prices. You never invent, price, roll, or award any of these; the engine reports its results in this handoff and reads your `<plan>` tags.',
@@ -15964,7 +16204,7 @@ function composeAethermoorMemo(entries, state = null) {
         }).join(' | ');
 
         sections.push([
-            '## CREW STATUS',
+            '## CREW STATUS (ending state AFTER all steps below complete)',
             statusLine,
             crewLocationStatusLine(state),
             equippedKitLine(state),
@@ -15975,12 +16215,12 @@ function composeAethermoorMemo(entries, state = null) {
         ].join('\n'));
     }
 
-
     const REFERENCE_LABELS = {
         gm_proposal_context: '- GM TOOLS (optional)',
         economy_reference: '- Civilian Silver Standard',
         onward_roads_context: '- Roads Out of the Region',
         npc_introduction_context: '- NPC & Player Seeds',
+        social_context: '- Established Locals',
         instance_identity: '- Saved Instance Identity',
         zone_spine_context: '- Regional Story Spine',
         subplot_context: '- Ongoing Subplots'
@@ -15997,8 +16237,10 @@ function composeAethermoorMemo(entries, state = null) {
 
     if (steps.length > 0) {
         sections.push(
-            "## TODAY'S STEPS (work through in order; engine-locked results resolve exactly as written)\n\n" +
-            steps.map(entry => entry.packet).join('\n\n')
+            "## TODAY'S STEPS (follow in exact chronological order; engine-locked results resolve as written)\n\n" +
+            steps.map((step, index) =>
+                `### STEP ${index + 1} — ${step.title}\n${step.body}`
+            ).join('\n\n')
         );
     }
 

@@ -3429,23 +3429,10 @@ function combatNarrativeTurn(
     actions,
     exchanges,
     kills,
-    itemUse = {}
-) {
-    const labels = new Map(
-        encounter.foes.map((foe, index) => [
-            foe.id,
-            narrativeFoeLabel(foe, index)
-        ])
-    );
-
-function combatNarrativeTurn(
-    encounter,
-    actions,
-    exchanges,
-    kills,
     itemUse = {},
     turnEffects = []
 ) {
+
     const labels = narrativeFoeLabels(encounter.foes);
     const foeName = id => labels.get(id) || 'an opponent';
 

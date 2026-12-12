@@ -1216,8 +1216,6 @@ export function discoveryNarrationPacket(encounter, state = null) {
     ].join('\n');
 }
 
-}
-
 const PUBLIC_QUEST_FACT_KEYS = {
     sealed_cache: ['cache', 'place', 'stakes'],
     dormant_hazard: ['site', 'threat', 'stakes'],

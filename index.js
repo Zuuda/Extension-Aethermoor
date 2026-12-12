@@ -1275,13 +1275,18 @@ function ensureZoneDungeon(state, zone = state.zone) {
     const entranceNode = dungeon
         ? regionMap.nodes[dungeon.entranceNodeId]
         : null;
+    const expectedInstanceId = `instance-z${zone}-known`;
+    const entranceStolen =
+        Boolean(entranceNode?.instanceId) &&
+        entranceNode.instanceId !== expectedInstanceId;
 
     if (
         !dungeon ||
         !entranceNode ||
         entranceNode.kind !== 'wild' ||
-        entranceNode.instanceId
+        entranceStolen
     ) {
+
         const reservedId =
             regionMap.knownInstanceNodeId &&
             regionMap.nodes[regionMap.knownInstanceNodeId]?.kind === 'wild' &&
@@ -1315,7 +1320,7 @@ function ensureZoneDungeon(state, zone = state.zone) {
     }
 
     const desiredAnchors = dungeon.urgency === true ? 3 : 2;
-    if (anchors.length < desiredAnchors) {
+    if (dungeon.discovered !== true && anchors.length < desiredAnchors) {
         const busy = new Set([
             dungeon.entranceNodeId,
             ...anchors.map(entry => entry.nodeId)
@@ -6150,17 +6155,6 @@ function resolveInstanceAction(test) {
             );
         }
 
-        if (Array.isArray(room.requiresAnyCleared) && room.requiresAnyCleared.length > 0) {
-            const anyCleared = room.requiresAnyCleared.some(
-                reqId => instance.rooms[reqId]?.threatStatus === 'cleared'
-            );
-            assert(
-                anyCleared,
-                `Clear ${room.requiresAnyCleared.map(reqId => instance.rooms[reqId]?.label || reqId).join(' or ')} ` +
-                    `before entering ${room.label}`
-            );
-        }
-
         const path = findInstancePath(
             instance,
             instance.currentRoomId,
@@ -6313,12 +6307,39 @@ function resolveInstanceChestOpen(test) {
         };
     }
 
-    const loot = rollChestLoot(
-        state,
-        instance.zone,
-        room.chest.id,
-        'instance_chest'
-    );
+    let loot;
+
+    /*
+     * Boss vault chest pays guaranteed Uncommon gear + a real silver haul
+     * directly (skipping rollChestLoot so no phantom item or unnamed curio
+     * gets overwritten underneath it).
+     */
+    if (room.id === 'boss_chamber') {
+        state.inventory ||= {};
+        state.inventory.bagReserves ||= [];
+        const generated = rollLootFromState(state, 'elite', instance.zone);
+        const gear = {
+            ...generated.item,
+            acquiredFrom: 'boss_chest',
+            acquiredAtStep: room.chest.id,
+            bound: false
+        };
+        state.inventory.bagReserves.push(gear);
+        const haul = (roll(state, 6) + 6) * instance.zone;
+        state.crew.purse = int(state.crew.purse, 'crew purse') + haul;
+        loot = {
+            kind: 'gear',
+            item: gear,
+            bossHaul: { silver: haul }
+        };
+    } else {
+        loot = rollChestLoot(
+            state,
+            instance.zone,
+            room.chest.id,
+            'instance_chest'
+        );
+    }
 
     if (roll(state, 10) <= 3) {
         const trinket = rollTrinketFromState(
@@ -6330,28 +6351,6 @@ function resolveInstanceChestOpen(test) {
         );
         state.inventory.bagReserves.push(trinket);
         loot.trinket = trinket;
-    }
-
-    /*
-     * Boss vault chest rivals an Elite kill: guaranteed Uncommon gear on
-     * top of the normal chest roll, plus a real silver haul. Without this
-     * the boss chest could roll bare pocket change while sitting behind
-     * multiple Elite fights.
-     */
-    if (room.id === 'boss_chamber') {
-        const generated = rollLootFromState(state, 'elite', instance.zone);
-        const gear = {
-            ...generated.item,
-            acquiredFrom: 'boss_chest',
-            acquiredAtStep: room.chest.id,
-            bound: false
-        };
-        state.inventory.bagReserves.push(gear);
-        const haul = (roll(state, 6) + 6) * instance.zone;
-        state.crew.purse += haul;
-        loot.kind = 'gear';
-        loot.item = gear;
-        loot.bossHaul = { silver: haul };
     }
 
     room.chest.opened = true;
@@ -7163,7 +7162,7 @@ function resolveTravelStep(test) {
                 const clueRecord = dungeonRecord?.clueAnchors?.find(
                     entry => entry.nodeId === targetNode.id
                 );
-                if (clueRecord) {
+                if (clueRecord && dungeonRecord?.discovered !== true) {
                     clueRecord.delivered = true;
                     targetNode.featureNote = 'Dungeon Clue';
                     outcome.dungeonClue = {
@@ -7171,11 +7170,11 @@ function resolveTravelStep(test) {
                         guidance: clueRecord.guidance,
                         entranceDirection: clueRecord.entranceDirection
                     };
-
                 } else {
-                    event = 'passing_vignette';
+                    outcome.event = 'passing_vignette';
                 }
-            } else if (event === 'quest_hook') {
+            }
+                else if (event === 'quest_hook') {
                 const issuer = questIssuerSettlement(state);
                 const inquiryId = `overland-${test.stepId}`;
                 state.inquiries[`rumor:${inquiryId}`] = {
@@ -11942,7 +11941,6 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     let terminalThreat;
 
     const locusId = spine.locusId || (spine.axisId === 'faction_friction' ? 'settlement_civic' : 'wilds_autonomous');
-    const driverId = spine.driverId || (spine.axisId === 'hardware_crisis' ? 'rogue_hardware' : spine.axisId === 'regional_ecology' ? 'blight_apex' : 'warband_aggressors');
     const approachId = spine.approachId || 'trail_of_escalation';
     const isSelfDirected = locusId !== 'settlement_civic';
 
@@ -15790,8 +15788,7 @@ const COMPOSER_STEP_TYPES = new Set([
     'instance_theme_request',
     'quest_context',
     'quest_delivery_context',
-    'shop_briefing',
-    'npc_introduction_context'
+    'shop_briefing'
 ]);
 
 // Any other entry type present falls through to REFERENCE.

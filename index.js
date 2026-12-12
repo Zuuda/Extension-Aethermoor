@@ -17381,7 +17381,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 packet: gmProposalContextPacket(contextState)
             });
         }
-        if (contextState) {
+        if (contextState && !contextState.activeInstanceId) {
             const savedUserPosition = lastUserIndex >= 0
                 ? chat.slice(0, lastUserIndex).filter(item => item?.is_system !== true).length
                 : chat.filter(item => item?.is_system !== true).length;

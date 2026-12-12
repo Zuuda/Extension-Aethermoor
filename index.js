@@ -3572,6 +3572,16 @@ function combatNarrativeTurn(
             } else if (effect.startsWith('Shadow-Warder') && effect.includes('sacrificed itself')) {
                 describedBackline = true;
                 notes.add('Shadow-Warder sacrificed itself to save Tansy from a lethal blow');
+            } else if (effect === 'Telegraphs multiplied Base Bleed') {
+                notes.add("Berserk / Heavy Wind-Up slammed Q'tik with doubled force");
+            } else if ((m = /^(\S+) (armor_sunder|grave_chill|withering_lethargy|serrated_bleed) stack \d+$/.exec(effect))) {
+                const passiveNames = {
+                    armor_sunder: 'Armor Sunder',
+                    grave_chill: 'Grave Chill',
+                    withering_lethargy: 'Withering Lethargy',
+                    serrated_bleed: 'Serrated Bleed'
+                };
+                notes.add(`${foeName(m[1])} inflicted ${passiveNames[m[2]] || m[2]}`);
             } else if (effect.startsWith('Negative regeneration dealt')) {
                 notes.add("Grave-Chill sapped Q'tik's vitality");
             } else if (effect.startsWith('Cleansing immunity blocked')) {
@@ -3601,12 +3611,21 @@ function combatNarrativeTurn(
         );
     }
     if (enemyMisses > 0) {
-        parts.push(
-            enemyMisses >= (exchanges?.length || 1)
-                ? 'evaded all enemy attacks'
-                : 'evaded an attack'
-        );
+        if (actions.qtik === 'ice_patch') {
+            parts.push(
+                enemyMisses >= (exchanges?.length || 1)
+                    ? 'Ice Patch sent every enemy attack slipping wide'
+                    : 'Ice Patch caused an enemy attack to slip wide'
+            );
+        } else {
+            parts.push(
+                enemyMisses >= (exchanges?.length || 1)
+                    ? 'evaded all enemy attacks'
+                    : 'evaded an attack'
+            );
+        }
     }
+
     if (frontlineHits > 0) {
         parts.push(frontlineHits === 1 ? "Q'tik took a hit" : "Q'tik absorbed enemy blows");
     }
@@ -9340,6 +9359,8 @@ function prepareRetrievalQuestDiscovery(quest) {
                 ...(def.questCargo ? { questCargo: true } : {})
             };
             quest.discoveries.push(discovery);
+        } else if (discovery.state === 'hidden') {
+            discovery.locationId = quest.destinationId;
         }
 
         gate.requiredDiscoveryId = id;
@@ -9400,6 +9421,8 @@ function prepareRetrievalQuestDiscovery(quest) {
                 significance: definition.significance
             };
             quest.discoveries.push(discovery);
+        } else if (discovery.state === 'hidden') {
+            discovery.locationId = quest.destinationId;
         }
 
         gate.requiredDiscoveryId = id;
@@ -14962,32 +14985,6 @@ function shortLocationLabel(state) {
         : (state.places?.[locId]?.label || zoneDisplayName(state, state.zone));
 }
 
-function encounterLocationSummary(state) {
-    const regionName = zoneDisplayName(state, state.zone);
-    if (state.activeInstanceId) {
-        const inst = state.instances?.[state.activeInstanceId];
-        const room = inst?.rooms?.[inst.currentRoomId];
-        const instLabel = inst?.label || 'an instance';
-        const roomLabel = room?.label ? ` — ${room.label}` : '';
-        return `Inside ${instLabel}${roomLabel} (${regionName})`;
-    }
-    if (state.currentJourney) {
-        return `On the road toward ${state.currentJourney.destinationLabel || 'the next destination'} (${regionName})`;
-    }
-    const locId = state.currentLocationId;
-    const settlement = Object.values(state.world?.settlements || {}).find(
-        entry => entry.locationId === locId && entry.zone === state.zone
-    );
-    if (settlement) {
-        return `${settlement.label} (${regionName})`;
-    }
-    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
-    const placeLabel = regionMap?.nodes?.[locId]
-        ? regionNodeDisplayLabel(state, regionMap, locId)
-        : (state.places?.[locId]?.label || 'the wilds');
-    return `${placeLabel} (${regionName})`;
-}
-
 async function runStoredMechanic(args) {
     return queueAethermoor(async () => {
         const context = getContext();
@@ -15402,7 +15399,8 @@ async function runStoredMechanic(args) {
                                     {
                                         rewards: entry.rewards,
                                         levelUps: entry.levelUps || [],
-                                        quest: doneQuest
+                                        quest: doneQuest,
+                                        state: nextState
                                     },
                                     'complete'
                                 )
@@ -17131,15 +17129,17 @@ globalThis.aethermoorMechanicsInterceptor =
         }
 
         let movedThisTurn = false;
-        let travelHadMajorEvent = false;
         let deferredCompletionNotice = null;
         const activeChatMetadata = getContext().chatMetadata;
+        const isSwipeOrRegen = type === 'swipe' || type === 'regenerate';
 
-        // Commit deferred assistant quest completions before any travel moves the crew away.
+        // Commit deferred assistant quest completions before any travel moves the crew away
+        // (never flush during a swipe/regenerate of the reply that emitted the tag).
         const preFlushState = activeChatMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
-        const pendingCompletions = Array.isArray(preFlushState?.pendingQuestCompletions)
-            ? clone(preFlushState.pendingQuestCompletions)
-            : [];
+        const pendingCompletions =
+            !isSwipeOrRegen && Array.isArray(preFlushState?.pendingQuestCompletions)
+                ? clone(preFlushState.pendingQuestCompletions)
+                : [];
 
         if (pendingCompletions.length > 0) {
             const beforeFlush = clone(preFlushState);
@@ -17395,24 +17395,6 @@ globalThis.aethermoorMechanicsInterceptor =
                         output?.results?.[0]?.error ||
                             'Travel was rejected'
                     );
-                    const travelRes = output?.results?.[0]?.result;
-                    if (
-                        travelRes &&
-                        (
-                            [
-                                'hidden_cache',
-                                'hidden_instance',
-                                'environmental_sign',
-                                'point_of_interest',
-                                'wild_encounter',
-                                'social_opportunity',
-                                'quest_hook'
-                            ].includes(travelRes.event) ||
-                            (Array.isArray(travelRes.rumorArrivals) && travelRes.rumorArrivals.length > 0)
-                        )
-                    ) {
-                        travelHadMajorEvent = true;
-                    }
                 } catch (error) {
                     reportAethermoorError(
                         error,
@@ -17730,16 +17712,6 @@ globalThis.aethermoorMechanicsInterceptor =
                 entry.zone === contextState.zone
             );
             if (settlement) {
-                const pendingWork = Object.values(
-                    contextState.socialOpportunities?.contacts || {}
-                ).find(contact =>
-                    contact.settlementId === settlement.id &&
-                    (
-                        (contact.result === 'offer' && contact.pendingQuest) ||
-                        (contact.result === 'rumor' && contact.pendingRumor)
-                    )
-                );
-
                 const workContextId = `settlement-work-context-${settlement.id}`;
                 const hasRestoredWorkReveal = entries.some(
                     entry =>
@@ -17747,22 +17719,28 @@ globalThis.aethermoorMechanicsInterceptor =
                         Boolean(entry.pendingWorkReveal)
                 );
 
-                if (!hasRestoredWorkReveal) {
-                    const socialContext = settlementSocialContextPacket(
-                        contextState,
-                        settlement
-                    );
+                const socialContext = settlementSocialContextPacket(
+                    contextState,
+                    settlement
+                );
 
-                    if (socialContext.packet) {
-                        entries.push({
-                            id: workContextId,
-                            type: 'social_context',
-                            packet: socialContext.packet,
-                            ...(socialContext.pendingWorkReveal
-                                ? { pendingWorkReveal: socialContext.pendingWorkReveal }
-                                : {})
-                        });
-                    }
+                if (!hasRestoredWorkReveal && socialContext.workPacket) {
+                    entries.push({
+                        id: workContextId,
+                        type: 'discovery',
+                        packet: socialContext.workPacket,
+                        ...(socialContext.pendingWorkReveal
+                            ? { pendingWorkReveal: socialContext.pendingWorkReveal }
+                            : {})
+                    });
+                }
+
+                if (socialContext.castPacket) {
+                    entries.push({
+                        id: `settlement-cast-${settlement.id}`,
+                        type: 'social_context',
+                        packet: socialContext.castPacket
+                    });
                 }
 
                 entries.push({

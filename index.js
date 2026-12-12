@@ -3511,8 +3511,8 @@ function combatNarrativeTurn(
             if ((m = /^(.+) destroyed 1 melee weasel$/.exec(effect))) {
                 weaselsLost += 1;
                 weaselCause ||= m[1];
-            } else if (effect.startsWith('Frost Stomp interrupted')) {
-                notes.add('Frost Stomp interrupted enemy specialists');
+            } else if ((m = /^(\S+) was interrupted by Frost Stomp$/.exec(effect))) {
+                notes.add(`Frost Stomp interrupted ${foeName(m[1])}`);
             } else if ((m = /^(\S+) lost its Ex1 response to Stun$/.exec(effect))) {
                 notes.add(`Stun disrupted ${foeName(m[1])}`);
             } else if ((m = /^(\S+) intercepted Stun with Guard/.exec(effect))) {
@@ -5945,6 +5945,29 @@ function ensureInstanceRoomEncounter(state, instance, room) {
 
         state.encounter = clone(room.encounterBlueprint);
         state.encounter.status = 'spotted';
+
+        const linkedQuest = room.threat?.questId
+            ? findQuestById(state, room.threat.questId)
+            : null;
+        if (
+            linkedQuest?.status === 'in_progress' &&
+            linkedQuest.terminalThreat?.resolved !== true
+        ) {
+            state.encounter.questTerminal = {
+                questId: linkedQuest.id,
+                kind: room.threat.type,
+                zone: instance.zone,
+                targetId: linkedQuest.targetId
+            };
+            linkedQuest.terminalThreat.revealed = true;
+            linkedQuest.terminalThreat.encounterId = state.encounter.id;
+            linkedQuest.terminalThreat.targetId = linkedQuest.targetId;
+            if (linkedQuest.seed?.terminalThreat) {
+                linkedQuest.seed.terminalThreat.encounterId = state.encounter.id;
+            }
+            saveQuestToJournal(state, linkedQuest);
+            room.encounterBlueprint = clone(state.encounter);
+        }
 
         return state.encounter;
     }
@@ -14040,8 +14063,12 @@ function resolveSyncLocation(test) {
         destinationId: test.destinationId,
         destinationLabel: place?.label || settlement?.label || test.destinationId
     };
-
     state = applyArrivalLocation(state, test.destinationId, outcome);
+
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    if (regionMap?.nodes?.[test.destinationId]) {
+        regionMap.nodes[test.destinationId].explored = true;
+    }
 
     for (const arrivalQuest of questsForArrival(state, test.destinationId)) {
         state = completeQuestArrivalGate(state, outcome, arrivalQuest.id);
@@ -16085,6 +16112,7 @@ function composerEntryHasWorkEvent(entry) {
     // Local rumors are unverified leads, NOT paying work — they must
     // coexist with the NO QUESTS deflection, not replace it.
     if (
+        entry.type === 'combat' ||
         entry.type === 'discovery' ||
         entry.type === 'rumor_arrival'
     ) {

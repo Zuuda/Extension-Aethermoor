@@ -365,9 +365,7 @@ export function acquiredItemsCardHtml(entries) {
 
         const item = entry.item || entry;
         const color = item.rarityColor || '#ffffff';
-        const slot = item.slot
-            ? `${item.slot[0].toUpperCase()}${item.slot.slice(1)}`
-            : 'Gear';
+        const slot = gearSlotLabel(item) || 'Gear';
         const pawn = Number.isInteger(item.sellValue)
             ? ` • <span style="color:#ffd166;">Pawn: ${item.sellValue}s</span>`
             : '';
@@ -753,10 +751,7 @@ export function instanceNarrationPacket(result) {
     ];
 
     if (result.encounter) {
-        lines.push(
-            `Threat: ${result.encounter.type} (${result.encounter.id}) — SPOTTED, not engaged. Hostile site occupants (not neutral staff or residents).`,
-            'Constraint: Leave engagement, avoidance, or retreat to the crew.'
-        );
+        lines.push('Hostile site occupants are present in this room.');
     } else if (result.roomThreatStatus === 'cleared') {
         lines.push('Threat: cleared.');
     } else if (result.roomFeature === 'lore' && result.firstVisit) {
@@ -959,8 +954,7 @@ export function travelNarrationPacket(result, state = null) {
         );
     } else if (result.event === 'wild_encounter') {
         lines.push(
-            `The crew spotted encounter ${result.encounterId}.`,
-            'The encounter remains spotted, not engaged. Narrate signs of the group and leave the response to the protagonists.'
+            'Along this stretch, the crew spotted signs of a hostile group.'
         );
     } else if (result.event === 'social_opportunity') {
         lines.push(
@@ -1138,8 +1132,7 @@ export function trailSignInvestigationNarrationPacket(result) {
         );
     } else if (result.event === 'wild_encounter') {
         lines.push(
-            `INVESTIGATION RESULT: Following the sign led to spotted encounter ${result.encounterId}.`,
-            'The encounter is spotted, not engaged. Leave the choice to engage, avoid, or retreat to the protagonists.'
+            'INVESTIGATION RESULT: Following the sign led to a hostile group.'
         );
     } else if (result.event === 'hidden_cache' && result.cache) {
         lines.push(
@@ -1172,19 +1165,80 @@ export function trailSignInvestigationNarrationPacket(result) {
     return lines.join('\n');
 }
 
+const NARRATIVE_FOE_ROLE_NAMES = {
+    brute: 'Bruiser',
+    archer: 'Skirmisher',
+    mender: 'Mender',
+    hexer: 'Hexer',
+    buffer: 'Protector',
+    elite: 'Elite',
+    boss: 'Boss'
+};
+
+export function narrativeFoeLabels(foes = []) {
+    const list = Array.isArray(foes) ? foes : [];
+    const totals = {};
+    for (const foe of list) {
+        const role = foe?.role || 'foe';
+        totals[role] = (totals[role] || 0) + 1;
+    }
+
+    const seen = {};
+    const map = new Map();
+    list.forEach((foe, index) => {
+        const role = foe?.role || 'foe';
+        const base = NARRATIVE_FOE_ROLE_NAMES[role] || narrativeFoeLabel(foe, index);
+        seen[role] = (seen[role] || 0) + 1;
+        const label = totals[role] > 1 ? `${base} ${seen[role]}` : base;
+        if (foe?.id) map.set(foe.id, label);
+    });
+    return map;
+}
+
+const NARRATIVE_FOE_ROLE_NAMES = {
+    brute: 'Bruiser',
+    archer: 'Skirmisher',
+    mender: 'Mender',
+    hexer: 'Hexer',
+    buffer: 'Protector',
+    elite: 'Elite',
+    boss: 'Boss'
+};
+
+export function narrativeFoeLabels(foes = []) {
+    const list = Array.isArray(foes) ? foes : [];
+    const totals = {};
+    for (const foe of list) {
+        const role = foe?.role || 'foe';
+        totals[role] = (totals[role] || 0) + 1;
+    }
+
+    const seen = {};
+    const map = new Map();
+    list.forEach((foe, index) => {
+        const role = foe?.role || 'foe';
+        const base = NARRATIVE_FOE_ROLE_NAMES[role] || narrativeFoeLabel(foe, index);
+        seen[role] = (seen[role] || 0) + 1;
+        const label = totals[role] > 1 ? `${base} ${seen[role]}` : base;
+        if (foe?.id) map.set(foe.id, label);
+    });
+    return map;
+}
+
 const NARRATIVE_ROLE_CUES = {
     brute: 'frontline bruiser',
-    archer: 'backline threat (ranged attacker OR fast flanker/ambusher that slips past the frontline)',
-    mender: 'sustainer / support (healer, repair-unit, symbiotic sap, or rallying leader)',
-    hexer: 'disruptor / debuffer (venom, spore cloud, aether-static, maddening howl, or hex)',
-    buffer: 'pack protector / bolsterer (aura, ward, pack-rally, or defensive plating)',
+    archer: 'backline threat — ranged attacker OR fast flanker/ambusher, or something in this vein',
+    mender: 'sustainer/support — healer, repair-unit, or rallying leader, or something in this vein',
+    hexer: 'disruptor/debuffer — venom, spore cloud, aether-static, or hex, or something in this vein',
+    buffer: 'pack protector/bolsterer — aura, ward, or defensive plating, or something in this vein',
     elite: 'elite threat',
     boss: 'regional boss threat'
 };
 
 export function discoveryNarrationPacket(encounter, state = null) {
+    const labels = narrativeFoeLabels(encounter.foes);
     const foes = encounter.foes.map((foe, index) => {
-        const label = narrativeFoeLabel(foe, index);
+        const label = labels.get(foe.id) || narrativeFoeLabel(foe, index);
         const cue = NARRATIVE_ROLE_CUES[foe.role];
         return cue ? `${label} (${cue})` : label;
     });
@@ -1199,10 +1253,8 @@ export function discoveryNarrationPacket(encounter, state = null) {
         : 'Threat ecology: Dress encounters as clearly hostile non-human threats — rogue Pre-Calamity constructs, automatons, golems, aether-shades, undead, or blight-warped monsters — unless the scene’s own prior prose explicitly put armed people in front of the crew. Never frame fights as ordinary wildlife, starving animals, or bystanders.';
 
     return [
-        'A new encounter has been discovered.',
-        `Region: ${regionLabel}.`,
-        `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
-        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a construct pack’s sustainer can be a repair drone; a warped pack’s backline threat can be a fast flanker). Keep the opponent count consistent.',
+        `Spotted (NOT engaged) in ${regionLabel} — ${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
+        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a construct pack’s Mender can be a repair drone; a warped pack’s Skirmisher can be a fast flanker). Keep the opponent count consistent.',
         ecologyLine,
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id !== 'none'
@@ -1211,10 +1263,10 @@ export function discoveryNarrationPacket(encounter, state = null) {
                 encounter.packTactic.description
             ]
             : []),
-        'They are spotted, not engaged. Do not narrate an attack or assume a special ability was used before combat records it.',
-        'Leave the choice to engage, avoid, investigate, negotiate, or retreat to the protagonists.'
+        'Do not narrate an attack or assume a special ability was used before combat records it. Leave engaging, avoiding, negotiating, or retreating to the protagonists.'
     ].join('\n');
 }
+
 
 const PUBLIC_QUEST_FACT_KEYS = {
     sealed_cache: ['cache', 'place', 'stakes'],
@@ -1984,12 +2036,7 @@ export function combatNarrationPacket(result, actions) {
     };
 
     const roster = result.summary?.encounter?.foes || [];
-    const foeNames = new Map(
-        roster.map((foe, index) => [
-            foe.id,
-            narrativeFoeLabel(foe, index)
-        ])
-    );
+    const foeNames = narrativeFoeLabels(roster);
     const foeName = id => foeNames.get(id) || id;
     const qtikLabel =
         (qtikActions[actions?.qtik] || actions?.qtik || 'an action') +
@@ -2009,47 +2056,34 @@ export function combatNarrationPacket(result, actions) {
                 : '');
 
     const lines = [
-        'COMBAT SCENE RESULT.',
-        actions?.qtik ? `Q'tik used ${qtikLabel}.` : "Q'tik was down (0 HP) and could not act.",
-        actions?.tansy ? `Tansy used ${tansyLabel}.` : 'Tansy was down (0 HP) and could not act.',
-        'Dramatize these established events as a coherent scene. ' +
-        'Add atmosphere, pacing, dialogue, and physical description, ' +
-        'but do not add attacks, injuries, decisions, enemy behavior, ' +
-        'or outcomes absent from this result.'
+        'Dramatize this combat turn in motion—show Q’tik’s and Tansy’s real actions, skills, and kit without inventing extra attacks, injuries, enemy behavior, or outcomes.',
+        `- **Actions:** ${actions?.qtik ? `Q'tik: ${qtikLabel}` : "Q'tik: down (0 HP)"}; ${actions?.tansy ? `Tansy: ${tansyLabel}` : 'Tansy: down (0 HP)'}${actions?.target ? ` → ${foeName(actions.target)}` : ''}.`
     ];
-
-    if (actions?.target) {
-        lines.push(`The selected target was ${foeName(actions.target)}.`);
-    }
 
     if (result.death) {
         lines.push(
-            `${result.death.fallen.map(owner =>
+            `- **Casualties:** ${result.death.fallen.map(owner =>
                 owner === 'qtik' ? "Q'tik" : 'Tansy'
-            ).join(' and ')} fell.`,
-            `Shared XP death penalty: ${result.death.xpLost}.`,
-            result.death.respawned
+            ).join(' and ')} fell (${result.death.xpLost} XP shared death penalty). ` +
+            (result.death.respawned
                 ? result.death.totalDefeat
-                    ? 'Both respawned at the zone’s primary settlement. ' +
-                        'The encounter ended without victory rewards.'
-                    : 'The fallen protagonist respawned at the stone ' +
-                        'when combat ended. The survivor did not respawn.'
-                : 'The fallen protagonist remains at 0 HP. Combat is ' +
-                    'still active; the survivor can attempt to flee.'
+                    ? 'Both respawned at the zone’s primary settlement; the encounter ended without victory rewards.'
+                    : 'The fallen protagonist respawned at the stone when combat ended; the survivor did not respawn.'
+                : 'The fallen protagonist remains at 0 HP; combat is still active and the survivor can push on or attempt to flee.')
         );
     }
 
     const narrativeTurn =
         result.state?.encounter?.narrativeTurns?.at(-1);
 
-    const notableBeats = (narrativeTurn?.exchanges || [])
-        .flatMap(exchange => exchange.events || []);
-
-    if (notableBeats.length > 0) {
-        lines.push(
-            'Established battle beats: ' +
-            notableBeats.join(' ')
-        );
+    if (narrativeTurn?.summary) {
+        lines.push(`- **Turn beat:** ${narrativeTurn.summary}`);
+    } else {
+        const notableBeats = (narrativeTurn?.exchanges || [])
+            .flatMap(exchange => exchange.events || []);
+        if (notableBeats.length > 0) {
+            lines.push(`- **Turn beats:** ${notableBeats.join(' ')}`);
+        }
     }
 
     const living = (result.summary?.encounter?.foes || [])
@@ -2058,17 +2092,16 @@ export function combatNarrationPacket(result, actions) {
 
     if (result.rewards?.applied) {
         lines.push(
-            `The encounter was cleared. Rewards applied: ` +
-            `${result.rewards.xp} XP and ${result.rewards.silver} silver.`
+            `- **Result:** Encounter cleared (+${result.rewards.xp} XP, +${result.rewards.silver}s).`
         );
         if ((result.rewards.loot || []).length > 0) {
             lines.push(
-                'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy but not to ordinary NPCs):',
+                'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
                 acquiredItemsCardHtml(result.rewards.loot)
             );
         }
 
-         if (
+        if (
             result.rewards.packDrop?.result === 'system_quest_drop' &&
             result.rewards.packDrop.quest
         ) {
@@ -2094,20 +2127,18 @@ export function combatNarrationPacket(result, actions) {
             );
         }
     } else if (result.packCleared) {
-        lines.push(
-            'The encounter was cleared; no rewards were applied.'
-        );
+        lines.push('- **Result:** The encounter was cleared; no rewards were applied.');
     } else if (!result.death) {
         lines.push(
             living.length
-                ? `Enemies still standing: ${living.join(', ')}.`
-                : 'No enemies remain standing.'
+                ? `- **Still standing:** ${living.join(', ')}.`
+                : '- **Still standing:** none.'
         );
     }
 
     if (result.summary) {
         lines.push(
-            `After the fight: <span style="color:#4ade80;">Q'tik HP: ` +
+            `- **Condition:** <span style="color:#4ade80;">Q'tik HP: ` +
                 `${result.summary.qtikHp}/${result.summary.qtikMaxHp}</span>; ` +
                 `<span style="color:#c084fc;">Tansy Shadow-Veil: ${result.summary.tansyHp}/` +
                 `${result.summary.tansyMaxHp}</span>.`
@@ -2117,25 +2148,21 @@ export function combatNarrationPacket(result, actions) {
     for (const questGate of result.questGates ||
         (result.questGate ? [result.questGate] : [])) {
         lines.push(
-            `Quest gate ${questGate.completed.step} completed` +
-                (
-                    questGate.questId
-                        ? ` for quest ${questGate.questId}`
-                        : ''
-                ) +
-                '.',
-            questGate.next
-                ? `Next objective: ${questGate.next.objective}`
-                : questGate.questCompletion
-                    ? 'The System completed this quest and applied its rewards.'
-                    : 'The missing person is free; bring them safely to the origin settlement.'
+            `- **Quest progress:** Gate ${questGate.completed.step} completed` +
+                (questGate.questId ? ` (${questGate.questId})` : '') +
+                ' — ' +
+                (questGate.next
+                    ? `Next objective: ${questGate.next.objective}`
+                    : questGate.questCompletion
+                        ? 'The System completed this quest and applied its rewards.'
+                        : 'The missing person is free; bring them safely to the origin settlement.')
         );
 
         if (questGate.questCompletion) {
             const rewards = questGate.questCompletion.rewards;
             const completedQuest = findSavedQuest(result.state, questGate.questId);
             lines.push(
-                'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not ordinary NPCs):',
+                'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
                 contractCompleteCardHtml({
                     title: completedQuest?.title || 'Contract',
                     rank: completedQuest?.rank || null,
@@ -2147,81 +2174,41 @@ export function combatNarrationPacket(result, actions) {
         }
     }
 
-    lines.push(
-        'Use natural story language. Do not mention extension internals, ' +
-        'numeric travel counters, per-exchange HP bookkeeping, or this result packet.'
-    );
-
     return lines.join('\n');
 }
 
-export function combatRecapPrompt(receipt, state = null) {
+function summarizeLegacyTurn(turn) {
+    const events = (turn.exchanges || [])
+        .flatMap(exchange => exchange.events || []);
+    const unique = [...new Set(events)];
+    return unique.length > 0 ? unique.join(' ') : 'Exchanged blows.';
+}
+
+export function combatRecapParts(receipt, state = null) {
     const unlocked = receipt?.unlockedAchievements || [];
-    const lines = [
-        'Please narrate the completed fight as a concise, cinematic scene.',
-        'Use only the actions and events listed below. Do not add attacks, injuries, enemy behavior, decisions, or outcomes.',
-        'Combat rewards have already been applied. Present them as the aftermath; do not invent a search or claim that rewards still need to be collected.',
-        ''
+    const rosterLabels = Array.isArray(receipt?.foeRoster) && receipt.foeRoster.length > 0
+        ? [...narrativeFoeLabels(receipt.foeRoster).values()]
+        : [];
+
+    const battleLines = [
+        'Dramatize this completed fight beat-by-beat from the crew’s decision to engage—choreograph Q’tik’s and Tansy’s real skills, teamwork, and kit in motion rather than skipping straight to the enemy’s collapse.',
+        '- Stick strictly to the turn outcomes below (do not add extra foes, injuries, enemy abilities, or retries; the fight is already resolved—do not ask whether to fight or roll another turn).',
+        ...(rosterLabels.length > 0
+            ? [`- **Foes:** ${rosterLabels.join(', ')}.`]
+            : [])
     ];
 
-    if (unlocked.length > 0) {
-        lines.push(
-            'ACHIEVEMENTS UNLOCKED DURING BATTLE — display these exact System HTML cards ' +
-                'verbatim (visible to Q’tik and Tansy, not ordinary NPCs) right with the victory receipt:',
-            achievementUnlockedCardHtml(unlocked),
-            ''
-        );
-    }
-
     for (const turn of receipt.narrativeTurns || []) {
-        lines.push(
-            turn.actions?.flee === true
-                ? `Turn ${turn.turn}: The crew attempted to flee, but failed.`
-                : `Turn ${turn.turn}: Q'tik chose ${turn.actions.qtik}; ` +
-                    `Tansy chose ${turn.actions.tansy}.` +
-                    (turn.actions.target
-                        ? ` Their selected target was ${turn.actions.target}.`
-                        : '')
-        );
-
-        for (const exchange of turn.exchanges || []) {
-            for (const event of exchange.events || []) {
-                lines.push(`- ${event}`);
-            }
-        }
-    }
-
-    lines.push(
-        '',
-        `Result: victory. ${receipt.xp} XP and ${receipt.silver} silver were received.`
-    );
-
-    if ((receipt.loot || []).length > 0) {
-        lines.push(
-            'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy but not ordinary NPCs):',
-            acquiredItemsCardHtml(receipt.loot)
-        );
-    }
-
-    if (
-        receipt.packDrop?.result === 'system_quest_drop' &&
-        receipt.packDrop.quest
-    ) {
-        lines.push(
-            questOfferNarrationPacket(receipt.packDrop.quest, state)
-        );
-    }
-
-    if (receipt.xpProgress) {
-        lines.push(
-            ...xpProgressNarrationLines(
-                receipt.xpProgress,
-                receipt.levelUps || []
-            )
-        );
-    } else {
-        for (const levelUp of receipt.levelUps || []) {
-            lines.push(`The crew reached level ${levelUp.level}.`);
+        const beat = turn.summary || summarizeLegacyTurn(turn);
+        if (turn.actions?.flee === true) {
+            battleLines.push(`- **Turn ${turn.turn}** (Flee failed): ${beat}`);
+        } else {
+            const targetPart = turn.actions?.target
+                ? ` → ${turn.actions.target}`
+                : '';
+            battleLines.push(
+                `- **Turn ${turn.turn}** (Q'tik: ${turn.actions.qtik}; Tansy: ${turn.actions.tansy}${targetPart}): ${beat}`
+            );
         }
     }
 
@@ -2229,60 +2216,103 @@ export function combatRecapPrompt(receipt, state = null) {
         const fallenNames = (receipt.death.fallen || [])
             .map(owner => (owner === 'qtik' ? "Q'tik" : 'Tansy'))
             .join(' and ');
-
-        lines.push(
-            `${fallenNames} fell during the fight (${receipt.death.xpLost} XP death penalty applied) ` +
-                'and respawned at the stone once the fight ended.'
+        battleLines.push(
+            `- **Casualty:** ${fallenNames} fell during the fight (${receipt.death.xpLost} XP death penalty applied) and respawned at the stone once the fight ended.`
         );
     }
+
+    const aftermathLines = [
+        'Present the victory and System cards below right here before moving on. All rewards are already applied to saved state; do not invent extra loot or a separate search.',
+        `- **Result:** Victory (+${receipt.xp} XP, +${receipt.silver}s).`
+    ];
 
     if (receipt.postFightHp) {
-        lines.push(
-            `After the fight: <span style="color:#4ade80;">Q'tik HP: ${receipt.postFightHp.qtik}/` +
-                `${receipt.postFightHp.qtikMax}</span>; ` +
-                `<span style="color:#c084fc;">Tansy Shadow-Veil: ${receipt.postFightHp.tansy}/` +
-                `${receipt.postFightHp.tansyMax}</span>.`
-        );
-    }
-
-    if (receipt.shadowImprints?.imprints?.length > 0) {
-        lines.push(
-            'SHADOW IMPRINTS DETECTED — display this exact class HTML card verbatim, separate from the victory/loot cards (visible only to Tansy and Q’tik; leave binding or dismissing to the player):',
-            shadowImprintsCardHtml(receipt.shadowImprints)
+        aftermathLines.push(
+            `- **Post-fight condition:** <span style="color:#4ade80;">Q'tik HP: ${receipt.postFightHp.qtik}/${receipt.postFightHp.qtikMax}</span>; ` +
+                `<span style="color:#c084fc;">Tansy Shadow-Veil: ${receipt.postFightHp.tansy}/${receipt.postFightHp.tansyMax}</span>.`
         );
     }
 
     if (receipt.questGate) {
         const questGate = receipt.questGate;
-        lines.push(
-            `Quest gate ${questGate.completed.step} completed` +
-                (questGate.questId
-                    ? ` for quest ${questGate.questId}`
-                    : '') +
-                '.',
-            questGate.next
-                ? `Next objective: ${questGate.next.objective}`
-                : questGate.questCompletion
-                    ? 'The System completed this quest and applied its rewards.'
-                    : 'The missing person is free; bring them safely to the origin settlement.'
+        aftermathLines.push(
+            `- **Quest progress:** Gate ${questGate.completed.step} completed` +
+                (questGate.questId ? ` (${questGate.questId})` : '') +
+                ' — ' +
+                (questGate.next
+                    ? `Next objective: ${questGate.next.objective}`
+                    : questGate.questCompletion
+                        ? 'The System completed this quest and applied its rewards.'
+                        : 'The missing person is free; bring them safely to the origin settlement.')
         );
+    }
 
-        if (questGate.questCompletion) {
-            const rewards = questGate.questCompletion.rewards;
-            lines.push(
-                'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not to ordinary NPCs):',
-                contractCompleteCardHtml({
-                    title: questGate.questCompletion.title || 'Contract',
-                    rank: questGate.questCompletion.rank || null,
-                    contractType: questGate.questCompletion.contractType || null,
-                    rewards,
-                    isMsq: questGate.questCompletion.isMsq === true
-                })
-            );
+    if ((receipt.loot || []).length > 0) {
+        aftermathLines.push(
+            'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+            acquiredItemsCardHtml(receipt.loot)
+        );
+    }
+
+    if (receipt.xpProgress) {
+        aftermathLines.push(
+            ...xpProgressNarrationLines(
+                receipt.xpProgress,
+                receipt.levelUps || []
+            )
+        );
+    } else {
+        for (const levelUp of receipt.levelUps || []) {
+            aftermathLines.push(`- The crew reached level ${levelUp.level}.`);
         }
     }
 
-    return lines.join('\n');
+    if (unlocked.length > 0) {
+        aftermathLines.push(
+            'Display this exact System Achievement HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+            achievementUnlockedCardHtml(unlocked)
+        );
+    }
+
+    if (receipt.questGate?.questCompletion) {
+        const rewards = receipt.questGate.questCompletion.rewards;
+        aftermathLines.push(
+            'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
+            contractCompleteCardHtml({
+                title: receipt.questGate.questCompletion.title || 'Contract',
+                rank: receipt.questGate.questCompletion.rank || null,
+                contractType: receipt.questGate.questCompletion.contractType || null,
+                rewards,
+                isMsq: receipt.questGate.questCompletion.isMsq === true
+            })
+        );
+    }
+
+    if (
+        receipt.packDrop?.result === 'system_quest_drop' &&
+        receipt.packDrop.quest
+    ) {
+        aftermathLines.push(
+            questOfferNarrationPacket(receipt.packDrop.quest, state)
+        );
+    }
+
+    if (receipt.shadowImprints?.imprints?.length > 0) {
+        aftermathLines.push(
+            'SHADOW IMPRINTS DETECTED — display this exact class HTML card verbatim, separate from the victory/loot cards (visible only to Tansy and Q’tik; leave binding or dismissing to the player):',
+            shadowImprintsCardHtml(receipt.shadowImprints)
+        );
+    }
+
+    return {
+        battlePacket: battleLines.join('\n'),
+        aftermathPacket: aftermathLines.join('\n')
+    };
+}
+
+export function combatRecapPrompt(receipt, state = null) {
+    const { battlePacket, aftermathPacket } = combatRecapParts(receipt, state);
+    return `${battlePacket}\n\n${aftermathPacket}`;
 }
 
 export function onwardRoadsContextPacket(state) {

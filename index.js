@@ -3626,8 +3626,6 @@ function combatNarrativeTurn(
         }
     }
 
-    }
-
     if (frontlineHits > 0) {
         parts.push(frontlineHits === 1 ? "Q'tik took a hit" : "Q'tik absorbed enemy blows");
     }

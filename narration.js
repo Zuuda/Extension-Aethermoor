@@ -829,7 +829,7 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
     return [
         `- **Rumor hook** (loose prompt — dress it to fit this region): ${rumor.claim}`,
         `- **Map label:** ${rumor.targetLabel || rumor.placeLabel} — invent a specific, natural local spot in prose rather than repeating generic wording like "old structure".`,
-        `- **${guidance}`,
+        `- ${guidance.replace(/^Delivery:/, '**Delivery:**')}`,
         '- Nobody beelines to Q’tik and Tansy or interrupts them just to recite a rumor.',
         '- The claim is unverified: the crew has not visited the place and no quest exists yet.',
         '- After portraying the rumor in-world, display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
@@ -1395,8 +1395,11 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
             ];
 
     const dungeonRecord = state?.world?.zones?.[zone]?.dungeon;
+    const linkedToZoneDungeon = quest.instanceId === `instance-z${zone}-known`;
     const dungeonLines =
-        phase === 'finale' && dungeonRecord?.established === true
+        phase === 'finale' &&
+        dungeonRecord?.established === true &&
+        linkedToZoneDungeon
             ? [
                 '- **CLIMAX VENUE — THE ZONE DUNGEON:** The regional showdown happens inside this region\'s main dungeon, in its deepest Boss Chamber. The dungeon entrance' +
                     (dungeonRecord.discovered === true

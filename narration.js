@@ -2756,15 +2756,14 @@ export function instanceThemeRequestPacket(contextState, instance) {
             const role =
                 room.id === 'entrance'
                     ? roles.entrance
-                    : room.id === 'inner_chamber'
+                    : room.id === 'inner_chamber' ||
+                      room.id === 'boss_chamber' ||
+                      room.id.endsWith('_elite')
                         ? roles.inner_chamber
-                        : room.id === 'vault_chamber'
+                        : room.id === 'vault_chamber' ||
+                          room.id.endsWith('_chest')
                             ? roles.vault_chamber
-                            : room.feature === 'lore'
-                                ? roles.lore
-                                : room.feature === 'scenic'
-                                    ? roles.scenic
-                                    : roles.chamber;
+                            : roles.chamber;
             return `- ${room.id}: ${role}`;
         }),
         'In this reply, place exactly this form ' +

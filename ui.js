@@ -90,6 +90,7 @@ export function createAethermoorUi(api) {
         telegraphEffects,
         passiveAttackPenalty,
         packTacticDefinition,
+        isInstanceRoomBlocked,
         findInstancePath,
         findRegionPath,
         regionNodeDisplayLabel,
@@ -114,6 +115,7 @@ export function createAethermoorUi(api) {
         aethermoorContractNotificationBusy = false;
         document.getElementById('aethermoor_contract_popup')?.remove();
         document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
+        document.getElementById('aethermoor_chest_popup')?.remove();
     }
 
     function scheduleAethermoorContractNotifications(before, after, metadata) {
@@ -165,12 +167,7 @@ export function createAethermoorUi(api) {
             });
         }
 
-        const newTrailSign =
-            after?.trailSign?.id && after.trailSign.id !== before?.trailSign?.id
-                ? clone(after.trailSign)
-                : null;
-
-        if (!notices.length && !newTrailSign) return;
+        if (!notices.length) return;
         const epoch = aethermoorContractNotificationEpoch;
         const scheduledNotices = notices.map(notice => ({
             ...notice,
@@ -184,14 +181,6 @@ export function createAethermoorUi(api) {
                 getContext().chatMetadata !== metadata
             ) {
                 return;
-            }
-
-            if (newTrailSign) {
-                toastr.warning(
-                    `${newTrailSign.sign} — Use "Pause & Investigate" on the World tab before moving on.`,
-                    'Trail Sign Spotted!',
-                    { timeOut: 8000 }
-                );
             }
 
             if (scheduledNotices.length > 0) {
@@ -449,7 +438,6 @@ export function createAethermoorUi(api) {
 .aethermoor-ui-section[data-accent="msq"] { border-left-color:#c084fc; }
 .aethermoor-ui-section[data-accent="world"] { border-left-color:#4da6ff; }
 .aethermoor-ui-section[data-accent="shadow"] { border-left-color:#7c3aed; background:#100c18; border-color:#2e1f47; }
-.aethermoor-ui-section[data-accent="trail-sign"] { border-left-color:#ffd166; border-color:#d99b26; background:#1c1810; box-shadow:0 0 12px rgba(255,209,102,0.18); }
 .aethermoor-quest-drawer { padding:10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #d99b26; }
 .aethermoor-quest-drawer[data-msq="true"] { border-left-color:#c084fc; background:#161420; }
 .aethermoor-quest-drawer[data-history="true"] { border-left-color:#6e7f91; }
@@ -509,8 +497,8 @@ export function createAethermoorUi(api) {
 .aethermoor-ui-action:hover:not(:disabled), .aethermoor-ui-action:focus-visible:not(:disabled) { color:#ffffff; border-color:#4da6ff; }
 .aethermoor-ui-action:disabled { opacity:0.45; cursor:not-allowed; }
 .aethermoor-ui-action[data-accent="quest"]:hover, .aethermoor-ui-action[data-accent="quest"]:focus-visible { border-color:#d99b26; }
-.aethermoor-ui-action[data-accent="trail-sign"] { color:#ffd166; background:#221c11; border:1px solid #ffd166; box-shadow:0 0 10px rgba(255,209,102,0.28); font-weight:700; }
-.aethermoor-ui-action[data-accent="trail-sign"]:hover:not(:disabled), .aethermoor-ui-action[data-accent="trail-sign"]:focus-visible:not(:disabled) { color:#ffffff; background:#2e2514; border-color:#ffffff; box-shadow:0 0 14px rgba(255,209,102,0.45); }
+.aethermoor-ui-action[data-accent="trail-sign"] { border:1px solid #d99b26; }
+.aethermoor-ui-action[data-accent="trail-sign"]:hover:not(:disabled), .aethermoor-ui-action[data-accent="trail-sign"]:focus-visible:not(:disabled) { color:#ffffff; border-color:#ffd166; }
 .aethermoor-action-row { display:flex; flex-wrap:wrap; gap:6px; }
 .aethermoor-action-row .aethermoor-ui-action { width:auto; flex:1 1 0; min-width:110px; padding:6px 9px; text-align:center; font-size:11px; font-weight:700; }
 .aethermoor-action-row-danger .aethermoor-ui-action { padding:4px 8px; font-size:10px; font-weight:400; color:#9caab8; }
@@ -747,6 +735,118 @@ export function createAethermoorUi(api) {
                 text: `System salvage: ${formatGearLabel(quest.salvage)}${bonusText ? ` — ${bonusText}` : ''}`
             }),
             el('div', { className: 'aethermoor-contract-popup-actions' }, close)
+        );
+
+        document.body.appendChild(popup);
+        close.focus();
+    }
+
+    function showAethermoorChestPopup({ roomLabel, siteLabel, loot, bonusTrinket = null }) {
+        addAethermoorPanelStyles();
+        document.getElementById('aethermoor_chest_popup')?.remove();
+
+        const rows = [];
+        const addGearRow = (item, heading = null) => {
+            if (!item) return;
+            const rarityKey = String(item.rarity || 'common').toLowerCase();
+            const color = item.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#d0d7de';
+            const bonusText = formatSalvageBonuses(item);
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                heading ? el('span', { style: { color: '#9caab8' }, text: `${heading}: ` }) : null,
+                el('b', { style: { color }, text: formatGearLabel(item) }),
+                bonusText ? el('span', { style: { color: '#4ade80' }, text: ` — ${bonusText}` }) : null,
+                item.trinket?.name
+                    ? el('div', {
+                        style: { color: '#ffd166', marginTop: '2px' },
+                        text: `★ ${item.trinket.name} — ${item.trinket.summary}`
+                    })
+                    : null
+            ));
+        };
+
+        if (loot?.silver > 0) {
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('b', { style: { color: '#ffd166' }, text: `+${loot.silver} silver` })
+            ));
+        }
+
+        if (loot?.item) {
+            addGearRow(loot.item, 'Gear');
+        }
+
+        if (loot?.curio) {
+            const curio = loot.curio;
+            const rarityKey = String(curio.rarity || 'rare').toLowerCase();
+            const color = LOOT_RARITY_INFO[rarityKey]?.color || '#38bdf8';
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('span', { style: { color: '#9caab8' }, text: 'Curio: ' }),
+                el('b', { style: { color }, text: `${curio.name || 'Rare Curio'}` }),
+                el('span', { style: { color: '#ffd166' }, text: ` · Value ${curio.value}s` })
+            ));
+        }
+
+        if (loot?.consumable || loot?.potion) {
+            const entry = loot.consumable || loot.potion;
+            const label = typeof entry === 'string'
+                ? (consumableDefinition(entry)?.name || entry)
+                : consumableDisplayName(entry);
+            const qty = Number(entry?.quantity || loot.quantity || 1);
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('b', { style: { color: '#4ade80' }, text: `${label} ×${qty}` })
+            ));
+        }
+
+        const extraTrinket = bonusTrinket || loot?.trinket || null;
+        if (extraTrinket && extraTrinket !== loot?.item) {
+            addGearRow(extraTrinket, 'Keystone Trinket');
+        }
+
+        if (rows.length === 0) {
+            rows.push(el('div', { style: { marginTop: '6px' }, text: 'Chest opened and saved to inventory.' }));
+        }
+
+        const hasGear = Boolean(loot?.item || extraTrinket);
+        const close = el('button', {
+            type: 'button',
+            text: 'Close',
+            onClick: () => popup.remove()
+        });
+        const openSheet = hasGear
+            ? el('button', {
+                type: 'button',
+                text: 'Open Character Sheet',
+                onClick: () => {
+                    popup.remove();
+                    void openAethermoorCharacterSheetWindow().catch(error => {
+                        toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                    });
+                }
+            })
+            : null;
+
+        const popup = el('section', {
+            id: 'aethermoor_chest_popup',
+            className: 'aethermoor-contract-popup',
+            style: { borderLeftColor: '#ffd166' },
+            attrs: { role: 'dialog', 'aria-label': `Chest opened in ${roomLabel || 'vault'}` }
+        },
+            el('div', { className: 'aethermoor-contract-popup-header' },
+                el('b', {
+                    className: 'aethermoor-contract-popup-heading',
+                    style: { color: '#ffd166' },
+                    text: 'System Log // Chest Opened'
+                }),
+                el('span', {
+                    style: { color: '#9caab8' },
+                    text: roomLabel || siteLabel || 'Vault'
+                })
+            ),
+            ...rows,
+            el('div', {
+                style: { marginTop: '8px', color: '#9caab8' },
+                text: 'Saved to inventory and queued for your next GM reply.'
+            }),
+            el('div', { className: 'aethermoor-contract-popup-actions' }, openSheet, close)
         );
 
         document.body.appendChild(popup);
@@ -3758,6 +3858,13 @@ export function createAethermoorUi(api) {
             cy: pad + (pos[id].y - minY) * step + (svgHeight - ((maxY - minY) * step + pad * 2)) / 2
         });
 
+        const checkRoomBlocked = targetRoom =>
+            typeof isInstanceRoomBlocked === 'function'
+                ? isInstanceRoomBlocked(instance, targetRoom)
+                : (targetRoom?.requiresCleared || []).some(
+                    reqId => instance.rooms[reqId]?.threatStatus !== 'cleared'
+                );
+
         const drawnEdges = new Set();
         for (const entry of knownRooms) {
             for (const exitId of entry.exits || []) {
@@ -3768,9 +3875,9 @@ export function createAethermoorUi(api) {
 
                 const p1 = toPx(entry.id);
                 const p2 = toPx(exitId);
-                const isBlocked = (instance.rooms[exitId]?.requiresCleared || []).some(
-                    reqId => instance.rooms[reqId]?.threatStatus !== 'cleared'
-                );
+                const isBlocked =
+                    checkRoomBlocked(instance.rooms[exitId]) ||
+                    checkRoomBlocked(entry);
 
                 svg.appendChild(svgEl('line', {
                     x1: p1.cx, y1: p1.cy, x2: p2.cx, y2: p2.cy,
@@ -3797,9 +3904,18 @@ export function createAethermoorUi(api) {
             const hasChest = Boolean(entry.chest && !entry.chest.opened);
             const isSide = Boolean(entry.feature);
             const cleared = entry.threatStatus === 'cleared';
-            const unmet = (entry.requiresCleared || []).filter(
+            const unmetAll = (entry.requiresCleared || []).filter(
                 requiredId => instance.rooms[requiredId]?.threatStatus !== 'cleared'
             );
+            const anyReqs = entry.requiresAnyCleared || [];
+            const anyMet = anyReqs.length === 0 || anyReqs.some(
+                requiredId => instance.rooms[requiredId]?.threatStatus === 'cleared'
+            );
+            const blockReason = unmetAll.length > 0
+                ? unmetAll.map(id => instance.rooms[id]?.label || id).join(', ')
+                : !anyMet
+                    ? anyReqs.map(id => instance.rooms[id]?.label || id).join(' or ')
+                    : '';
             const path = !isCurrent && !blocked ? findInstancePath(instance, room.id, entry.id) : null;
             const canMoveHere = Boolean(path);
             const fill = isCurrent ? '#2d1b4e' : isQueued ? '#2a2312' : unvisited ? '#12161c'
@@ -3839,8 +3955,8 @@ export function createAethermoorUi(api) {
                 : cleared ? 'Cleared' : 'Visited';
             const moveHint = canMoveHere
                 ? (path.length > 2 ? '\nClick to retrace steps and move here' : '\nClick to move here')
-                : !isCurrent && unmet.length > 0
-                    ? `\nBlocked — clear ${unmet.map(id => instance.rooms[id]?.label || id).join(', ')} first`
+                : !isCurrent && blockReason
+                    ? `\nBlocked — clear ${blockReason} first`
                     : !isCurrent && blocked ? '\nResolve or avoid the encounter first' : '';
 
             group.append(
@@ -3859,11 +3975,11 @@ export function createAethermoorUi(api) {
             style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
         },
             svg,
-                el('div', {
-                    className: 'aethermoor-vendor-detail',
-                    style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
-                    text: '● You · ⌂ Town · ◆ Site · ★ Quest · ! Rumor · » Border · ? Unexplored · Click highlighted nodes to move'
-                })
+            el('div', {
+                className: 'aethermoor-vendor-detail',
+                style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
+                text: '● You · ⚔ Threat · ✦ Chest · ✓ Cleared · ? Unvisited · Click highlighted rooms to move'
+            })
         );
 
         const section = makeAethermoorSection(
@@ -3895,8 +4011,17 @@ export function createAethermoorUi(api) {
                             output?.ok === true && output.results?.[0]?.ok !== false,
                             output?.results?.[0]?.error || 'Could not open chest'
                         );
-                        toastr.success('Chest opened! Contents saved and queued for the GM.', 'Aethermoor');
+                        const chestResult = output.results?.[0]?.result || {};
+                        const savedRoom = output.state?.instances?.[instance.id]?.rooms?.[room.id];
+                        const loot = chestResult.loot || savedRoom?.chest?.loot || null;
+                        const bonusTrinket = chestResult.bonusTrinket || chestResult.trinket || null;
                         await renderWorldTab(host);
+                        showAethermoorChestPopup({
+                            roomLabel: room.label,
+                            siteLabel: instance.label,
+                            loot,
+                            bonusTrinket
+                        });
                     } catch (error) {
                         openChest.disabled = false;
                         toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
@@ -4319,7 +4444,7 @@ export function createAethermoorUi(api) {
                 const signBanner = makeAethermoorSection(
                     'TRAIL SIGN SPOTTED HERE',
                     `Sign: ${state.trailSign.sign}.\nMoving to another node leaves this sign behind.`,
-                    'trail-sign'
+                    'world'
                 );
                 const invBtn = makeAethermoorAction(
                     `Pause & Investigate · ${state.trailSign.sign}`,

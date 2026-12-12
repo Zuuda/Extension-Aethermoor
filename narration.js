@@ -2677,11 +2677,13 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
         );
     }
 
-    lines.push(
-        '\n- CAST PINNING: When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside `<plan>`:',
-        '  `<AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>`',
-        '- One-off passersby do not need pinning. Write a 1-line `<template>` for the same recurring NPCs.'
-    );
+    if (profiles.length > 0) {
+        lines.push(
+            '\n- CAST PINNING: When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside `<plan>`:',
+            '  `<AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>`',
+            '- One-off passersby do not need pinning. Write a 1-line `<template>` for the same recurring NPCs.'
+        );
+    }
 
     lines.push(
         '\n- PLAYERS (IMMORTALS): <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
@@ -2705,11 +2707,11 @@ export function instanceIdentityPacket(instance, spineRecord) {
         ? spineRecord.publicTension
         : null;
 
+    const cleanAtmosphere = String(instance.presentation.atmosphere || '').replace(/\.+$/, '');
     return [
-        'PRIVATE SAVED INSTANCE IDENTITY — do not recite.',
         `Instance: ${instance.presentation.name}.`,
         `Kind: ${instance.presentation.kind}.`,
-        `Atmosphere: ${instance.presentation.atmosphere}.`,
+        `Atmosphere: ${cleanAtmosphere}.`,
         'Keep later room descriptions consistent with this identity and the saved geography.',
         'Room count, exits, threats, rewards, and clearance still come only from the engine.',
         '',

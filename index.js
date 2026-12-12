@@ -3626,6 +3626,8 @@ function combatNarrativeTurn(
         }
     }
 
+    }
+
     if (frontlineHits > 0) {
         parts.push(frontlineHits === 1 ? "Q'tik took a hit" : "Q'tik absorbed enemy blows");
     }
@@ -11086,9 +11088,10 @@ function resolveCurrencyAction(test) {
  */
 function resolveCastAction(test) {
     assert(test.state && typeof test.state === 'object', 'Cast action requires saved state');
+    const rawName = test.npcName ?? test.name;
     assert(
-        typeof test.name === 'string' &&
-        test.name.trim().length >= 2,
+        typeof rawName === 'string' &&
+        rawName.trim().length >= 2,
         'Cast entry requires a character name'
     );
     assert(
@@ -11117,7 +11120,7 @@ function resolveCastAction(test) {
         .trim()
         .slice(0, maxLen);
 
-    const name = clean(test.name, 40);
+    const name = clean(rawName, 40);
     const role = clean(test.role, 40);
     const blurb = clean(test.text, 300);
 
@@ -16187,7 +16190,12 @@ function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
                 : rawPackets.join('\n\n');
 
             const prev = built.at(-1);
-            if (prev && prev.title !== 'NO QUESTS THIS REPLY') {
+            const isCombatAch = Boolean(entry.encounterId);
+            const canAttachToPrev =
+                prev &&
+                prev.title !== 'NO QUESTS THIS REPLY' &&
+                (!isCombatAch || prev.isCombat === true);
+            if (canAttachToPrev) {
                 prev.body = `${prev.body}\n\n${achBody}`;
             } else {
                 built.push({
@@ -16221,7 +16229,8 @@ function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
 
         built.push({
             title,
-            body: entry.packet
+            body: entry.packet,
+            ...(entry.type === 'combat' ? { isCombat: true } : {})
         });
     }
 
@@ -16867,7 +16876,7 @@ async function processAethermoorAssistantEvents(data) {
                 cases: [{
                     name: 'assistant_cast_pin',
                     kind: 'cast',
-                    name: event.name,
+                    npcName: event.name,
                     role: event.role,
                     text: event.text
                 }]

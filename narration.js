@@ -1195,36 +1195,6 @@ export function narrativeFoeLabels(foes = []) {
     return map;
 }
 
-const NARRATIVE_FOE_ROLE_NAMES = {
-    brute: 'Bruiser',
-    archer: 'Skirmisher',
-    mender: 'Mender',
-    hexer: 'Hexer',
-    buffer: 'Protector',
-    elite: 'Elite',
-    boss: 'Boss'
-};
-
-export function narrativeFoeLabels(foes = []) {
-    const list = Array.isArray(foes) ? foes : [];
-    const totals = {};
-    for (const foe of list) {
-        const role = foe?.role || 'foe';
-        totals[role] = (totals[role] || 0) + 1;
-    }
-
-    const seen = {};
-    const map = new Map();
-    list.forEach((foe, index) => {
-        const role = foe?.role || 'foe';
-        const base = NARRATIVE_FOE_ROLE_NAMES[role] || narrativeFoeLabel(foe, index);
-        seen[role] = (seen[role] || 0) + 1;
-        const label = totals[role] > 1 ? `${base} ${seen[role]}` : base;
-        if (foe?.id) map.set(foe.id, label);
-    });
-    return map;
-}
-
 const NARRATIVE_ROLE_CUES = {
     brute: 'frontline bruiser',
     archer: 'backline threat — ranged attacker OR fast flanker/ambusher, or something in this vein',

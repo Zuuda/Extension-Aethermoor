@@ -1194,19 +1194,16 @@ export function discoveryNarrationPacket(encounter, state = null) {
     const instanceArchetype = encounter.instanceId
         ? INSTANCE_ARCHETYPES[state?.instances?.[encounter.instanceId]?.archetypeId] || null
         : null;
-        const ecologyLine = instanceArchetype
-        ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.`
-        : 'Threat ecology: For wilderness encounters, skew strongly toward clearly hostile non-humanoid threats—aether-warped beasts, monsters, rogue Pre-Calamity constructs, or shades—unless a quest or local tension explicitly calls for armed humanoids. Never frame combat encounters as starving animals, peaceful wildlife protecting young, ordinary bystanders, or civilian/family camps with non-combatants.';
-    const humanoidLine =
-        'If the roster is dressed as humanoid, present them as hostile actors (raiders, saboteurs, cultists, syndicate operatives, etc) and let the scene show the harm they are doing—stolen goods, captives, threats, damage left behind—so their hostile nature is plain without the narration arguing it. Avoid ambiguous bystanders and ordinary workers.';
+    const ecologyLine = instanceArchetype
+        ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Keep opponents clearly hostile and non-human (constructs, golems, shades, undead, or blight-warped monsters) — never ordinary wildlife, starving animals, or human bystanders.`
+        : 'Threat ecology: Dress encounters as clearly hostile non-human threats — rogue Pre-Calamity constructs, automatons, golems, aether-shades, undead, or blight-warped monsters — unless the scene’s own prior prose explicitly put armed people in front of the crew. Never frame fights as ordinary wildlife, starving animals, or bystanders.';
 
     return [
         'A new encounter has been discovered.',
         `Region: ${regionLabel}.`,
         `${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
-        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a beast pack’s backline threat can be a fast flanker rather than a spitter; a construct’s sustainer can be a repair unit). Keep the opponent count consistent.',
+        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a construct pack’s sustainer can be a repair drone; a warped pack’s backline threat can be a fast flanker). Keep the opponent count consistent.',
         ecologyLine,
-        humanoidLine,
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id !== 'none'
             ? [
@@ -1217,6 +1214,8 @@ export function discoveryNarrationPacket(encounter, state = null) {
         'They are spotted, not engaged. Do not narrate an attack or assume a special ability was used before combat records it.',
         'Leave the choice to engage, avoid, investigate, negotiate, or retreat to the protagonists.'
     ].join('\n');
+}
+
 }
 
 const PUBLIC_QUEST_FACT_KEYS = {
@@ -1566,36 +1565,41 @@ export function questDiscoveryContextPacket(quest, state) {
         `* **Significance once found:** ${discovery.significance}`,
         ...(stageHasObstacleLock
             ? [
+                ...(quest.problemLens
+                    ? [
+                        `* **Obstacle angle (${quest.problemLens.label}):** ${quest.problemLens.guidance} ` +
+                            'Ground it in this region’s terrain, cast, factions, or spine — avoid recycling "a heavy beam or rubble pinning a box."'
+                    ]
+                    : []),
                 '* **Lock the obstacle in <template> (once per gate):** ' +
                     'If no <template> exists yet in chat locking this gate’s ' +
                     'obstacle, write one now recording: (1) the concrete ' +
-                    'physical, mechanical, or social snag standing in the way, ' +
+                    'snag standing in the way, ' +
                     '(2) the clear warning sign (telegraph) and what goes wrong ' +
                     'if the crew rushes or uses an ill-suited method, and ' +
                     '(3) what condition solves it (keep solutions open to any ' +
-                    'clever use of powers, gear, or mundane work—never require ' +
+                    'clever use of powers, gear, social maneuvering, or mundane work—never require ' +
                     'one secret password). If a <template> for this gate ' +
                     'already exists, enforce it strictly; do not soften or rewrite it.',
                 '* **Goal vs. method:** If the player states a desired outcome ' +
-                    'without a workable method (e.g. "we clear it out of the way"), ' +
+                    'without a workable method (e.g. "we take care of it"), ' +
                     'stop on the locked snag so they must decide how to tackle it.',
-                '* **Obstacle vs. real fight:** If the obstacle involves living ' +
-                    'hostile creatures and the crew chooses to FIGHT them to ' +
-                    'incapacity or death, do NOT narrate the fight yourself — ' +
-                    'emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` or ' +
+                '* **Obstacle vs. real fight:** If the snag involves hostile ' +
+                    'threats and the crew chooses to FIGHT them, do NOT narrate ' +
+                    'the fight yourself — emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` or ' +
                     '`<AETHERMOOR:REQUEST_ENCOUNTER type="elite">` inside `<plan>` ' +
-                    'first and let the engine roll the foes. Non-combat bypasses ' +
-                    '(luring, distracting, sneaking, trapping) stay narrative with no tag.',
+                    'first and let the engine roll the foes. Non-combat solutions ' +
+                    '(talking, bluffing, sneaking, luring, disarming, outsmarting) stay narrative with no tag.',
                 '* **Telegraph before break:** If the crew tries a risky or ' +
                     'mismatched approach, show the clear warning sign once ' +
-                    '(e.g. metal groaning before shearing, footing slipping) and ' +
-                    'pause so they can back off or pivot. Only if they push past ' +
+                    'and pause so they can back off or pivot. Only if they push past ' +
                     'the warning, enforce the failure mode. If they then invent ' +
                     'a genuinely clever way to improvise past the setback, let ' +
                     'them try it; if the objective is ruined or abandoned, ' +
                     'withhold <AETHERMOOR:FOUND>.'
             ]
             : []),
+
         '* **Report only what happens in the scene:** Do not emit a ' +
           'discovery tag merely because this context appeared or the ' +
           'player stated a desired outcome. Judge what their actions ' +
@@ -2542,9 +2546,6 @@ export function zoneSpineRequestPacket(state, targetZone) {
     const flavor = zoneRecord?.flavor;
     const isCurrentZone = targetZone === state.zone;
     const blueprint = zoneSpineBlueprint(state.world, targetZone);
-    const allowCivicThugs =
-        blueprint.locus.id === 'settlement_civic' &&
-        blueprint.driver.id === 'warband_aggressors';
 
     return [
         isCurrentZone
@@ -2558,14 +2559,10 @@ export function zoneSpineRequestPacket(state, targetZone) {
         `- Regional Folk / Actors: ${blueprint.populace.label} — ${blueprint.populace.guidance}`,
         `- Threat Driver: ${blueprint.driver.label} — ${blueprint.driver.guidance}`,
         `- Arc Approach: ${blueprint.approach.label} — ${blueprint.approach.guidance}`,
-        'Stakes stay grounded and regional, never world-ending. The Zone Boss and enemy forces must be unambiguously dangerous and fightable in good conscience — a lethal or malfunctioning Imperial construct or system, a rampaging or blight-maddened monster, or ruthless armed aggressors. Never sympathetic: no starving animals, protective nesting mothers, or civilians with non-combatants.',
-        ...(allowCivicThugs
-            ? []
-            : [
-                'Skip recycled town clichés: no corrupt officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.'
-            ]),
-        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the visible regional disruption, threat, or pressure","hiddenTruth":"One sentence describing the underlying cause, mechanism, or what must be overcome to stop it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's unambiguously hostile climactic Zone Boss (construct, mutated monster, or ruthless armed leader)"}</AETHERMOOR:ZONE_SPINE>`,
-        'For keyFactions, list 1–3 involved forces, systems, clans, or groups fitting the rolled seeds.',
+        'Stakes stay grounded and regional, never world-ending. The Zone Boss and combat forces must be unambiguously hostile non-human threats — rogue Pre-Calamity constructs/golems, aether-shades/undead, or blight-warped monsters — never human bandits, ordinary animals, protective mothers, or civilians.',
+        'Skip recycled town clichés: no corrupt officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.',
+        `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the visible regional disruption, threat, or pressure","hiddenTruth":"One sentence describing the underlying cause, mechanism, or what must be overcome to stop it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's unambiguously hostile non-human Zone Boss (construct, golem, revenant/shade, or warped horror)"}</AETHERMOOR:ZONE_SPINE>`,
+        'For keyFactions, list 1–3 involved forces, systems, guilds, or local groups fitting the rolled seeds.',
         'The spine exists only inside the tag: keep hiddenTruth and bossConcept out of story prose for now, and until the engine spawns something, the region\'s trouble stays background tension — no creatures, tracks, or danger signs in this reply\'s narration.'
     ].join('\n');
 }

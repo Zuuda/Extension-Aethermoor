@@ -1165,6 +1165,9 @@ function pickRumorTargetNode(state, zone = state.zone) {
     const regionMap = state.world?.zones?.[zone]?.regionMap;
     if (!regionMap?.nodes) return null;
 
+    const dungeon = state.world?.zones?.[zone]?.dungeon;
+    const reservedDungeonId = dungeon?.entranceNodeId || null;
+
     const busyRumors = new Set(
         Object.values(state.leads || {})
             .filter(lead => lead?.kind === 'rumor' && lead.status === 'known' && lead.targetType === 'place')
@@ -1173,8 +1176,11 @@ function pickRumorTargetNode(state, zone = state.zone) {
     const eligible = Object.values(regionMap.nodes).filter(node =>
         node.kind === 'wild' &&
         !node.instanceId &&
+        node.id !== reservedDungeonId &&
+        node.seededEvent !== 'dungeon_clue' &&
         !busyRumors.has(node.id)
     );
+
     const unexplored = eligible.filter(node => !node.explored);
 
     if (regionMap.version === 2 && unexplored.length > 0) {
@@ -8467,6 +8473,9 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
     const regionMap = state.world?.zones?.[zone]?.regionMap;
     if (!regionMap?.nodes) return null;
 
+    const dungeon = state.world?.zones?.[zone]?.dungeon;
+    const reservedDungeonId = dungeon?.entranceNodeId || null;
+
     const activeQuestDestinations = new Set(
         [
             ...(state.quests?.offered || []),
@@ -8476,14 +8485,16 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
             .map(q => q.destinationId)
     );
 
-    const wildNodes = Object.values(regionMap.nodes).filter(node => node.kind === 'wild');
+    const wildNodes = Object.values(regionMap.nodes).filter(
+        node => node.kind === 'wild' && node.id !== reservedDungeonId
+    );
     const basePool = needsInstanceSlot
         ? wildNodes.filter(node => !node.instanceId)
         : wildNodes;
 
     if (basePool.length === 0) return null;
 
-    const protectedSeeds = new Set(['hidden_instance', 'hidden_cache', 'quest_hook']);
+    const protectedSeeds = new Set(['hidden_instance', 'hidden_cache', 'quest_hook', 'dungeon_clue']);
     const isProtected = node =>
         !node.explored && !node.seededConsumed && protectedSeeds.has(node.seededEvent);
     const isQuietSeed = node =>
@@ -11698,7 +11709,9 @@ function linkClimaxToZoneDungeon(state, quest) {
         room => room.id === 'boss_chamber'
     );
 
-    if (bossRoom?.threat) {
+    // If the crew already cleared the Zone Dungeon Boss early, fall back to a fresh
+    // climax site rather than binding to an already-cleared room and soft-locking.
+    if (bossRoom?.threat && bossRoom.threatStatus !== 'cleared') {
         bossRoom.threat.questId = quest.id;
         bossRoom.threat.targetId = quest.targetId;
         quest.instanceId = dungeonInstance.id;
@@ -11715,10 +11728,11 @@ function linkClimaxToZoneDungeon(state, quest) {
             );
             lead.label = `${quest.title}: ${entranceLabel}`;
         }
-    }
 
-    if (dungeon.discovered !== true) {
-        dungeon.urgency = true;
+        if (dungeon.discovered !== true) {
+            dungeon.urgency = true;
+            ensureZoneDungeon(state, zone);
+        }
     }
 
     return quest.instanceId || null;

@@ -1342,11 +1342,13 @@ function ensureZoneDungeon(state, zone = state.zone) {
 
         const allCandidates = Object.values(regionMap.nodes).filter(node =>
             node.kind === 'wild' &&
+            !node.explored &&
             !busy.has(node.id) &&
             !node.instanceId &&
             !node.seededConsumed &&
             !protectedSeeds.has(node.seededEvent)
         );
+
         // Prefer overwriting quiet filler seeds; fall back to any
         // unprotected wild tile if the region is event-dense.
         let candidates = allCandidates.filter(node => quietSeeds.has(node.seededEvent));
@@ -6571,8 +6573,9 @@ function applyArrivalLocation(state, locationId, outcome) {
     state.currentLocationId = locationId;
     state.currentPosition = { nodeId: locationId };
 
-    // The new zone's known instance becomes available on arrival.
-    ensureKnownInstance(state);
+    if (previousZone === destinationZone) {
+        ensureKnownInstance(state);
+    }
 
     if (previousZone !== destinationZone) {
         const previousZoneRecord =
@@ -8960,7 +8963,32 @@ function resolveQuestSeed(test) {
             ? 'instance'
             : 'overland';
 
-    const allArchetypes = eligibleQuestArchetypes(state, zone, channel);
+    let allArchetypes = eligibleQuestArchetypes(state, zone, channel);
+    if (test.preferredContractType === 'site') {
+        const siteOnly = allArchetypes
+            .map(entry => ({
+                archetype: entry.archetype,
+                scenarios: entry.archetype.id === 'missing_person'
+                    ? entry.scenarios.filter(s => s.variantId === 'abducted')
+                    : ['local_bounty', 'dormant_hazard'].includes(entry.archetype.id)
+                        ? entry.scenarios
+                        : []
+            }))
+            .filter(entry => entry.scenarios.length > 0);
+        if (siteOnly.length > 0) allArchetypes = siteOnly;
+    } else if (test.preferredContractType === 'local') {
+        const localOnly = allArchetypes
+            .map(entry => ({
+                archetype: entry.archetype,
+                scenarios: entry.archetype.id === 'missing_person'
+                    ? entry.scenarios.filter(s => s.variantId !== 'abducted')
+                    : !['local_bounty', 'dormant_hazard'].includes(entry.archetype.id)
+                        ? entry.scenarios
+                        : []
+            }))
+            .filter(entry => entry.scenarios.length > 0);
+        if (localOnly.length > 0) allArchetypes = localOnly;
+    }
     assert(allArchetypes.length > 0, `No authored quest offers are available for Zone ${zone}`);
 
     state.lastQuestArchetypeBySettlement ||= {};
@@ -11891,20 +11919,29 @@ function resolveGmQuestProposal(test) {
             state,
             inquiryId,
             zone: state.zone,
-            settlementId: issuer.id
+            settlementId: issuer.id,
+            preferredContractType: pending.questKind
         });
 
+        offered.quest.title = pending.title;
+        offered.quest.labelEstablished = true;
         if (typeof pending.pitch === 'string' && pending.pitch.length >= 10) {
             offered.quest.pitch = pending.pitch;
         }
 
         offered.state.gmQuestProposals.pending = null;
 
+        const accepted = resolveQuestAction({
+            state: offered.state,
+            questId: offered.quest.id,
+            action: 'accept'
+        });
+
         return {
             ok: true,
             action: 'accept',
-            quest: clone(offered.quest),
-            state: offered.state
+            quest: clone(accepted.quest),
+            state: accepted.state
         };
     }
 
@@ -15130,10 +15167,16 @@ async function runStoredMechanic(args) {
             recovery
         );
 
+        const justClearedFight =
+            (batch ? oneCase?.kind === 'turn' : Boolean(args.actions)) &&
+            nextState.encounter?.status === 'cleared' &&
+            savedState.encounter?.status !== 'cleared';
+
         if (unlockedAchievements.length > 0) {
             caseResult.unlockedAchievements = unlockedAchievements.map(a => a.id);
 
             if (
+                justClearedFight &&
                 nextState.encounter?.victoryReceipt?.postFightHp &&
                 nextState.encounter.victoryReceipt.encounterId ===
                     nextState.encounter.id
@@ -15237,17 +15280,28 @@ async function runStoredMechanic(args) {
             caseResult.introduceMsqOffer === true
                 ? msqOfferNarrationPacket(caseResult.quest, nextState)
                 : batch &&
-                  oneCase?.kind === 'quest' &&
-                  ['accept', 'decline', 'cancel', 'fail', 'complete']
-                      .includes(oneCase.action)
+                  oneCase?.kind === 'gm_proposal' &&
+                  oneCase.action === 'accept' &&
+                  caseResult.quest
                     ? questActionNarrationPacket(
                         {
                             ...caseResult,
                             quest: caseResult.quest
                         },
-                        oneCase.action
+                        'accept'
                     )
-                    : null;
+                    : batch &&
+                      oneCase?.kind === 'quest' &&
+                      ['accept', 'decline', 'cancel', 'fail', 'complete']
+                          .includes(oneCase.action)
+                        ? questActionNarrationPacket(
+                            {
+                                ...caseResult,
+                                quest: caseResult.quest
+                            },
+                            oneCase.action
+                        )
+                        : null;
 
         const questDeliveryPacket =
             batch &&
@@ -17952,11 +18006,16 @@ async function consumeAethermoorHandoff(injected) {
             injected.persistentEntries.length > 0
         ) {
             const existingSnap =
-                stored.lastTurnHandoff?.userIndex === injected.userIndex
+                lastTurnSnapshotMatches(
+                    stored.lastTurnHandoff,
+                    injected.turnPosition,
+                    injected.userIndex
+                )
                     ? stored.lastTurnHandoff.entries || []
                     : [];
             const seenSnap = new Set(existingSnap.map(entry => entry.id));
             stored.lastTurnHandoff = {
+                turnPosition: injected.turnPosition,
                 userIndex: injected.userIndex,
                 entries: [
                     ...existingSnap,
@@ -17968,7 +18027,11 @@ async function consumeAethermoorHandoff(injected) {
         } else if (
             Number.isInteger(injected.userIndex) &&
             stored.lastTurnHandoff &&
-            stored.lastTurnHandoff.userIndex !== injected.userIndex
+            !lastTurnSnapshotMatches(
+                stored.lastTurnHandoff,
+                injected.turnPosition,
+                injected.userIndex
+            )
         ) {
             delete stored.lastTurnHandoff;
         }
@@ -17977,22 +18040,26 @@ async function consumeAethermoorHandoff(injected) {
             entry => !consumedIds.has(entry.id)
         );
 
+        const briefMark = Number.isInteger(injected.turnPosition)
+            ? injected.turnPosition
+            : true;
+
         for (const id of consumedIds) {
             const match = /^shop-briefing-zone-([1-9]\d*)$/.exec(id);
             if (match && stored.state) {
                 stored.state.shopBriefedZones ||= {};
-                stored.state.shopBriefedZones[Number(match[1])] = true;
-                stored.state.curioBriefedForVisit = true;
+                stored.state.shopBriefedZones[Number(match[1])] = briefMark;
+                stored.state.curioBriefedForVisit = briefMark;
             }
             if (id === 'curio-briefing-visit' && stored.state) {
-                stored.state.curioBriefedForVisit = true;
+                stored.state.curioBriefedForVisit = briefMark;
             }
             const questCtxMatch = /^scene-context-(.+)-(\d+)$/.exec(id);
-            if (questCtxMatch && stored.state && Number.isInteger(injected.userIndex)) {
+            if (questCtxMatch && stored.state && Number.isInteger(injected.turnPosition)) {
                 stored.state.questBriefedGates ||= {};
                 stored.state.questBriefedGates[
                     `${questCtxMatch[1]}:${questCtxMatch[2]}`
-                ] = injected.userIndex;
+                ] = injected.turnPosition;
             }
         }
 

@@ -1318,8 +1318,9 @@ export function sidequestSpineGuidance(quest, state) {
 
     if (!spine?.established) return [];
 
-    const msqCompleted =
-        state?.world?.zones?.[zone]?.msq?.status === 'completed';
+    const msqStatus = state?.world?.zones?.[zone]?.msq?.status;
+    const msqCompleted = msqStatus === 'completed';
+    const msqFailed = msqStatus === 'failed';
 
     if (quest.spineTieIn === 'fallout') {
         const forceTerm = spine.locusId === 'settlement_civic' || spine.axisId === 'faction_friction'
@@ -1329,9 +1330,13 @@ export function sidequestSpineGuidance(quest, state) {
             ? [
                 `ZONE SPINE TIE-IN (AFTERMATH): Tie this contract into the aftermath of defeating ${spine.bossConcept} and breaking "${spine.publicTension}" — e.g. cleanup, lingering disruptions, or weakened remnants among ${spine.keyFactions.join(', ')}.`
             ]
-            : [
-                `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open pressure ("${spine.publicTension}") and ${forceTerm} (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, disrupted routes, or local strain. Do NOT prematurely resolve the region’s main crisis.`
-            ];
+            : msqFailed
+                ? [
+                    `ZONE SPINE TIE-IN (UNRESOLVED AFTERMATH): The crew’s climax push against ${spine.bossConcept} failed, leaving "${spine.publicTension}" unbroken or worsened. Tie this contract into the grim fallout among ${spine.keyFactions.join(', ')}.`
+                ]
+                : [
+                    `ZONE SPINE TIE-IN (FALLOUT): Tie this contract into the region’s open pressure ("${spine.publicTension}") and ${forceTerm} (${spine.keyFactions.join(', ')}) — e.g. collateral fallout, disrupted routes, or local strain. Do NOT prematurely resolve the region’s main crisis.`
+                ];
     }
 
     if (quest.spineTieIn === 'ripple') {
@@ -1341,11 +1346,17 @@ export function sidequestSpineGuidance(quest, state) {
                     `wilderness lead as lingering fallout from the defeated crisis ` +
                     `("${spine.publicTension}").`
             ]
-            : [
-                `ZONE SPINE TIE-IN (COLLATERAL RIPPLE): You may link this ` +
-                    `wilderness lead as a loose side-effect of "${spine.publicTension}", ` +
-                    'without turning it into a main-plot MacGuffin.'
-            ];
+            : msqFailed
+                ? [
+                    `ZONE SPINE TIE-IN (UNRESOLVED RIPPLE): You may frame this ` +
+                        `wilderness lead as worsening fallout from the unbroken crisis ` +
+                        `("${spine.publicTension}").`
+                ]
+                : [
+                    `ZONE SPINE TIE-IN (COLLATERAL RIPPLE): You may link this ` +
+                        `wilderness lead as a loose side-effect of "${spine.publicTension}", ` +
+                        'without turning it into a main-plot MacGuffin.'
+                ];
     }
 
     return [
@@ -2844,13 +2855,15 @@ export function subplotContextPacket(activeSubplots) {
 
 export function zoneSpineAmbientPacket(state, zoneRecord) {
     const spine = zoneRecord.spine;
-    const msqCompleted = zoneRecord?.msq?.status === 'completed';
+    const msqStatus = zoneRecord?.msq?.status;
+    const msqCompleted = msqStatus === 'completed';
+    const msqFailed = msqStatus === 'failed';
     const isCivic = spine.locusId
         ? spine.locusId === 'settlement_civic'
         : spine.axisId === 'faction_friction';
     const forcesLabel = isCivic ? 'Active factions' : 'Key forces';
     const locusNote =
-        !msqCompleted && spine.locusId === 'wilds_autonomous'
+        !msqCompleted && !msqFailed && spine.locusId === 'wilds_autonomous'
             ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
             : null;
     const spineLogLines = (zoneRecord?.spineLogs || [])
@@ -2866,11 +2879,19 @@ export function zoneSpineAmbientPacket(state, zoneRecord) {
                 'stabilized, or laying low while the crew finishes up in the region.',
                 `${forcesLabel}: ${spine.keyFactions.join(', ')}.`
             ]
-            : [
-                `${zoneDisplayName(state, state.zone)} — Open pressure: ${spine.publicTension}`,
-                `${forcesLabel}: ${spine.keyFactions.join(', ')}.`,
-                ...(locusNote ? [locusNote] : [])
-            ]),
+            : msqFailed
+                ? [
+                    `${zoneDisplayName(state, state.zone)} (Unresolved Aftermath): ` +
+                    `The crew’s climactic push against ${spine.bossConcept} failed, ` +
+                    `leaving ${spine.publicTension} unbroken or worsened while the crew ` +
+                    'regroups or moves on.',
+                    `${forcesLabel}: ${spine.keyFactions.join(', ')}.`
+                ]
+                : [
+                    `${zoneDisplayName(state, state.zone)} — Open pressure: ${spine.publicTension}`,
+                    `${forcesLabel}: ${spine.keyFactions.join(', ')}.`,
+                    ...(locusNote ? [locusNote] : [])
+                ]),
         ...(spineLogLines.length > 0
             ? [
                 'Story so far in this region:',

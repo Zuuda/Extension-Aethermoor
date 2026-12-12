@@ -4470,11 +4470,19 @@ export function createAethermoorUi(api) {
                 ? state.instances?.[currentRegionNode.instanceId]
                 : null;
             if (hereInstance && !state.currentJourney && !movementBlocked) {
-                quickActions.appendChild(makeAethermoorAction(
-                    `Enter ${hereInstance.label}`,
-                    'world',
-                    () => copyAethermoorCommand(instanceCommand(hereInstance.id, 'enter'))
-                ));
+                if (exitingInstance && state.activeInstanceId === hereInstance.id) {
+                    quickActions.appendChild(makeAethermoorAction(
+                        `Stay inside ${hereInstance.label} (cancel exit)`,
+                        'world',
+                        () => clearAethermoorQueuedMove()
+                    ));
+                } else {
+                    quickActions.appendChild(makeAethermoorAction(
+                        `Enter ${hereInstance.label}`,
+                        'world',
+                        () => copyAethermoorCommand(instanceCommand(hereInstance.id, 'enter'))
+                    ));
+                }
             }
 
             const borderOpt = currentRegionNode?.kind === 'border' && currentRegionNode.onwardOptionId

@@ -764,13 +764,23 @@ export function createAethermoorUi(api) {
             ));
         };
 
-        if (loot?.silver > 0) {
+        const silverTotal = Number(loot?.silver || 0) + Number(loot?.bossHaul?.silver || 0);
+        if (silverTotal > 0) {
             rows.push(el('div', { style: { marginTop: '6px' } },
-                el('b', { style: { color: '#ffd166' }, text: `+${loot.silver} silver` })
+                el('b', { style: { color: '#ffd166' }, text: `+${silverTotal} silver` })
             ));
         }
 
-        if (loot?.item) {
+        if (loot?.kind === 'consumable' || loot?.consumable || loot?.potion) {
+            const entry = loot.consumable || loot.potion || loot.item;
+            const label = typeof entry === 'string'
+                ? (consumableDefinition(entry)?.name || entry)
+                : consumableDisplayName(entry);
+            const qty = Number(entry?.quantity || loot.quantity || 1);
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('b', { style: { color: '#4ade80' }, text: `${label} ×${qty}` })
+            ));
+        } else if (loot?.item) {
             addGearRow(loot.item, 'Gear');
         }
 
@@ -782,17 +792,6 @@ export function createAethermoorUi(api) {
                 el('span', { style: { color: '#9caab8' }, text: 'Curio: ' }),
                 el('b', { style: { color }, text: `${curio.name || 'Rare Curio'}` }),
                 el('span', { style: { color: '#ffd166' }, text: ` · Value ${curio.value}s` })
-            ));
-        }
-
-        if (loot?.consumable || loot?.potion) {
-            const entry = loot.consumable || loot.potion;
-            const label = typeof entry === 'string'
-                ? (consumableDefinition(entry)?.name || entry)
-                : consumableDisplayName(entry);
-            const qty = Number(entry?.quantity || loot.quantity || 1);
-            rows.push(el('div', { style: { marginTop: '6px' } },
-                el('b', { style: { color: '#4ade80' }, text: `${label} ×${qty}` })
             ));
         }
 
@@ -4241,9 +4240,20 @@ export function createAethermoorUi(api) {
                 }
             }
 
+            const zoneDungeon = world.zones?.[state.zone]?.dungeon;
+            const hideUndiscoveredDungeonPin =
+                zoneDungeon?.established === true && zoneDungeon.discovered !== true;
+
             const questByNode = new Map();
             for (const q of ensureQuestJournal(state).accepted) {
                 if (q?.status === 'in_progress' && q.destinationId && regionMap.nodes[q.destinationId]) {
+                    if (
+                        hideUndiscoveredDungeonPin &&
+                        q.isMsq === true &&
+                        q.destinationId === zoneDungeon.entranceNodeId
+                    ) {
+                        continue;
+                    }
                     questByNode.set(q.destinationId, q);
                 }
             }

@@ -1177,6 +1177,7 @@ function pickRumorTargetNode(state, zone = state.zone) {
     );
     const eligible = Object.values(regionMap.nodes).filter(node =>
         node.kind === 'wild' &&
+        node.id !== state.currentLocationId &&
         !node.instanceId &&
         node.id !== reservedDungeonId &&
         node.seededEvent !== 'dungeon_clue' &&
@@ -2346,8 +2347,14 @@ function evaluateAethermoorAchievements(
     }
 
     if (caseResult?.death?.fallen?.length > 0) {
-        stats.deaths += 1;
+        const newlyFallenCount = Array.isArray(caseResult.death.newlyFallen)
+            ? caseResult.death.newlyFallen.length
+            : 1;
+        if (newlyFallenCount > 0) {
+            stats.deaths += newlyFallenCount;
+        }
     }
+
     const trinketFeats = afterState.encounter?.trinketFeats || {};
     if (trinketFeats.reactiveKill) stats.trinketReactiveKill = true;
     if (trinketFeats.noDent) stats.trinketNoDent = true;
@@ -2769,6 +2776,8 @@ function resolveClearedPackDrop(state) {
         state.routeEdges = offered.state.routeEdges;
         state.lastQuestArchetypeBySettlement =
             offered.state.lastQuestArchetypeBySettlement;
+        state.lastQuestProblemLensId =
+            offered.state.lastQuestProblemLensId;
         encounter.questSeedConsumed = true;
 
         return {
@@ -4116,8 +4125,11 @@ function resolveTurn({ state, actions, rolls }) {
                 if (isPrimary && p !== 1) {
                     attempted += vitalsBonus + exposedBonus + fireDamage;
                 }
-                // Living Brutes halve AoE damage to backline allies unless stripped by Ice Patch or bypassed on the primary target by Visor.
-                const bruteCoverActive = !patchActive && live(s).some(foe => foe.role === 'brute');
+                // Living unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch or bypassed on the primary target by Visor.
+                const bruteCoverActive =
+                    !patchActive &&
+                    live(s).some(foe => foe.role === 'brute' && foe.id !== stunTargetId);
+
                 if (bruteCoverActive && primaryTarget.role !== 'brute' && !(isPrimary && actions.tansy === 'visor')) {
                     attempted = Math.floor(attempted * 0.5);
                     bruteCoverApplied = true;
@@ -4574,12 +4586,23 @@ function resolveTurn({ state, actions, rolls }) {
     encounter.narrativeTurns ||= [];
     encounter.narrativeTurns.push(combatNarrativeTurn(encounter, actions, logs, kills, itemUse, turnEffects));
 
+    const fallenThisTurn = ['qtik', 'tansy'].filter(
+        owner => (owner === 'qtik' ? !qtikDownAtStart : !tansyDownAtStart) && c[owner].hp === 0
+    );
     const casualties = recordEncounterCasualties(s);
     if (casualties && live(s).length > 0) {
         const totalDefeat = c.qtik.hp === 0 && c.tansy.hp === 0;
         const death = totalDefeat
-            ? finishEncounterRespawns(s, true)
-            : { fallen: [...casualties.fallen], xpLost: casualties.xpLost, respawned: false, totalDefeat: false };
+            ? { ...finishEncounterRespawns(s, true), newlyFallen: fallenThisTurn }
+            : fallenThisTurn.length > 0
+                ? {
+                    fallen: [...casualties.fallen],
+                    newlyFallen: fallenThisTurn,
+                    xpLost: casualties.xpLost,
+                    respawned: false,
+                    totalDefeat: false
+                }
+                : null;
 
         encounter.hexStacks = Object.fromEntries(
             Object.entries(encounter.hexStacks).filter(([id]) => live(s).some(foe => foe.id === id))
@@ -4603,7 +4626,11 @@ function resolveTurn({ state, actions, rolls }) {
             itemUse, exchanges: logs,
             turnEffects: [
                 ...turnEffects,
-                totalDefeat ? 'Both protagonists fell; the encounter ended' : 'One protagonist fell; the survivor can push on or flee'
+                ...(totalDefeat
+                    ? ['Both protagonists fell; the encounter ended']
+                    : fallenThisTurn.length > 0
+                        ? ['One protagonist fell; the survivor can push on or flee']
+                        : [])
             ],
             weaselsDestroyed, momentum, kills,
             rewards: { xp: 0, silver: 0, applied: false, resolved: false, loot: [], packDrop: null, trophies: [] },
@@ -4647,9 +4674,9 @@ function resolveTurn({ state, actions, rolls }) {
     }
 
     c.weasels.max = 3 + Math.floor(c.level / 2);
-
     // If the final foe fell in the same exchange as a protagonist, keep victory and respawn the fallen member.
-    const victoryDeath = encounterRewards.resolved ? finishEncounterRespawns(s) : null;
+    const rawVictoryDeath = encounterRewards.resolved ? finishEncounterRespawns(s) : null;
+    const victoryDeath = rawVictoryDeath ? { ...rawVictoryDeath, newlyFallen: fallenThisTurn } : null;
     const finalStats = derived(c);
     c.qtik.maxHp = finalStats.qtikMaxHp;
     c.qtik.def = finalStats.def;
@@ -8586,9 +8613,13 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
             .map(q => q.destinationId)
     );
 
-    const wildNodes = Object.values(regionMap.nodes).filter(
+    const allWildNodes = Object.values(regionMap.nodes).filter(
         node => node.kind === 'wild' && node.id !== reservedDungeonId
     );
+    const awayWildNodes = allWildNodes.filter(
+        node => node.id !== state.currentLocationId
+    );
+    const wildNodes = awayWildNodes.length > 0 ? awayWildNodes : allWildNodes;
     const basePool = needsInstanceSlot
         ? wildNodes.filter(node => !node.instanceId)
         : wildNodes;
@@ -9050,6 +9081,7 @@ function resolveQuestSeed(test) {
     const contractType = isSiteContract ? 'site' : 'local';
     const inTown =
         channel === 'social' &&
+        Boolean(currentZoneSettlement(state)) &&
         archetype.id === 'field_job' &&
         roll(state, 2) === 1;
 
@@ -9953,16 +9985,16 @@ function resolveQuestAction(test) {
             const msq = state.world?.zones?.[msqZone]?.msq;
             if (msq) {
                 msq.activeQuestId = null;
-                 if (advanceMsq) {
+                if (advanceMsq) {
                     msq.completedChapters = Math.max(Number(msq.completedChapters || 0), Number(quest.msq?.chapter || 0));
                     if (quest.msq?.isClimax || quest.msq?.phase === 'finale' || msq.completedChapters >= msq.totalChapters) {
-                        msq.status = 'completed';
+                        msq.status = quest.status === 'failed' ? 'failed' : 'completed';
                         msq.pendingBeatDelay = 0;
                     } else {
                         msq.pendingBeatDelay = 1;
                     }
-
                 } else {
+
                     msq.status = 'declined';
                 }
             }
@@ -9998,18 +10030,42 @@ function resolveQuestAction(test) {
         assert(quest.status === 'offered', `Quest cannot be accepted from status ${quest.status}`);
         const selectedQuestIsInProgress = state.activeQuest?.status === 'in_progress';
 
+        let relocatedFromTown = false;
         if (quest.isMsq === true && quest.msq?.offerNarrated === false) {
             const atSettlementNow = Boolean(currentZoneSettlement(state));
             quest.msq.offeredAtSettlement = atSettlementNow;
             if (quest.inTown === true && !atSettlementNow) {
                 quest.inTown = false;
                 quest.destinationId = null;
+                relocatedFromTown = true;
             }
             quest.msq.offerNarrated = true;
             result.introduceMsqOffer = true;
         }
 
         registerQuestDestination(state, quest);
+        if (relocatedFromTown && quest.destinationId) {
+            const zone = quest.seed?.zone ?? state.zone;
+            const regionMap = state.world?.zones?.[zone]?.regionMap || null;
+            const newPlace = regionMap?.nodes?.[quest.destinationId]
+                ? regionNodeDisplayLabel(state, regionMap, quest.destinationId)
+                : (state.places?.[quest.destinationId]?.label || 'a nearby regional site');
+            if (quest.facts) quest.facts.place = newPlace;
+            if (quest.structureV2?.facts && 'destination' in quest.structureV2.facts) {
+                quest.structureV2.facts.destination = newPlace;
+            }
+            const taskSubject = quest.facts?.task || quest.facts?.item || 'the objective';
+            const refreshedObj = `Recover ${taskSubject} from ${newPlace}.`;
+            if (quest.currentGate) quest.currentGate.objective = refreshedObj;
+            if (quest.gatesData?.[0]) quest.gatesData[0].objective = refreshedObj;
+            for (const disc of quest.discoveries || []) {
+                disc.locationId = quest.destinationId;
+                if (typeof disc.hidingPlace === 'string') {
+                    disc.hidingPlace = `at ${newPlace}, beyond ${quest.facts?.obstacle || 'the site obstacle'}`;
+                }
+            }
+        }
+
         if (quest.usesQuestInstance === true && !quest.instanceId) {
             createQuestInstance(state, quest);
         }
@@ -10864,7 +10920,8 @@ function resolveVendorAction(test) {
                         displayName: cosmeticStockName(
                             state,
                             gearCosmeticStockKey(definition.owner, definition.slot, variant),
-                            fallback
+                            fallback,
+                            zone
                         ),
                         bonus: lootBonus(definition.owner, definition.slot, variant, stat)
                     };
@@ -10920,7 +10977,7 @@ function resolveVendorAction(test) {
         .join(' ');
 
     const item = {
-        name: cosmeticStockName(state, gearCosmeticStockKey(test.owner, test.slot, variant), fallbackName),
+        name: cosmeticStockName(state, gearCosmeticStockKey(test.owner, test.slot, variant), fallbackName, zone),
         owner: test.owner,
         slot: test.slot,
         variant,
@@ -16346,6 +16403,44 @@ function makeAethermoorHandoffMessage(entries, state = null) {
 }
 
 function getAssistantMessageText(data) {
+    const chat = getContext().chat;
+    const stablePositionAt = index =>
+        Array.isArray(chat) && Number.isInteger(index) && index >= 0
+            ? chat
+                .slice(0, index)
+                .filter(item => item?.is_system !== true)
+                .length
+            : null;
+
+    const stablePositionForText = text => {
+        if (!Array.isArray(chat)) return null;
+        for (let index = chat.length - 1; index >= 0; index--) {
+            const entry = chat[index];
+            if (
+                entry?.is_user !== true &&
+                entry?.is_system !== true &&
+                entry?.mes === text
+            ) {
+                return stablePositionAt(index);
+            }
+        }
+        return null;
+    };
+
+    if (typeof data === 'number' && Array.isArray(chat)) {
+        const entry = chat[data];
+        if (
+            entry?.is_user !== true &&
+            entry?.is_system !== true &&
+            typeof entry?.mes === 'string'
+        ) {
+            return {
+                text: entry.mes,
+                messageId: stablePositionAt(data)
+            };
+        }
+    }
+
     const candidates = [
         data?.message,
         data
@@ -16355,7 +16450,7 @@ function getAssistantMessageText(data) {
         if (typeof candidate === 'string') {
             return {
                 text: candidate,
-                messageId: null
+                messageId: stablePositionForText(candidate)
             };
         }
 
@@ -16367,14 +16462,15 @@ function getAssistantMessageText(data) {
         ) {
             return {
                 text: candidate.mes,
-                messageId: candidate.messageId ??
+                messageId:
+                    stablePositionForText(candidate.mes) ??
+                    candidate.messageId ??
                     candidate.id ??
                     null
             };
         }
     }
 
-    const chat = getContext().chat;
     if (!Array.isArray(chat)) return null;
 
     for (let index = chat.length - 1; index >= 0; index--) {
@@ -16387,7 +16483,7 @@ function getAssistantMessageText(data) {
         ) {
             return {
                 text: message.mes,
-                messageId: index
+                messageId: stablePositionAt(index)
             };
         }
     }
@@ -16599,20 +16695,30 @@ function extractAethermoorQuestEvents(text) {
             });
         }
 
-                const proposalPattern =
+        const parseTagAttrs = attrText => {
+            const parsed = {};
+            const attrPattern =
+                /\b([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"'=<>`]+))/g;
+            for (const m of String(attrText || '').matchAll(attrPattern)) {
+                parsed[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? '';
+            }
+            return parsed;
+        };
+
+        const proposalPattern =
             /<AETHERMOOR:PROPOSE_QUEST\b([^>]*?)\/?>/g;
 
         for (const match of plan[1].matchAll(proposalPattern)) {
-            const attrs = match[1] || '';
-            const kindMatch = attrs.match(/\bkind=["']?(local|site)["']?/i);
-            const titleMatch = attrs.match(/\btitle=["']([^"'>\r\n]{3,80})["']/i);
-            const pitchMatch = attrs.match(/\bpitch=["']([^"'>\r\n]{10,300})["']/i);
-            if (!titleMatch || !pitchMatch) continue;
+            const attrs = parseTagAttrs(match[1]);
+            const title = (attrs.title || '').trim();
+            const pitch = (attrs.pitch || '').trim();
+            if (title.length < 3 || pitch.length < 10) continue;
+            const rawKind = (attrs.kind || 'local').toLowerCase();
             events.push({
                 event: 'gm_proposal',
-                questKind: kindMatch ? kindMatch[1].toLowerCase() : 'local',
-                title: titleMatch[1],
-                pitch: pitchMatch[1]
+                questKind: rawKind === 'site' ? 'site' : 'local',
+                title,
+                pitch
             });
         }
 
@@ -16627,26 +16733,39 @@ function extractAethermoorQuestEvents(text) {
         }
 
         const subplotPattern =
-            /<AETHERMOOR:SUBPLOT\s+id=["']?([A-Za-z0-9._:-]+)["']?\s+status=["']?(active|resolved)["']?\s*>([\s\S]*?)<\/AETHERMOOR:SUBPLOT>/g;
+            /<AETHERMOOR:SUBPLOT\b([^>]*?)>([\s\S]*?)<\/AETHERMOOR:SUBPLOT>/g;
 
         for (const match of plan[1].matchAll(subplotPattern)) {
+            const attrs = parseTagAttrs(match[1]);
+            const id = (attrs.id || '').trim();
+            const status = (attrs.status || '').toLowerCase();
+            if (
+                !/^[A-Za-z0-9._:-]+$/.test(id) ||
+                !['active', 'resolved'].includes(status)
+            ) {
+                continue;
+            }
             events.push({
                 event: 'subplot',
-                id: match[1],
-                status: match[2],
-                text: match[3].trim()
+                id,
+                status,
+                text: match[2].trim()
             });
         }
 
         const castPattern =
-            /<AETHERMOOR:NPC\s+name=["']?([^"'>\r\n]{2,40}?)["']?\s+role=["']?([^"'>\r\n]{3,40}?)["']?\s*>([\s\S]*?)<\/AETHERMOOR:NPC>/g;
+            /<AETHERMOOR:NPC\b([^>]*?)>([\s\S]*?)<\/AETHERMOOR:NPC>/g;
 
         for (const match of plan[1].matchAll(castPattern)) {
+            const attrs = parseTagAttrs(match[1]);
+            const name = (attrs.name || '').trim();
+            const role = (attrs.role || '').trim();
+            if (name.length < 2 || role.length < 3) continue;
             events.push({
                 event: 'cast',
-                name: match[1].trim(),
-                role: match[2].trim(),
-                text: match[3].trim()
+                name,
+                role,
+                text: match[2].trim()
             });
         }
 
@@ -16664,14 +16783,13 @@ function extractAethermoorQuestEvents(text) {
             /<AETHERMOOR:EXPENSE\b([^>]*?)\/?>/g;
 
         for (const match of plan[1].matchAll(expensePattern)) {
-            const attrs = match[1] || '';
-            const amountMatch = attrs.match(/\bamount=["']?([1-9]\d*)["']?/i);
-            if (!amountMatch) continue;
-            const reasonMatch = attrs.match(/\breason=["']([^"'>\r\n]{1,120})["']/i);
+            const attrs = parseTagAttrs(match[1]);
+            if (!/^[1-9]\d*$/.test(attrs.amount || '')) continue;
+            const reason = (attrs.reason || '').trim().slice(0, 120);
             events.push({
                 event: 'expense',
-                amount: Number(amountMatch[1]),
-                reason: reasonMatch ? reasonMatch[1].trim() : 'Civilian expense'
+                amount: Number(attrs.amount),
+                reason: reason.length > 0 ? reason : 'Civilian expense'
             });
         }
 
@@ -16854,7 +16972,7 @@ async function processAethermoorAssistantEvents(data) {
                 });
                 if (result?.results?.[0]?.result?.created !== false) {
                     globalThis.toastr?.info(
-                        `GM proposed a quest: ${event.title} — awaiting your decision (Quests tab).`,
+                        `GM proposed a quest: ${event.title} — awaiting your decision (World tab).`,
                         'Aethermoor'
                     );
                 }
@@ -17124,7 +17242,7 @@ function travelStepId(message) {
 globalThis.aethermoorMechanicsInterceptor =
     async function (chat, _contextSize, _abort, type) {
         if (!Array.isArray(chat)) return;
-        if (type === 'quiet' || type === 'impersonate') return;
+        if (type === 'quiet' || type === 'impersonate' || type === 'continue') return;
 
         if (
             aethermoorRoleplayHandoffsPaused ||
@@ -17198,7 +17316,9 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const queuedInn = aethermoorUi.takeQueuedInn(activeChatMetadata);
+        const queuedInn = isSwipeOrRegen
+            ? null
+            : aethermoorUi.takeQueuedInn(activeChatMetadata);
 
         if (queuedInn) {
             try {
@@ -17227,7 +17347,9 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const queuedMove = aethermoorUi.takeQueuedMove(activeChatMetadata);
+        const queuedMove = isSwipeOrRegen
+            ? null
+            : aethermoorUi.takeQueuedMove(activeChatMetadata);
         const lastUserIndex = findLastUserMessage(chat);
         const lastUserText =
             typeof chat[lastUserIndex]?.mes === 'string'
@@ -17235,6 +17357,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 : '';
 
         const preEnterMovement =
+            !isSwipeOrRegen &&
             queuedMove?.parsed.kind === 'instance' &&
             queuedMove.parsed.action === 'move' &&
             queuedMove.parsed.enterInstanceId
@@ -17247,8 +17370,9 @@ globalThis.aethermoorMechanicsInterceptor =
                 }
                 : null;
 
-        const localMovement =
-            queuedMove?.parsed.kind === 'instance'
+        const localMovement = isSwipeOrRegen
+            ? null
+            : queuedMove?.parsed.kind === 'instance'
                 ? {
                     index: lastUserIndex,
                     text: `${lastUserText}\n${queuedMove.command}`,
@@ -17269,6 +17393,7 @@ globalThis.aethermoorMechanicsInterceptor =
                         : findLatestUserInstanceMovement(chat);
 
         const signInvestigation =
+            !isSwipeOrRegen &&
             queuedMove?.parsed.kind === 'investigate_sign'
                 ? {
                     index: lastUserIndex,
@@ -17281,7 +17406,7 @@ globalThis.aethermoorMechanicsInterceptor =
             !localMovement || localMovement.action === 'exit';
 
         const movement =
-            !canChainOverlandMove || signInvestigation
+            isSwipeOrRegen || !canChainOverlandMove || signInvestigation
                 ? null
                 : queuedMove?.parsed.kind === 'travel'
                     ? {
@@ -17424,11 +17549,13 @@ globalThis.aethermoorMechanicsInterceptor =
         const turnPosition = turnPositionForChat(chat, lastUserIndex);
         const preCheckStored =
             getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY];
-        const isSwipeOfLastTurn = lastTurnSnapshotMatches(
-            preCheckStored?.lastTurnHandoff,
-            turnPosition,
-            lastUserIndex
-        );
+        const isSwipeOfLastTurn =
+            isSwipeOrRegen ||
+            lastTurnSnapshotMatches(
+                preCheckStored?.lastTurnHandoff,
+                turnPosition,
+                lastUserIndex
+            );
 
         let msqOfferedThisTurn = false;
         const msqCheckState = preCheckStored?.state;
@@ -17565,11 +17692,13 @@ globalThis.aethermoorMechanicsInterceptor =
         if (
             contextState &&
             !contextState.currentJourney &&
+            !contextState.activeInstanceId &&
             !['active', 'spotted'].includes(
                 contextState.encounter?.status
             )
         ) {
             for (const quest of relevantQuests) {
+
                 if (
                     contextState.currentLocationId === quest.destinationId
                 ) {

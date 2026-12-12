@@ -2902,20 +2902,16 @@ export function settlementSocialContextPacket(contextState, settlement) {
         settlement
     );
 
-    const packetParts = [
-        workPacket,
-        ...(castLines.length > 0
-            ? [
-                'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
-                ...castLines
-            ]
-            : [])
-    ].filter(Boolean);
+    const castPacket = castLines.length > 0
+        ? [
+            'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
+            ...castLines
+        ].join('\n')
+        : null;
 
     return {
-        packet: packetParts.length > 0
-            ? packetParts.join('\n\n')
-            : null,
+        workPacket: workPacket || null,
+        castPacket,
         ...(pendingWork
             ? {
                 pendingWorkReveal: {
@@ -2925,7 +2921,6 @@ export function settlementSocialContextPacket(contextState, settlement) {
             }
             : {})
     };
-
 }
 
 // This is the end of narration.js

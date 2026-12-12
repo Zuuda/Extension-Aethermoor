@@ -14544,10 +14544,53 @@ async function resetAethermoorCampaign() {
             'Chat changed; campaign was not reset'
         );
 
+        const preservedLastTurnHandoff = previous.lastTurnHandoff
+            ? clone(previous.lastTurnHandoff)
+            : null;
+
+        if (
+            preservedLastTurnHandoff &&
+            Array.isArray(preservedLastTurnHandoff.entries)
+        ) {
+            if (resolvesSpottedEncounter && nextState.encounter?.id) {
+                preservedLastTurnHandoff.entries =
+                    preservedLastTurnHandoff.entries.filter(
+                        entry => !(
+                            (
+                                entry.type === 'combat' ||
+                                entry.subtype === 'encounter_spotted'
+                            ) &&
+                            entry.encounterId === nextState.encounter.id
+                        )
+                    );
+            }
+
+            if (
+                batch &&
+                oneCase?.kind === 'shadows' &&
+                oneCase.action === 'dismiss_imprints'
+            ) {
+                for (const entry of preservedLastTurnHandoff.entries) {
+                    if (
+                        entry.type === 'combat' &&
+                        typeof entry.packet === 'string'
+                    ) {
+                        entry.packet = entry.packet.replace(
+                            /\nSHADOW IMPRINTS DETECTED — [^\n]*\n[^\n]*/g,
+                            ''
+                        );
+                    }
+                }
+            }
+        }
+
         metadata[AETHERMOOR_METADATA_KEY] = {
-            revision: 1,
-            state: freshState,
-            handoffQueue: []
+            revision,
+            state: nextState,
+            handoffQueue,
+            ...(preservedLastTurnHandoff
+                ? { lastTurnHandoff: preservedLastTurnHandoff }
+                : {})
         };
 
         try {
@@ -15715,7 +15758,26 @@ function aethermoorTechnicalMessage(chat) {
         /(?:^|\n)\s*(?:##\s*)?CODE COPY\s*:/i.test(text);
 }
 
-function getPendingAethermoorHandoffs(userIndex = -1) {
+function turnPositionForChat(chat, userIndex) {
+    if (!Array.isArray(chat) || !Number.isInteger(userIndex) || userIndex < 0) {
+        return null;
+    }
+
+    return chat
+        .slice(0, userIndex)
+        .filter(item => item?.is_system !== true)
+        .length;
+}
+
+function lastTurnSnapshotMatches(snapshot, turnPosition, userIndex) {
+    if (!snapshot) return false;
+    if (turnPosition !== null && Number.isInteger(snapshot.turnPosition)) {
+        return snapshot.turnPosition === turnPosition;
+    }
+    return userIndex >= 0 && snapshot.userIndex === userIndex;
+}
+
+function getPendingAethermoorHandoffs(turnPosition = null, userIndex = -1) {
     const context = getContext();
     const metadata = context.chatMetadata;
     const stored = metadata?.[AETHERMOOR_METADATA_KEY];
@@ -15730,11 +15792,11 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
     const queue = migrateAethermoorHandoffs(stored);
     const snapshot = stored.lastTurnHandoff;
 
-    // If the user is swiping or regenerating the same turn, restore the
-    // locked handoff entries from metadata so a provider cutoff never loses them.
+    // If the user is swiping, regenerating, or continuing the same turn,
+    // restore the locked handoff entries from metadata whether the previous
+    // reply was interrupted or completed.
     if (
-        userIndex >= 0 &&
-        snapshot?.userIndex === userIndex &&
+        lastTurnSnapshotMatches(snapshot, turnPosition, userIndex) &&
         Array.isArray(snapshot.entries) &&
         snapshot.entries.length > 0
     ) {
@@ -15754,7 +15816,6 @@ function getPendingAethermoorHandoffs(userIndex = -1) {
         entries: queue
     };
 }
-
 
 /*
  * HANDOFF COMPOSER
@@ -16745,8 +16806,9 @@ function travelStepId(message) {
  */
 
 globalThis.aethermoorMechanicsInterceptor =
-    async function (chat) {
+    async function (chat, _contextSize, _abort, type) {
         if (!Array.isArray(chat)) return;
+        if (type === 'quiet' || type === 'impersonate') return;
 
         if (
             aethermoorRoleplayHandoffsPaused ||
@@ -17059,9 +17121,17 @@ globalThis.aethermoorMechanicsInterceptor =
          * Do not check while an unpublished opportunity already exists.
          * The roll is made only in a free settlement scene.
          */
+        const turnPosition = turnPositionForChat(chat, lastUserIndex);
+        const preCheckStored =
+            getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY];
+        const isSwipeOfLastTurn = lastTurnSnapshotMatches(
+            preCheckStored?.lastTurnHandoff,
+            turnPosition,
+            lastUserIndex
+        );
+
         let msqOfferedThisTurn = false;
-        const msqCheckState =
-            getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
+        const msqCheckState = preCheckStored?.state;
         const msqUserIndex = findLastUserMessage(chat);
         const msqUserText = chat[msqUserIndex]?.mes;
         const msqCheckId =
@@ -17070,6 +17140,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 : null;
 
          if (
+            (!isSwipeOfLastTurn || movedThisTurn) &&
             msqCheckState?.world?.zones?.[msqCheckState.zone]?.spine?.established === true &&
             !msqCheckState.currentJourney &&
             !msqCheckState.activeInstanceId &&
@@ -17106,6 +17177,7 @@ globalThis.aethermoorMechanicsInterceptor =
             );
 
         if (
+            !isSwipeOfLastTurn &&
             !movedThisTurn &&
             !msqOfferedThisTurn &&
             currentSettlement &&
@@ -17158,7 +17230,7 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const pending = getPendingAethermoorHandoffs(lastUserIndex);
+        const pending = getPendingAethermoorHandoffs(turnPosition, lastUserIndex);
         const metadata = pending.metadata;
         const persistentEntries = clone(pending.entries);
 
@@ -17206,8 +17278,8 @@ globalThis.aethermoorMechanicsInterceptor =
                     const briefedAt = contextState.questBriefedGates?.[briefKey];
                     const alreadyBriefed =
                         Number.isInteger(briefedAt) &&
-                        lastUserIndex >= 0 &&
-                        briefedAt < lastUserIndex;
+                        turnPosition !== null &&
+                        briefedAt < turnPosition;
 
                     const packet = alreadyBriefed
                         ? questDiscoveryReminderPacket(quest)
@@ -17357,20 +17429,29 @@ globalThis.aethermoorMechanicsInterceptor =
                     )
                 );
 
-                const socialContext = settlementSocialContextPacket(
-                    contextState,
-                    settlement
+                const workContextId = `settlement-work-context-${settlement.id}`;
+                const hasRestoredWorkReveal = entries.some(
+                    entry =>
+                        entry.id === workContextId &&
+                        Boolean(entry.pendingWorkReveal)
                 );
 
-                if (socialContext.packet) {
-                    entries.push({
-                        id: `settlement-work-context-${settlement.id}`,
-                        type: 'social_context',
-                        packet: socialContext.packet,
-                        ...(socialContext.pendingWorkReveal
-                            ? { pendingWorkReveal: socialContext.pendingWorkReveal }
-                            : {})
-                    });
+                if (!hasRestoredWorkReveal) {
+                    const socialContext = settlementSocialContextPacket(
+                        contextState,
+                        settlement
+                    );
+
+                    if (socialContext.packet) {
+                        entries.push({
+                            id: workContextId,
+                            type: 'social_context',
+                            packet: socialContext.packet,
+                            ...(socialContext.pendingWorkReveal
+                                ? { pendingWorkReveal: socialContext.pendingWorkReveal }
+                                : {})
+                        });
+                    }
                 }
 
                 entries.push({
@@ -17406,6 +17487,25 @@ globalThis.aethermoorMechanicsInterceptor =
                         typeof savedNames[entry.key] !== 'string'
                     );
 
+                const shopBriefedAt =
+                    contextState.shopBriefedZones?.[contextState.zone];
+                const shopAlreadyBriefed =
+                    shopBriefedAt === true ||
+                    (
+                        Number.isInteger(shopBriefedAt) &&
+                        turnPosition !== null &&
+                        shopBriefedAt < turnPosition
+                    );
+
+                const curioBriefedAt = contextState.curioBriefedForVisit;
+                const curioAlreadyBriefed =
+                    curioBriefedAt === true ||
+                    (
+                        Number.isInteger(curioBriefedAt) &&
+                        turnPosition !== null &&
+                        curioBriefedAt < turnPosition
+                    );
+
                 if (missingNamingEntries.length > 0) {
                     entries.push({
                         id: `stock-naming-zone-${contextState.zone}`,
@@ -17418,7 +17518,7 @@ globalThis.aethermoorMechanicsInterceptor =
                     });
                 } else if (
                     currentSpineEstablished &&
-                    !contextState.shopBriefedZones?.[contextState.zone]
+                    !shopAlreadyBriefed
                 ) {
                     entries.push({
                         id: `shop-briefing-zone-${contextState.zone}`,
@@ -17437,7 +17537,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 } else if (
                     currentSpineEstablished &&
                     (contextState.inventory?.curios || []).length > 0 &&
-                    !contextState.curioBriefedForVisit
+                    !curioAlreadyBriefed
                 ) {
 
                     entries.push({
@@ -17562,12 +17662,22 @@ globalThis.aethermoorMechanicsInterceptor =
             message
         );
 
+        const persistentForTurn = [
+            ...persistentEntries,
+            ...keptEntries.filter(
+                entry =>
+                    Boolean(entry.pendingWorkReveal) &&
+                    !persistentEntries.some(saved => saved.id === entry.id)
+            )
+        ];
+
         aethermoorInjectedHandoff = {
             chat,
             message,
             metadata,
+            turnPosition,
             userIndex: lastUserIndex,
-            persistentEntries,
+            persistentEntries: persistentForTurn,
             ids: keptEntries.map(entry => entry.id),
             pendingWorkReveals: keptEntries
                 .map(entry => entry.pendingWorkReveal)

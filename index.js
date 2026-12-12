@@ -10,6 +10,7 @@ import {
     AETHERMOOR_ACHIEVEMENTS,
     QUEST_ARCHETYPES,
     QUEST_ARCHETYPES_BY_CHANNEL,
+    QUEST_PROBLEM_LENSES,
     INSTANCE_ARCHETYPES,
     DUNGEON_CLUE_TEMPLATES
 } from './data.js';
@@ -1060,7 +1061,7 @@ function ensureRegionalMap(state, zone = state.zone) {
 
     // 6. Pre-seed the zone event deck onto remaining wild nodes (zero combat RNG).
     const seedableIds = allWildIds.filter(id => id !== knownInstanceNodeId);
-    const hiddenCount = 1 + (worldHash(`${seed}:deck:hidden`) % 2); // 1–2
+    const hiddenCount = 2 + (worldHash(`${seed}:deck:hidden`) % 2); // 2–3
     const hiddenIds = new Set();
     const blockedFromHidden = new Set(knownInstanceNodeId ? [knownInstanceNodeId] : []);
     if (knownInstanceNodeId) {
@@ -1438,16 +1439,20 @@ function ensureKnownInstance(state) {
 
         if (wings) {
             /*
-             * Dungeon layout: central entrance hub, per-wing guard pack
-             * (75%) leading to a wing Elite, and a Boss chamber reachable
-             * from the hub but gated behind every wing Elite via
-             * requiresCleared. Geometry is deterministic (worldHash only).
+             * Dungeon layout: central entrance hub, Boss chamber perched
+             * above the hub (gated behind all Wing Elites), 2-3 wings
+             * fanning downward, an optional mid-wing cross-link between
+             * adjacent wings, and 1-2 optional bonus chest vaults tucked
+             * onto the outer flanks. Deterministic via worldHash only.
              */
             coords.entrance = { x: 0, y: 0 };
             exitsMap.entrance = [];
             requiresMap.entrance = [];
 
             const wingEliteRoomIds = [];
+            const wingEntryRoomIds = [];
+            const wingMeta = [];
+
             wings.forEach((wing, index) => {
                 const eliteId = `wing_${index + 1}_elite`;
                 const columnX = (index - (wings.length - 1) / 2) * 2;
@@ -1466,17 +1471,56 @@ function ensureKnownInstance(state) {
                     coords[eliteId] = { x: columnX, y: 2 };
                     exitsMap[eliteId] = [guardId];
                     requiresMap[eliteId] = [guardId];
+
+                    wingEntryRoomIds.push(guardId);
+                    wingMeta.push({ index, columnX, anchorId: guardId, anchorY: 1 });
                 } else {
                     coords[eliteId] = { x: columnX, y: 1 };
                     exitsMap[eliteId] = ['entrance'];
                     requiresMap[eliteId] = [];
                     exitsMap.entrance.push(eliteId);
+
+                    wingEntryRoomIds.push(eliteId);
+                    wingMeta.push({ index, columnX, anchorId: eliteId, anchorY: 1 });
                 }
 
                 wingEliteRoomIds.push(eliteId);
             });
 
-            coords.boss_chamber = { x: 0, y: 4 };
+            // 50% chance to add a cross-link passage between two adjacent wings at y = 1.
+            if (
+                wingEntryRoomIds.length >= 2 &&
+                worldHash(`${state.world.seed}:dungeon-cross:${zone}`) % 2 === 0
+            ) {
+                const pairIdx =
+                    worldHash(`${state.world.seed}:dungeon-cross-pair:${zone}`) %
+                    (wingEntryRoomIds.length - 1);
+                const leftId = wingEntryRoomIds[pairIdx];
+                const rightId = wingEntryRoomIds[pairIdx + 1];
+                if (!exitsMap[leftId].includes(rightId)) exitsMap[leftId].push(rightId);
+                if (!exitsMap[rightId].includes(leftId)) exitsMap[rightId].push(leftId);
+            }
+
+            // 1-2 optional Bonus Chest vaults on the outer left/right flanks (zero overlap).
+            const outerFlanks = [
+                { meta: wingMeta[0], dir: -1 },
+                { meta: wingMeta[wingMeta.length - 1], dir: 1 }
+            ];
+            const chestCount =
+                1 + (worldHash(`${state.world.seed}:dungeon-chests:${zone}`) % 2);
+            const firstFlank =
+                worldHash(`${state.world.seed}:dungeon-chest-side:${zone}`) % 2;
+
+            for (let c = 0; c < chestCount; c++) {
+                const { meta, dir } = outerFlanks[(firstFlank + c) % outerFlanks.length];
+                const chestRoomId = `wing_${meta.index + 1}_chest`;
+                coords[chestRoomId] = { x: meta.columnX + dir, y: meta.anchorY };
+                exitsMap[chestRoomId] = [meta.anchorId];
+                requiresMap[chestRoomId] = [meta.anchorId];
+                exitsMap[meta.anchorId].push(chestRoomId);
+            }
+
+            coords.boss_chamber = { x: 0, y: -1 };
             exitsMap.boss_chamber = ['entrance'];
             requiresMap.boss_chamber = [...wingEliteRoomIds];
             exitsMap.entrance.push('boss_chamber');
@@ -1490,9 +1534,17 @@ function ensureKnownInstance(state) {
             requiresMap.inner_chamber = [];
         }
 
+        const chestObstacles = [
+            'a warded lock or calibration clasp',
+            'a flooded alcove or slick stone footing',
+            'an active aether-vent guarding the niche',
+            'a stubborn Imperial seal plate'
+        ];
+
         for (const roomId of Object.keys(coords)) {
             const isGuard = roomId.endsWith('_guard');
             const isWingElite = roomId.endsWith('_elite');
+            const isWingChest = roomId.endsWith('_chest');
             const isBoss = roomId === 'boss_chamber';
             const isPack = isGuard;
 
@@ -1504,12 +1556,21 @@ function ensureKnownInstance(state) {
                 ? chooseInstancePackTactic(state, zone, composition, roomId)
                 : null;
 
-            const wingIndex = isGuard || isWingElite
+            const wingIndex = isGuard || isWingElite || isWingChest
                 ? Number(roomId.split('_')[1]) - 1
                 : null;
             const wingLabel = wingIndex !== null && wings
                 ? wings[wingIndex].label
                 : null;
+
+            const wingChestObstacle =
+                isWingChest &&
+                worldHash(`${state.world.seed}:dungeon-chest-obs:${zone}:${roomId}`) % 2 === 0
+                    ? chestObstacles[
+                        worldHash(`${state.world.seed}:dungeon-chest-obs-pick:${zone}:${roomId}`) %
+                        chestObstacles.length
+                    ]
+                    : null;
 
             rooms[roomId] = {
                 id: roomId,
@@ -1522,7 +1583,9 @@ function ensureKnownInstance(state) {
                                 ? `${wingLabel} Approach`
                                 : isWingElite
                                     ? `${wingLabel} Sanctum`
-                                    : 'Inner Chamber',
+                                    : isWingChest
+                                        ? `${wingLabel} Vault`
+                                        : 'Inner Chamber',
                 x: coords[roomId].x,
                 y: coords[roomId].y,
                 exits: exitsMap[roomId],
@@ -1545,12 +1608,12 @@ function ensureKnownInstance(state) {
                         encounterBlueprint: null
                     }
                     : { threatStatus: 'none' }),
-                ...(isBoss
+                ...(isBoss || isWingChest
                     ? {
                         chest: {
-                            id: `${id}-boss-chest`,
+                            id: isBoss ? `${id}-boss-chest` : `${id}-${roomId}`,
                             opened: false,
-                            obstacle: null,
+                            obstacle: isBoss ? null : wingChestObstacle,
                             loot: null
                         }
                     }
@@ -1606,9 +1669,304 @@ function ensureKnownInstance(state) {
 }
 
 /*
- * Rare one-time hidden instances discovered on travel rolls 98–100.
- * Shorter and punchier than the zone's Known Site (3–5 rooms), splitting
- * 50/50 between an Elite Lair and a Chest Vault (no Elite).
+ * Unified branching delve builder used by both Hidden Delves and Site
+ * Contract Delves. Every delve is pure action: always culminates in an
+ * Elite (or quest showdown), never spawns empty scenic/lore dead-ends,
+ * and places chests strictly as optional side-branch rewards across
+ * four mirrored topologies with anti-repeat selection.
+ */
+function buildBranchingDelveRooms(
+    state,
+    zone,
+    id,
+    { showdownThreat = { type: 'elite' } } = {}
+) {
+    const topologies = [
+        'forked_hub',
+        'converging_diamond',
+        'vanguard_split',
+        'cross_linked_wings'
+    ];
+    const pool = topologies.filter(t => t !== state.lastDelveTopology);
+    const topology = (pool.length > 0 ? pool : topologies)[
+        roll(state, (pool.length > 0 ? pool : topologies).length) - 1
+    ];
+    state.lastDelveTopology = topology;
+
+    const flip = roll(state, 2) === 1 ? 1 : -1;
+    const chestObstacles = [
+        'a warded lock or calibration clasp',
+        'a flooded alcove or slick stone footing',
+        'an active aether-vent guarding the niche',
+        'a stubborn Imperial seal plate'
+    ];
+    const pickObstacle = guaranteed =>
+        guaranteed || roll(state, 5) <= 2
+            ? chestObstacles[roll(state, chestObstacles.length) - 1]
+            : null;
+
+    const makePackThreat = roomId => {
+        const composition = instancePackComposition(state, zone, `${id}:${roomId}`);
+        const tactic = chooseInstancePackTactic(state, zone, composition, `${id}:${roomId}`);
+        return {
+            type: 'normal_pack',
+            bracket: 'mid',
+            composition,
+            tactic
+        };
+    };
+
+    const makeRoom = ({
+        roomId,
+        label,
+        x,
+        y,
+        exits,
+        requiresCleared = [],
+        requiresAnyCleared = [],
+        pack = false,
+        showdown = false,
+        chest = false,
+        guaranteedObstacle = false
+    }) => ({
+        id: roomId,
+        label,
+        x,
+        y,
+        exits,
+        requiresCleared,
+        ...(requiresAnyCleared.length > 0 ? { requiresAnyCleared } : {}),
+        visited: false,
+        ...(pack || showdown
+            ? {
+                threat: showdown ? clone(showdownThreat) : makePackThreat(roomId),
+                threatStatus: 'unresolved',
+                encounterId: null,
+                encounterBlueprint: null
+            }
+            : { threatStatus: 'none' }),
+        ...(chest
+            ? {
+                chest: {
+                    id: `${id}-vault-chest`,
+                    opened: false,
+                    obstacle: pickObstacle(guaranteedObstacle),
+                    loot: null
+                }
+            }
+            : {})
+    });
+
+    const rooms = {};
+    const add = spec => {
+        rooms[spec.roomId] = makeRoom(spec);
+    };
+
+    if (topology === 'forked_hub') {
+        const guardedVault = roll(state, 2) === 1;
+        add({
+            roomId: 'entrance',
+            label: 'Entrance',
+            x: 0,
+            y: 0,
+            exits: ['chamber_1', guardedVault ? 'chamber_2' : 'vault_chamber']
+        });
+        add({
+            roomId: 'chamber_1',
+            label: 'Main Approach',
+            x: -1 * flip,
+            y: 1,
+            exits: ['entrance', 'inner_chamber'],
+            pack: true
+        });
+        add({
+            roomId: 'inner_chamber',
+            label: 'Inner Sanctum',
+            x: -1 * flip,
+            y: 2,
+            exits: ['chamber_1'],
+            requiresCleared: ['chamber_1'],
+            showdown: true
+        });
+        if (guardedVault) {
+            add({
+                roomId: 'chamber_2',
+                label: 'Side Wing',
+                x: 1 * flip,
+                y: 1,
+                exits: ['entrance', 'vault_chamber'],
+                pack: true
+            });
+            add({
+                roomId: 'vault_chamber',
+                label: 'Vault Chamber',
+                x: 1 * flip,
+                y: 2,
+                exits: ['chamber_2'],
+                requiresCleared: ['chamber_2'],
+                chest: true
+            });
+        } else {
+            add({
+                roomId: 'vault_chamber',
+                label: 'Vault Alcove',
+                x: 1 * flip,
+                y: 1,
+                exits: ['entrance'],
+                chest: true,
+                guaranteedObstacle: true
+            });
+        }
+    } else if (topology === 'converging_diamond') {
+        add({
+            roomId: 'entrance',
+            label: 'Entrance',
+            x: 0,
+            y: 0,
+            exits: ['chamber_1', 'chamber_2']
+        });
+        add({
+            roomId: 'chamber_1',
+            label: 'Direct Wing',
+            x: -1 * flip,
+            y: 1,
+            exits: ['entrance', 'inner_chamber'],
+            pack: true
+        });
+        add({
+            roomId: 'chamber_2',
+            label: 'Vault Wing',
+            x: 1 * flip,
+            y: 1,
+            exits: ['entrance', 'inner_chamber', 'vault_chamber'],
+            pack: true
+        });
+        add({
+            roomId: 'vault_chamber',
+            label: 'Side Vault',
+            x: 2 * flip,
+            y: 1,
+            exits: ['chamber_2'],
+            requiresCleared: ['chamber_2'],
+            chest: true
+        });
+        add({
+            roomId: 'inner_chamber',
+            label: 'Inner Sanctum',
+            x: 0,
+            y: 2,
+            exits: ['chamber_1', 'chamber_2'],
+            requiresAnyCleared: ['chamber_1', 'chamber_2'],
+            showdown: true
+        });
+    } else if (topology === 'vanguard_split') {
+        const deepSanctum = roll(state, 2) === 1;
+        add({
+            roomId: 'entrance',
+            label: 'Entrance',
+            x: 0,
+            y: 0,
+            exits: ['chamber_1']
+        });
+        add({
+            roomId: 'chamber_1',
+            label: 'Outer Hall',
+            x: 0,
+            y: 1,
+            exits: ['entrance', deepSanctum ? 'chamber_2' : 'inner_chamber', 'vault_chamber'],
+            pack: true
+        });
+        if (deepSanctum) {
+            add({
+                roomId: 'chamber_2',
+                label: 'Inner Approach',
+                x: -1 * flip,
+                y: 2,
+                exits: ['chamber_1', 'inner_chamber'],
+                requiresCleared: ['chamber_1'],
+                pack: true
+            });
+            add({
+                roomId: 'inner_chamber',
+                label: 'Inner Sanctum',
+                x: -1 * flip,
+                y: 3,
+                exits: ['chamber_2'],
+                requiresCleared: ['chamber_2'],
+                showdown: true
+            });
+        } else {
+            add({
+                roomId: 'inner_chamber',
+                label: 'Inner Sanctum',
+                x: -1 * flip,
+                y: 2,
+                exits: ['chamber_1'],
+                requiresCleared: ['chamber_1'],
+                showdown: true
+            });
+        }
+        add({
+            roomId: 'vault_chamber',
+            label: 'Vault Chamber',
+            x: 1 * flip,
+            y: 2,
+            exits: ['chamber_1'],
+            requiresCleared: ['chamber_1'],
+            chest: true
+        });
+    } else {
+        // cross_linked_wings
+        add({
+            roomId: 'entrance',
+            label: 'Entrance',
+            x: 0,
+            y: 0,
+            exits: ['chamber_1', 'chamber_2']
+        });
+        add({
+            roomId: 'chamber_1',
+            label: 'Sanctum Wing',
+            x: -1 * flip,
+            y: 1,
+            exits: ['entrance', 'chamber_2', 'inner_chamber'],
+            pack: true
+        });
+        add({
+            roomId: 'chamber_2',
+            label: 'Vault Wing',
+            x: 1 * flip,
+            y: 1,
+            exits: ['entrance', 'chamber_1', 'vault_chamber'],
+            pack: true
+        });
+        add({
+            roomId: 'inner_chamber',
+            label: 'Inner Sanctum',
+            x: -1 * flip,
+            y: 2,
+            exits: ['chamber_1'],
+            requiresCleared: ['chamber_1'],
+            showdown: true
+        });
+        add({
+            roomId: 'vault_chamber',
+            label: 'Vault Chamber',
+            x: 1 * flip,
+            y: 2,
+            exits: ['chamber_2'],
+            requiresCleared: ['chamber_2'],
+            chest: true
+        });
+    }
+
+    return { topology, rooms };
+}
+
+/*
+ * One-time hidden delves discovered across the regional map or rumors.
+ * Uses the unified branching delve generator: always culminates in an
+ * Elite, with a bonus chest tucked down a side branch.
  */
 function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {}) {
     state.instances ||= {};
@@ -1628,137 +1986,9 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
         return state.instances[id];
     }
 
-    const roomCount = roll(state, 3) + 2; // 3–5 rooms
-    const ending = roll(state, 2) === 1 ? 'elite' : 'chest';
-    const packCount = roomCount - 2; // 1–3 guarded chambers
-    const finalRoomId = ending === 'elite' ? 'inner_chamber' : 'vault_chamber';
-    const sequence = ['entrance'];
-
-    for (let number = 1; number <= packCount; number++) {
-        sequence.push(`chamber_${number}`);
-    }
-    sequence.push(finalRoomId);
-
-    const chestObstacles = [
-        'a corroded lock or jammed mechanism',
-        'a flooded alcove or treacherous footing',
-        'a crumbling ledge or unstable stonework',
-        'tangled roots, heavy debris, or a wedged beam'
-    ];
-
-    const coords = {};
-    const exitsMap = {};
-    const requiresMap = {};
-    const featureMap = {};
-
-    for (const [index, roomId] of sequence.entries()) {
-        const previousId = sequence[index - 1] || null;
-        const nextId = sequence[index + 1] || null;
-
-        coords[roomId] = { x: 0, y: index };
-        exitsMap[roomId] = [previousId, nextId].filter(Boolean);
-        requiresMap[roomId] =
-            previousId &&
-            (
-                previousId.startsWith('chamber_') ||
-                previousId === 'inner_chamber'
-            )
-                ? [previousId]
-                : [];
-    }
-
-    // 50% chance to add one scenic/lore dead-end alcove off a spine chamber.
-    if (roll(state, 2) === 1) {
-        const branchParents = sequence.filter(
-            roomId => roomId.startsWith('chamber_')
-        );
-        const parentId = branchParents[roll(state, branchParents.length) - 1];
-        const dir = roll(state, 2) === 1 ? -1 : 1;
-        const sideId = 'side_1';
-
-        coords[sideId] = {
-            x: coords[parentId].x + dir,
-            y: coords[parentId].y
-        };
-        exitsMap[parentId].push(sideId);
-        exitsMap[sideId] = [parentId];
-        requiresMap[sideId] = [parentId];
-        featureMap[sideId] = roll(state, 2) === 1 ? 'lore' : 'scenic';
-    }
-
-    const rooms = {};
-
-    for (const roomId of Object.keys(coords)) {
-        const isPack = roomId.startsWith('chamber_');
-        const isElite = roomId === 'inner_chamber';
-        const isVault = roomId === 'vault_chamber';
-        const isSide = roomId.startsWith('side_');
-        const guarded = isPack || isElite;
-
-        const composition = isPack
-            ? instancePackComposition(state, zone, `${id}:${roomId}`)
-            : null;
-
-        const tactic = isPack
-            ? chooseInstancePackTactic(
-                state,
-                zone,
-                composition,
-                `${id}:${roomId}`
-            )
-            : null;
-
-        const obstacle = isVault && roll(state, 2) === 1
-            ? chestObstacles[roll(state, chestObstacles.length) - 1]
-            : null;
-
-        rooms[roomId] = {
-            id: roomId,
-            label:
-                roomId === 'entrance'
-                    ? 'Entrance'
-                    : isElite
-                        ? 'Inner Chamber'
-                        : isVault
-                            ? 'Vault Chamber'
-                            : isSide
-                                ? (featureMap[roomId] === 'lore'
-                                    ? 'Side Chamber'
-                                    : 'Side Alcove')
-                                : `Chamber ${roomId.split('_')[1]}`,
-            x: coords[roomId].x,
-            y: coords[roomId].y,
-            ...(isSide ? { feature: featureMap[roomId] } : {}),
-            exits: exitsMap[roomId],
-            requiresCleared: requiresMap[roomId],
-            visited: false,
-            ...(guarded
-                ? {
-                    threat: isElite
-                        ? { type: 'elite' }
-                        : {
-                            type: 'normal_pack',
-                            bracket: 'mid',
-                            composition,
-                            tactic
-                        },
-                    threatStatus: 'unresolved',
-                    encounterId: null,
-                    encounterBlueprint: null
-                }
-                : { threatStatus: 'none' }),
-            ...(isVault
-                ? {
-                    chest: {
-                        id: `${id}-chest`,
-                        opened: false,
-                        obstacle,
-                        loot: null
-                    }
-                }
-                : {})
-        };
-    }
+    const { topology, rooms } = buildBranchingDelveRooms(state, zone, id, {
+        showdownThreat: { type: 'elite' }
+    });
 
     const knownArchetypeId = state.instances[`instance-z${zone}-known`]?.archetypeId || null;
     const allArchetypeIds = Object.keys(INSTANCE_ARCHETYPES);
@@ -1771,10 +2001,11 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
         zone,
         kind: 'hidden',
         archetypeId,
-        ending,
+        topology,
+        ending: 'elite',
         label,
         entranceId,
-        size: 'small',
+        size: 'branching',
         roomCount: Object.keys(rooms).length,
         status: 'open',
         currentRoomId: null,
@@ -5761,11 +5992,28 @@ function markInstanceRoomThreatCleared(state) {
     };
 }
 
+function isInstanceRoomBlocked(instance, room) {
+    if (!instance?.rooms || !room) return false;
+    const allReqs = room.requiresCleared || [];
+    if (allReqs.some(reqId => instance.rooms[reqId]?.threatStatus !== 'cleared')) {
+        return true;
+    }
+    const anyReqs = room.requiresAnyCleared || [];
+    if (
+        anyReqs.length > 0 &&
+        !anyReqs.some(reqId => instance.rooms[reqId]?.threatStatus === 'cleared')
+    ) {
+        return true;
+    }
+    return false;
+}
+
 /*
  * Find the shortest safe path between two rooms in an instance.
  * Intermediate rooms must already be visited and free of unresolved
  * threats so the crew can retrace explored halls without bypassing
- * unexplored rooms or active threats.
+ * unexplored rooms or active threats. From an uncleared room, the crew
+ * may retreat to a visited room but cannot push into an unvisited room.
  */
 function findInstancePath(instance, fromRoomId, targetRoomId) {
     if (!instance?.rooms || !fromRoomId || !targetRoomId) return null;
@@ -5789,10 +6037,8 @@ function findInstancePath(instance, fromRoomId, targetRoomId) {
             const next = instance.rooms[nextId];
             if (!next) continue;
 
-            const blockedByThreat = (next.requiresCleared || []).some(
-                reqId => instance.rooms[reqId]?.threatStatus !== 'cleared'
-            );
-            if (blockedByThreat) continue;
+            if (current.threatStatus === 'unresolved' && !next.visited) continue;
+            if (isInstanceRoomBlocked(instance, next)) continue;
 
             seen.add(nextId);
             const nextPath = [...path, nextId];
@@ -5893,6 +6139,28 @@ function resolveInstanceAction(test) {
             );
         }
 
+        if (Array.isArray(room.requiresAnyCleared) && room.requiresAnyCleared.length > 0) {
+            const anyCleared = room.requiresAnyCleared.some(
+                reqId => instance.rooms[reqId]?.threatStatus === 'cleared'
+            );
+            assert(
+                anyCleared,
+                `Clear ${room.requiresAnyCleared.map(reqId => instance.rooms[reqId]?.label || reqId).join(' or ')} ` +
+                    `before entering ${room.label}`
+            );
+        }
+
+        if (Array.isArray(room.requiresAnyCleared) && room.requiresAnyCleared.length > 0) {
+            const anyCleared = room.requiresAnyCleared.some(
+                reqId => instance.rooms[reqId]?.threatStatus === 'cleared'
+            );
+            assert(
+                anyCleared,
+                `Clear ${room.requiresAnyCleared.map(reqId => instance.rooms[reqId]?.label || reqId).join(' or ')} ` +
+                    `before entering ${room.label}`
+            );
+        }
+
         const path = findInstancePath(
             instance,
             instance.currentRoomId,
@@ -5978,11 +6246,7 @@ function resolveInstanceAction(test) {
             ? room.exits.map(id => ({
                 id,
                 label: instance.rooms[id].label,
-                blocked: (
-                    instance.rooms[id].requiresCleared || []
-                ).some(requiredId =>
-                    instance.rooms[requiredId]?.threatStatus !== 'cleared'
-                )
+                blocked: isInstanceRoomBlocked(instance, instance.rooms[id])
             }))
             : []
     };
@@ -6509,6 +6773,40 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
     state.inventory.curios ||= [];
 
     const lootRoll = roll(state, 10);
+
+    // Instance vaults always pay real delve treasure (no single-potion duds).
+    if (source === 'instance_chest') {
+        if (lootRoll <= 3) {
+            const value = (roll(state, 6) + 9) * zone;
+            const curio = {
+                id: `curio-${sourceId}`,
+                name: 'Unidentified Rare Curio',
+                rarity: 'Rare',
+                zone,
+                value,
+                sourceId
+            };
+            state.inventory.curios.push(curio);
+            return { roll: lootRoll, kind: 'rare_curio', curio };
+        }
+
+        if (lootRoll <= 5) {
+            const silver = (roll(state, 6) + 5) * zone;
+            state.crew.purse = int(state.crew.purse, 'crew purse') + silver;
+            return { roll: lootRoll, kind: 'silver', silver };
+        }
+
+        const table = lootRoll >= 9 ? 'elite' : 'wild';
+        const generated = rollLootFromState(state, table, zone);
+        const item = {
+            ...generated.item,
+            acquiredFrom: source,
+            acquiredAtStep: sourceId,
+            bound: false
+        };
+        state.inventory.bagReserves.push(item);
+        return { roll: lootRoll, kind: 'gear', item };
+    }
 
     if (lootRoll <= 6) {
         const rare = lootRoll >= 5;
@@ -7069,9 +7367,7 @@ function resolveTravelStep(test) {
                     ? entranceRoom.exits.map(id => ({
                         id,
                         label: siteAtNode.rooms[id].label,
-                        blocked: (siteAtNode.rooms[id].requiresCleared || []).some(
-                            reqId => siteAtNode.rooms[reqId]?.threatStatus !== 'cleared'
-                        )
+                        blocked: isInstanceRoomBlocked(siteAtNode, siteAtNode.rooms[id])
                     }))
                     : []
             };
@@ -7772,7 +8068,21 @@ function eligibleQuestScenarios(_state, archetype, _zone, _rank, channel = 'over
  * destination out in the wilds; social/settlement and pack-drop channels
  * are untouched for now.
  */
-const OVERLAND_CHANNEL_ARCHETYPES = new Set(['missing_person']);
+const OVERLAND_CHANNEL_ARCHETYPES = new Set([
+    'missing_person',
+    'sealed_cache',
+    'field_job',
+    'courier_recovery'
+]);
+
+function pickQuestProblemLens(state) {
+    const lastId = state.lastQuestProblemLensId || null;
+    const pool = QUEST_PROBLEM_LENSES.filter(entry => entry.id !== lastId);
+    const usable = pool.length > 0 ? pool : QUEST_PROBLEM_LENSES;
+    const chosen = usable[roll(state, usable.length) - 1];
+    state.lastQuestProblemLensId = chosen.id;
+    return clone(chosen);
+}
 
 function eligibleQuestArchetypes(state, zone, channel = 'overland') {
     return QUEST_ARCHETYPES
@@ -8303,10 +8613,9 @@ function registerQuestDestination(state, quest) {
 }
 
 /*
- * Creates a compact 3–4 room archetyped instance on the regional map for
- * a combat/site contract or combat MSQ chapter:
- * entrance -> chamber_1 (1 pack) -> inner_chamber (linked Elite+Escort or Boss)
- * plus a 50% chance of one lore/scenic side alcove off chamber_1.
+ * Creates a branching non-human delve on a quiet regional map node for
+ * a combat/site contract or combat MSQ chapter, keeping overland Hidden
+ * Delves intact as exploration surprises.
  */
 function createQuestInstance(state, quest) {
     if (!quest || quest.instanceId) return state.instances?.[quest?.instanceId] || null;
@@ -8346,83 +8655,22 @@ function createQuestInstance(state, quest) {
     const knownArchId = state.instances[`instance-z${zone}-known`]?.archetypeId || null;
     let archPool = Object.keys(INSTANCE_ARCHETYPES);
     if (quest.archetype?.id === 'dormant_hazard') {
-        archPool = ['pre_calamity_ruin', 'wilderness_den'];
+        archPool = ['pre_calamity_ruin', 'overrun_worksite', 'sealed_reliquary'];
     } else if (quest.archetype?.id === 'missing_person') {
-        archPool = ['bandit_camp', 'cult_compound', 'smuggler_worksite', 'abandoned_hamlet'];
+        archPool = ['abandoned_hamlet', 'corrupted_hollow', 'overrun_outpost', 'overrun_worksite'];
     }
     const nonRepeat = archPool.filter(entry => entry !== knownArchId);
     const chosenPool = nonRepeat.length > 0 ? nonRepeat : archPool;
     const archetypeId = chosenPool[roll(state, chosenPool.length) - 1];
 
-    const hasSide = roll(state, 2) === 1;
-    const sideDir = roll(state, 2) === 1 ? -1 : 1;
-    const sideFeature = roll(state, 2) === 1 ? 'lore' : 'scenic';
-
-    const packComp = instancePackComposition(state, zone, `${id}:chamber_1`);
-    const packTactic = chooseInstancePackTactic(state, zone, packComp, `${id}:chamber_1`);
     const showdownType = quest.terminalThreat?.kind || 'elite_escort';
-
-    const rooms = {
-        entrance: {
-            id: 'entrance',
-            label: 'Entrance',
-            x: 0,
-            y: 0,
-            exits: ['chamber_1'],
-            requiresCleared: [],
-            visited: false,
-            threatStatus: 'none'
-        },
-        chamber_1: {
-            id: 'chamber_1',
-            label: 'Outer Ground',
-            x: 0,
-            y: 1,
-            exits: hasSide ? ['entrance', 'inner_chamber', 'side_1'] : ['entrance', 'inner_chamber'],
-            requiresCleared: [],
-            visited: false,
-            threat: {
-                type: 'normal_pack',
-                bracket: 'mid',
-                composition: packComp,
-                tactic: packTactic
-            },
-            threatStatus: 'unresolved',
-            encounterId: null,
-            encounterBlueprint: null
-        },
-        inner_chamber: {
-            id: 'inner_chamber',
-            label: 'Inner Stronghold',
-            x: 0,
-            y: 2,
-            exits: ['chamber_1'],
-            requiresCleared: ['chamber_1'],
-            visited: false,
-            threat: {
-                type: showdownType,
-                questId: quest.id,
-                targetId: quest.targetId
-            },
-            threatStatus: 'unresolved',
-            encounterId: null,
-            encounterBlueprint: null
+    const { topology, rooms } = buildBranchingDelveRooms(state, zone, id, {
+        showdownThreat: {
+            type: showdownType,
+            questId: quest.id,
+            targetId: quest.targetId
         }
-    };
-
-    if (hasSide) {
-        rooms.side_1 = {
-            id: 'side_1',
-            label: sideFeature === 'lore' ? 'Side Room' : 'Side Alcove',
-            x: sideDir,
-            y: 1,
-            feature: sideFeature,
-            exits: ['chamber_1'],
-            requiresCleared: ['chamber_1'],
-            visited: false,
-            threatStatus: 'none'
-        };
-    }
+    });
 
     const label = `Contract site, Zone ${zone}`;
     const instance = {
@@ -8431,10 +8679,11 @@ function createQuestInstance(state, quest) {
         kind: 'quest',
         questId: quest.id,
         archetypeId,
+        topology,
         ending: showdownType === 'boss' ? 'boss' : 'elite',
         label,
         entranceId: mapNode.id,
-        size: 'compact',
+        size: 'branching',
         roomCount: Object.keys(rooms).length,
         status: 'open',
         currentRoomId: null,
@@ -8738,12 +8987,15 @@ function resolveQuestSeed(test) {
             ? 'Site Contract'
             : 'Local Contract';
 
+    const problemLens = !isSiteContract ? pickQuestProblemLens(state) : null;
+
     const quest = {
         id: `quest-${triggerPrefix}-${archetypeRoll}-${archetype.id}`,
         title: `${titlePrefix} · ${archetype.label}`,
         rank: null,
         contractType,
         inTown,
+        ...(problemLens ? { problemLens } : {}),
         archetype: { id: archetype.id, label: archetype.label },
         variant: authored.variantId ? { id: authored.variantId } : null,
         gates,
@@ -11717,19 +11969,13 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         terminalThreat = { kind: 'elite_escort', zone, roll: null };
     }
 
-    const rawScenarios = eligibleQuestScenarios(
+    const scenarios = eligibleQuestScenarios(
         state,
         archetype,
         zone,
         null,
         'overland'
     );
-    const nonHumanoidDriver = ['rogue_hardware', 'blight_apex', 'awakened_guardian'].includes(driverId);
-    const filteredScenarios =
-        archetype.id === 'missing_person' && nonHumanoidDriver
-            ? rawScenarios.filter(entry => entry.variantId === 'lost')
-            : rawScenarios;
-    const scenarios = filteredScenarios.length > 0 ? filteredScenarios : rawScenarios;
 
     const authored = buildQuestFacts(
         state,
@@ -11773,9 +12019,7 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     if (archetype.id === 'local_bounty') {
         authored.facts.threat = isClimax
             ? spine.bossConcept
-            : nonHumanoidDriver
-                ? 'the entrenched hostile force guarding the site'
-                : 'the opposing force’s commander and escort';
+            : 'the entrenched non-human hostile force holding the site';
         if (isClimax) {
             authored.pitch =
                 `The regional crisis reaches its breaking point against ${spine.bossConcept}.`;
@@ -11802,6 +12046,8 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     const silverPayout = silverUnit * (isClimax ? 6 : 4);
     const repSteps = isClimax ? 3 : 2;
 
+    const problemLens = !isSiteBeat ? pickQuestProblemLens(state) : null;
+
     const questGatesData = clone(structureV2.gates);
     const quest = {
         id: `msq-z${zone}-ch${nextChapter}-${archetype.id}`,
@@ -11811,6 +12057,7 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         rank: null,
         contractType: isClimax ? 'msq_climax' : isSiteBeat ? 'site' : 'local',
         inTown,
+        ...(problemLens ? { problemLens } : {}),
         isMsq: true,
         msq: {
             zone,
@@ -17664,6 +17911,7 @@ const aethermoorUi = createAethermoorUi({
     telegraphLabel,
     telegraphEffects,
     packTacticDefinition,
+    isInstanceRoomBlocked,
     findInstancePath,
     findRegionPath,
     regionNodeDisplayLabel,

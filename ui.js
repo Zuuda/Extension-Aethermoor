@@ -5684,11 +5684,17 @@ export function createAethermoorUi(api) {
                         ? 0.6
                         : 0.5;
             const baseAoE = Math.max(0, Math.floor((effectiveAtk - targetDef) * aoeFactor));
+            const stunnedPreviewId = qtikAction === 'stun' ? target?.id : null;
             const bruteCoverPreview =
                 qtikAction !== 'ice_patch' &&
-                livingFoes.some(foe => foe.role === 'brute') &&
+                livingFoes.some(foe => foe.role === 'brute' && foe.id !== stunnedPreviewId) &&
                 livingFoes.some(foe => foe.role !== 'brute');
-            const targetCovered = bruteCoverPreview && target && target.role !== 'brute';
+            const targetCovered =
+                bruteCoverPreview &&
+                target &&
+                target.role !== 'brute' &&
+                tansyAction !== 'visor';
+
             const primaryBonus = fireDmg + vitalsBonus;
             const rawMinEx = baseAoE + 2 + primaryBonus;
             const rawMaxEx = baseAoE + 6 + primaryBonus;

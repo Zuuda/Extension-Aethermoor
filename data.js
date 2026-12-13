@@ -370,21 +370,21 @@ export const QUEST_ARCHETYPES = [
     },
     {
         id: 'sealed_cache',
-        label: 'Sealed Pre-Calamity Cache',
+        label: 'Unclaimed Pre-Calamity Lead',
         scenarios: [
             {
                 variantId: 'paymaster_strongbox',
                 ranks: ['E', 'D', 'C', 'B'],
                 pitch:
-                    'An old Imperial tally points to a concealed paymaster ' +
-                    'locker sealed before the Calamity.',
+                    'An old Imperial tally points to an unclaimed Pre-Calamity ' +
+                    'requisition cache or archive somewhere nearby.',
                 truth:
-                    'The cache survived intact at the site, guarded by a local complication.',
+                    'The claim is real and intact, though a local complication stands in the way.',
                 facts: {
-                    cache: 'an intact Pre-Calamity paymaster cache or requisition locker',
-                    place: 'a tucked-away Imperial structure or recess fitting the region',
-                    evidence: 'old Imperial markings or tally notes pointing to the cache',
-                    obstacle: 'a safeguard or complication protecting access to the cache',
+                    cache: 'an unclaimed Pre-Calamity requisition cache, archive, or reserve',
+                    place: 'a tucked-away Imperial site or ruin fitting the region',
+                    evidence: 'old Imperial tallies, survey marks, or local whispers pointing there',
+                    obstacle: 'a local complication standing between the crew and claiming it',
                     stakes: 'intact Imperial goods are valuable, and other salvagers would gladly beat the crew to it'
                 }
             },
@@ -392,15 +392,15 @@ export const QUEST_ARCHETYPES = [
                 variantId: 'cipher_compartment',
                 ranks: ['E', 'D', 'C', 'B'],
                 pitch:
-                    'A surviving maintenance cipher indicates a hidden ' +
-                    'service compartment built into a nearby Imperial structure.',
+                    'A surviving maintenance cipher points to an untouched ' +
+                    'Imperial service depot or calibration station nearby.',
                 truth:
-                    'The compartment is still sealed inside the structure, waiting to be accessed.',
+                    'The station and its salvageable components are still intact, waiting to be claimed.',
                 facts: {
-                    cache: 'a sealed Pre-Calamity maintenance compartment holding spares or records',
-                    place: 'a standing Imperial structure fitting the region',
-                    evidence: 'old alignment marks or cipher notes pointing to the compartment',
-                    obstacle: 'an active safeguard or local snag blocking access',
+                    cache: 'an untouched Pre-Calamity service reserve of spares, instruments, or records',
+                    place: 'a standing Imperial installation fitting the region',
+                    evidence: 'old alignment marks or cipher notes pointing to the site',
+                    obstacle: 'a complication keeping the reserve out of easy reach',
                     stakes: 'working Imperial components fetch strong salvage value'
                 }
             },
@@ -411,17 +411,18 @@ export const QUEST_ARCHETYPES = [
                     'A salvaged trail-note marks an unclaimed dead-drop left ' +
                     'behind by an earlier surveyor or delver.',
                 truth:
-                    'The cached pack is still out at the drop site, unclaimed.',
+                    'The surveyor’s stash is still out in the area, unclaimed.',
                 facts: {
-                    cache: 'an earlier delver’s hidden pack of samples, notes, or finds',
-                    place: 'an out-of-the-way drop site fitting the local terrain',
+                    cache: 'an earlier delver’s hidden samples, field notes, or salvage',
+                    place: 'an out-of-the-way spot fitting the local terrain',
                     evidence: 'a marker or trail-note left by the previous delver',
                     obstacle: 'a complication standing between the crew and claiming the drop',
-                    stakes: 'whatever the earlier delver hid is still out there waiting'
+                    stakes: 'whatever the earlier delver left behind is still out there waiting'
                 }
             }
         ]
     },
+
     {
         id: 'dormant_hazard',
         label: 'Dormant Imperial Hazard',
@@ -554,39 +555,39 @@ export const QUEST_ARCHETYPES = [
 export const QUEST_PROBLEM_LENSES = [
     {
         id: 'social_leverage',
-        label: 'Social / Leverage',
+        label: 'Rival Claim / Social Leverage',
         guidance:
-            'The obstacle is a person or competing party — a rival salvager, evasive witness, stubborn Immortal, or competing local claimant — rather than a stuck object. Talking, bluffing, trading favors, or outmaneuvering resolves it cleanly without bloodshed.'
+            'Another capable party is already involved at the site — a rival Immortal duo, a prickly local claimant, a guild factor, or an evasive witness who controls access or got there first. Bargaining, bluffing, reading their angle, trading info, or outmaneuvering them resolves it without bloodshed.'
     },
     {
         id: 'stealth_timing',
-        label: 'Stealth / Slipping Past',
+        label: 'Patrolled / Watched Ground',
         guidance:
-            'Getting to the objective means working around a patrolling hazard, watch, or perimeter ward without setting it off. If the crew blows a warning and chooses to fight instead of pivoting, emit <AETHERMOOR:REQUEST_ENCOUNTER> rather than narrating a free kill.'
+            'A live patrol, lookout, or territorial threat controls the approach. Slipping past on timing, drawing their attention away, or using cover gets the crew in and out cleanly. If the crew blows a warning and chooses to fight instead of pivoting, emit <AETHERMOOR:REQUEST_ENCOUNTER> rather than narrating a free kill.'
     },
     {
         id: 'field_deduction',
-        label: 'Deduction / Conflicting Trail',
+        label: 'Contradictory Trail / Investigation',
         guidance:
-            'Something at the site does not add up — a decoy, tampered records, contradictory signs, or two possible explanations. Inspecting clues and piecing together what really happened unlocks the objective.'
+            'Something at the site does not add up — staged tracks, a decoy drop, tampered tallies, or conflicting accounts from witnesses. Inspecting clues, questioning details, and connecting the contradiction leads straight to the true objective.'
     },
     {
         id: 'imperial_mechanism',
-        label: 'Active Imperial Mechanism',
+        label: 'Live Imperial Protocol',
         guidance:
-            'A live Pre-Calamity device or ward responds to physical inputs — temperature, pressure, power routing, weight, or resonance — rather than being a rusted box stuck under debris. Clever use of Q’tik’s frost, Tansy’s weasels, or ordinary tools solves it.'
+            'A functioning Pre-Calamity terminal, ward-gate, or custodian routine is still enforcing an old Imperial procedure (authentication, relay routing, tally verification, or containment reset). Reading its signage or logs and satisfying or spoofing its logic grants access.'
     },
     {
         id: 'environmental_hazard',
-        label: 'Environmental Hazard',
+        label: 'Volatile Site Condition',
         guidance:
-            'An active environmental danger blocks access — venting aether, flooded ground, bitter current, volatile spores, or treacherous terrain — requiring practical preparation, tools, or powers to navigate safely.'
+            'The site itself is unstable or hazardous — a flooding culvert, venting aether line, bitter current, volatile spores, or fragile terrain — so rushing in blindly ruins the prize or cuts off the exit. Careful staging, timing, or preparation resolves it safely.'
     },
     {
         id: 'dirty_twist',
         label: 'Unexpected Complication',
         guidance:
-            'On arrival, the surface story is incomplete or skewed (a hidden motive, a second party with a fair claim, or an awkward truth about the item or person). Let the crew decide how to settle it; the System still pays once resolved.'
+            'On arrival, the surface story is incomplete or skewed — a hidden motive, a second party with a fair grievance, or an awkward truth about the target. Let the crew decide how to untangle or settle it; the System still pays once resolved.'
     }
 ];
 

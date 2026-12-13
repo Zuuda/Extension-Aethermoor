@@ -7474,18 +7474,26 @@ function resolveTravelStep(test) {
 
         // Auto-enter non-exhausted Known and Quest instances on arrival;
         // Hidden instances always stay outside until the player chooses to enter.
-        // The dungeon entrance does not auto-enter on its discovery step.
+        // Skip auto-enter when the dungeon was just discovered or an unrelated
+        // overland quest/rumor is anchored on this node.
         const siteAtNode = targetNode.instanceId
             ? state.instances?.[targetNode.instanceId]
             : null;
+        const hasExternalOverlandAnchor =
+            hasOpenRumor ||
+            questsForArrival(state, targetNode.id).some(
+                q => q.instanceId !== siteAtNode?.id
+            );
         if (
             siteAtNode &&
             siteAtNode.kind !== 'hidden' &&
             siteAtNode.status !== 'exhausted' &&
             !state.activeInstanceId &&
             !dungeonJustDiscovered &&
+            !hasExternalOverlandAnchor &&
             !['active', 'spotted'].includes(state.encounter?.status)
         ) {
+
             state.activeInstanceId = siteAtNode.id;
             siteAtNode.currentRoomId = 'entrance';
             const entranceRoom = siteAtNode.rooms?.entrance || null;
@@ -8620,9 +8628,10 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
         node => node.id !== state.currentLocationId
     );
     const wildNodes = awayWildNodes.length > 0 ? awayWildNodes : allWildNodes;
+    const withoutInstance = wildNodes.filter(node => !node.instanceId);
     const basePool = needsInstanceSlot
-        ? wildNodes.filter(node => !node.instanceId)
-        : wildNodes;
+        ? withoutInstance
+        : (withoutInstance.length > 0 ? withoutInstance : wildNodes);
 
     if (basePool.length === 0) return null;
 
@@ -10364,6 +10373,13 @@ function resolveQuestAction(test) {
     return result;
 }
 
+function scaleHpForMaxChange(currentHp, oldMax, newMax) {
+    if (currentHp <= 0) return 0;
+    if (oldMax <= 0 || currentHp >= oldMax) return newMax;
+    if (oldMax === newMax) return Math.min(newMax, currentHp);
+    return Math.max(1, Math.min(newMax, Math.round((currentHp * newMax) / oldMax)));
+}
+
 function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
     assert(stateInput && typeof stateInput === 'object', 'gear equip requires state');
     const state = clone(stateInput);
@@ -10446,9 +10462,9 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
 
     const newDerived = derived(state.crew);
 
-    // Adjust current HP by the MaxHP delta and clamp to the new maximum.
+    // Preserve HP proportionally when MaxHP changes so swapping Vitality gear never knocks a wounded character to 0 HP.
     const maxKey = item.owner === 'qtik' ? 'qtikMaxHp' : 'tansyMaxHp';
-    character.hp = Math.max(0, Math.min(newDerived[maxKey], character.hp + (newDerived[maxKey] - oldDerived[maxKey])));
+    character.hp = scaleHpForMaxChange(character.hp, oldDerived[maxKey], newDerived[maxKey]);
 
     state.crew.qtik.maxHp = newDerived.qtikMaxHp;
     state.crew.qtik.def = newDerived.def;
@@ -10804,13 +10820,15 @@ function resolveVendorTradeCommit(test) {
     assert(working.crew.purse === pending.purseAfter, 'Trade purse does not match the validated quote');
 
     const afterStats = derived(working.crew);
-    working.crew.qtik.hp = Math.max(
-        0,
-        Math.min(afterStats.qtikMaxHp, working.crew.qtik.hp + afterStats.qtikMaxHp - beforeStats.qtikMaxHp)
+    working.crew.qtik.hp = scaleHpForMaxChange(
+        working.crew.qtik.hp,
+        beforeStats.qtikMaxHp,
+        afterStats.qtikMaxHp
     );
-    working.crew.tansy.hp = Math.max(
-        0,
-        Math.min(afterStats.tansyMaxHp, working.crew.tansy.hp + afterStats.tansyMaxHp - beforeStats.tansyMaxHp)
+    working.crew.tansy.hp = scaleHpForMaxChange(
+        working.crew.tansy.hp,
+        beforeStats.tansyMaxHp,
+        afterStats.tansyMaxHp
     );
     working.crew.qtik.maxHp = afterStats.qtikMaxHp;
     working.crew.qtik.def = afterStats.def;
@@ -11049,13 +11067,15 @@ function resolveVendorReforge(test) {
 
     if (test.location === 'worn') {
         const afterStats = derived(state.crew);
-        state.crew.qtik.hp = Math.max(
-            0,
-            Math.min(afterStats.qtikMaxHp, state.crew.qtik.hp + afterStats.qtikMaxHp - beforeStats.qtikMaxHp)
+        state.crew.qtik.hp = scaleHpForMaxChange(
+            state.crew.qtik.hp,
+            beforeStats.qtikMaxHp,
+            afterStats.qtikMaxHp
         );
-        state.crew.tansy.hp = Math.max(
-            0,
-            Math.min(afterStats.tansyMaxHp, state.crew.tansy.hp + afterStats.tansyMaxHp - beforeStats.tansyMaxHp)
+        state.crew.tansy.hp = scaleHpForMaxChange(
+            state.crew.tansy.hp,
+            beforeStats.tansyMaxHp,
+            afterStats.tansyMaxHp
         );
         state.crew.qtik.maxHp = afterStats.qtikMaxHp;
         state.crew.qtik.def = afterStats.def;
@@ -11186,6 +11206,19 @@ function resolveCastAction(test) {
     settlement.cast ||= {};
     settlement.cast[role] = { name, role, blurb };
 
+    settlement.cast ||= {};
+    const castKey = name.toLowerCase();
+    for (const [existingKey, entry] of Object.entries(settlement.cast)) {
+        if (
+            existingKey !== castKey &&
+            typeof entry?.name === 'string' &&
+            entry.name.toLowerCase() === castKey
+        ) {
+            delete settlement.cast[existingKey];
+        }
+    }
+    settlement.cast[castKey] = { name, role, blurb };
+
     // Pinned names never return from the name ledger.
     state.world.usedNames ||= [];
     if (!state.world.usedNames.includes(name)) {
@@ -11197,7 +11230,7 @@ function resolveCastAction(test) {
         created: true,
         action: 'cast',
         settlementId: settlement.id,
-        cast: clone(settlement.cast[role]),
+        cast: clone(settlement.cast[castKey]),
         state
     };
 }
@@ -14603,6 +14636,27 @@ function resolveBatch(args) {
                     break;
 
                 }
+                case 'prune_pending_completions': {
+                    const state = clone(test.state);
+                    const ids = new Set(Array.isArray(test.ids) ? test.ids : []);
+                    const before = Array.isArray(state.pendingQuestCompletions)
+                        ? state.pendingQuestCompletions.length
+                        : 0;
+                    if (before > 0 && ids.size > 0) {
+                        state.pendingQuestCompletions = state.pendingQuestCompletions.filter(
+                            entry => !ids.has(entry?.id)
+                        );
+                    }
+                    const removed = before - (state.pendingQuestCompletions?.length || 0);
+                    result = {
+                        ok: true,
+                        created: removed > 0,
+                        action: 'prune_pending_completions',
+                        removed,
+                        state
+                    };
+                    break;
+                }
                 case 'quest':
                     result = test.action ? resolveQuestAction(test) : resolveQuestSeed(test);
                     break;
@@ -15190,6 +15244,7 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'quest_event' ||
                 oneCase.kind === 'quest_label' ||
                 oneCase.kind === 'quest_delivery' ||
+                oneCase.kind === 'prune_pending_completions' ||
                 (
                     oneCase.kind === 'social' &&
                     [
@@ -15401,7 +15456,10 @@ async function runStoredMechanic(args) {
         const nextEncounter = nextState.encounter;
         const beganNewEncounter =
             ['active', 'spotted'].includes(nextEncounter?.status) &&
-            nextEncounter.id !== previousEncounter?.id;
+            (
+                nextEncounter.id !== previousEncounter?.id ||
+                !['active', 'spotted'].includes(previousEncounter?.status)
+            );
 
         const encounterDiscoveryPacket =
             beganNewEncounter ||
@@ -16045,15 +16103,37 @@ function turnPositionForChat(chat, userIndex) {
         .length;
 }
 
-function lastTurnSnapshotMatches(snapshot, turnPosition, userIndex) {
+function lastTurnSnapshotMatches(
+    snapshot,
+    turnPosition,
+    userIndex,
+    userHash = null,
+    allowHashMismatch = false
+) {
     if (!snapshot) return false;
-    if (turnPosition !== null && Number.isInteger(snapshot.turnPosition)) {
-        return snapshot.turnPosition === turnPosition;
+    const positionMatches =
+        turnPosition !== null && Number.isInteger(snapshot.turnPosition)
+            ? snapshot.turnPosition === turnPosition
+            : userIndex >= 0 && snapshot.userIndex === userIndex;
+
+    if (!positionMatches) return false;
+    if (
+        !allowHashMismatch &&
+        snapshot.userHash != null &&
+        userHash !== null &&
+        snapshot.userHash !== userHash
+    ) {
+        return false;
     }
-    return userIndex >= 0 && snapshot.userIndex === userIndex;
+    return true;
 }
 
-function getPendingAethermoorHandoffs(turnPosition = null, userIndex = -1) {
+function getPendingAethermoorHandoffs(
+    turnPosition = null,
+    userIndex = -1,
+    userHash = null,
+    allowHashMismatch = false
+) {
     const context = getContext();
     const metadata = context.chatMetadata;
     const stored = metadata?.[AETHERMOOR_METADATA_KEY];
@@ -16072,10 +16152,17 @@ function getPendingAethermoorHandoffs(turnPosition = null, userIndex = -1) {
     // restore the locked handoff entries from metadata whether the previous
     // reply was interrupted or completed.
     if (
-        lastTurnSnapshotMatches(snapshot, turnPosition, userIndex) &&
+        lastTurnSnapshotMatches(
+            snapshot,
+            turnPosition,
+            userIndex,
+            userHash,
+            allowHashMismatch
+        ) &&
         Array.isArray(snapshot.entries) &&
         snapshot.entries.length > 0
     ) {
+
         const seen = new Set(queue.map(entry => entry.id));
         const restored = [
             ...snapshot.entries.filter(entry => !seen.has(entry.id)),
@@ -16513,8 +16600,10 @@ async function burnDealtNamesFromReply(replyText) {
     if (!stored?.state) return;
 
     const dealt = dealNameLedger(stored.state, NAME_LEDGER_ROWS);
+    const containsWholeWord = name =>
+        new RegExp(`\\b${name}\\b`).test(replyText);
     const used = dealt.filter(
-        row => replyText.includes(row.masc) || replyText.includes(row.fem)
+        row => containsWholeWord(row.masc) || containsWholeWord(row.fem)
     );
 
     if (used.length === 0) return;
@@ -16561,6 +16650,44 @@ function socialWorkIdForAssistantMessage(message) {
                 `work-${savedPosition}-` +
                 worldHash(entry.mes).toString(36)
             );
+        }
+    }
+
+    return null;
+}
+
+/*
+ * Stable reply-slot identity tied to the chat slot and the preceding user
+ * message hash. Stays identical across swipes of the same assistant reply
+ * (preventing duplicate expense deductions), while changing if the user
+ * deletes the exchange and writes a different message at the same slot.
+ */
+function stableReplySlotIdForAssistantMessage(message) {
+    const chat = getContext().chat;
+    if (!Array.isArray(chat)) return null;
+
+    for (let index = chat.length - 1; index >= 0; index--) {
+        const entry = chat[index];
+        if (
+            entry?.is_user !== true &&
+            entry?.is_system !== true &&
+            entry?.mes === message.text
+        ) {
+            const savedPosition = chat
+                .slice(0, index)
+                .filter(item => item?.is_system !== true)
+                .length;
+
+            let userHash = '0';
+            for (let u = index - 1; u >= 0; u--) {
+                if (chat[u]?.is_system === true) continue;
+                if (chat[u]?.is_user === true && typeof chat[u].mes === 'string') {
+                    userHash = worldHash(chat[u].mes).toString(36);
+                    break;
+                }
+            }
+
+            return `slot-${savedPosition}-${userHash}`;
         }
     }
 
@@ -16930,8 +17057,8 @@ async function processAethermoorAssistantEvents(data) {
                     );
                 }
             } else if (event.event === 'expense') {
-                const messageId = socialWorkIdForAssistantMessage(message);
-                if (!messageId) continue;
+                const slotId = stableReplySlotIdForAssistantMessage(message);
+                if (!slotId) continue;
 
                 expenseIndex += 1;
                 const clampedAmount = Math.min(20, Math.max(1, event.amount));
@@ -16943,7 +17070,7 @@ async function processAethermoorAssistantEvents(data) {
                         amount: clampedAmount,
                         reason: event.reason,
                         clampToPurse: true,
-                        stepId: `${messageId}:exp:${expenseIndex}`
+                        stepId: `${slotId}:exp:${expenseIndex}`
                     }]
                 });
 
@@ -17116,6 +17243,22 @@ function findLastUserMessage(chat) {
     return -1;
 }
 
+function findPreviousAssistantMessageText(chat, beforeIndex) {
+    if (!Array.isArray(chat)) return null;
+    const start = Number.isInteger(beforeIndex) && beforeIndex >= 0
+        ? beforeIndex - 1
+        : chat.length - 1;
+
+    for (let index = start; index >= 0; index--) {
+        const entry = chat[index];
+        if (entry?.is_system === true) continue;
+        if (entry?.is_user === true) return null;
+        if (typeof entry?.mes === 'string') return entry.mes;
+    }
+
+    return null;
+}
+
 function removeAethermoorHandoffFromChat(chat, message) {
     if (!Array.isArray(chat) || !message) return;
 
@@ -17257,9 +17400,16 @@ globalThis.aethermoorMechanicsInterceptor =
         let deferredCompletionNotice = null;
         const activeChatMetadata = getContext().chatMetadata;
         const isSwipeOrRegen = type === 'swipe' || type === 'regenerate';
+        const lastUserIndex = findLastUserMessage(chat);
+        const lastUserText =
+            typeof chat[lastUserIndex]?.mes === 'string'
+                ? chat[lastUserIndex].mes
+                : '';
+        const lastUserHash =
+            lastUserIndex >= 0 ? worldHash(lastUserText) : null;
 
-        // Commit deferred assistant quest completions before any travel moves the crew away
-        // (never flush during a swipe/regenerate of the reply that emitted the tag).
+        // Commit deferred assistant quest completions only if the kept assistant reply
+        // actually emitted their tag; prune orphaned completions from discarded swipes.
         const preFlushState = activeChatMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
         const pendingCompletions =
             !isSwipeOrRegen && Array.isArray(preFlushState?.pendingQuestCompletions)
@@ -17267,52 +17417,95 @@ globalThis.aethermoorMechanicsInterceptor =
                 : [];
 
         if (pendingCompletions.length > 0) {
-            const beforeFlush = clone(preFlushState);
-            let flushedAny = false;
+            const keptReplyText = findPreviousAssistantMessageText(chat, lastUserIndex);
+            const keptEvents = keptReplyText
+                ? extractAethermoorQuestEvents(keptReplyText)
+                : [];
+            const keptPendingIds = new Set(
+                keptEvents
+                    .filter(ev => ev.event === 'found' || ev.event === 'delivered')
+                    .map(ev =>
+                        ev.event === 'delivered'
+                            ? `delivered:${ev.questId}`
+                            : `found:${ev.questItemId}`
+                    )
+            );
 
-            for (const item of pendingCompletions) {
+            const orphanedIds = pendingCompletions
+                .filter(item => !keptPendingIds.has(item.id))
+                .map(item => item.id);
+            const toFlush = pendingCompletions.filter(
+                item => keptPendingIds.has(item.id)
+            );
+
+            if (orphanedIds.length > 0) {
                 try {
-                    const flushCase = item.kind === 'quest_delivery'
-                        ? {
-                            name: 'flush_pending_quest_delivery',
-                            kind: 'quest_delivery',
-                            questId: item.questId,
-                            deferNotifications: true
-                        }
-                        : {
-                            name: 'flush_pending_quest_event',
-                            kind: 'quest_event',
-                            event: item.event || 'found',
-                            questId: item.questId,
-                            questItemId: item.questItemId,
-                            deferNotifications: true
-                        };
-
-                    const output = await runStoredMechanic({
-                        cases: [flushCase]
+                    await runStoredMechanic({
+                        cases: [{
+                            name: 'prune_orphaned_quest_completions',
+                            kind: 'prune_pending_completions',
+                            ids: orphanedIds
+                        }]
                     });
-
-                    assert(
-                        output?.ok === true &&
-                        output.results?.[0]?.ok !== false,
-                        output?.results?.[0]?.error ||
-                            'Pending quest completion failed'
-                    );
-                    flushedAny = true;
                 } catch (error) {
                     reportAethermoorError(
                         error,
-                        'Deferred quest completion failed',
-                        `pending-complete:${item.id}`
+                        'Could not prune discarded quest completion',
+                        `pending-prune:${orphanedIds.join(',')}`
                     );
                 }
             }
 
-            if (flushedAny && activeChatMetadata?.[AETHERMOOR_METADATA_KEY]?.state) {
-                deferredCompletionNotice = {
-                    before: beforeFlush,
-                    after: clone(activeChatMetadata[AETHERMOOR_METADATA_KEY].state)
-                };
+            if (toFlush.length > 0) {
+                const beforeFlush = clone(
+                    activeChatMetadata?.[AETHERMOOR_METADATA_KEY]?.state || preFlushState
+                );
+                let flushedAny = false;
+
+                for (const item of toFlush) {
+                    try {
+                        const flushCase = item.kind === 'quest_delivery'
+                            ? {
+                                name: 'flush_pending_quest_delivery',
+                                kind: 'quest_delivery',
+                                questId: item.questId,
+                                deferNotifications: true
+                            }
+                            : {
+                                name: 'flush_pending_quest_event',
+                                kind: 'quest_event',
+                                event: item.event || 'found',
+                                questId: item.questId,
+                                questItemId: item.questItemId,
+                                deferNotifications: true
+                            };
+
+                        const output = await runStoredMechanic({
+                            cases: [flushCase]
+                        });
+
+                        assert(
+                            output?.ok === true &&
+                            output.results?.[0]?.ok !== false,
+                            output?.results?.[0]?.error ||
+                                'Pending quest completion failed'
+                        );
+                        flushedAny = true;
+                    } catch (error) {
+                        reportAethermoorError(
+                            error,
+                            'Deferred quest completion failed',
+                            `pending-complete:${item.id}`
+                        );
+                    }
+                }
+
+                if (flushedAny && activeChatMetadata?.[AETHERMOOR_METADATA_KEY]?.state) {
+                    deferredCompletionNotice = {
+                        before: beforeFlush,
+                        after: clone(activeChatMetadata[AETHERMOOR_METADATA_KEY].state)
+                    };
+                }
             }
         }
 
@@ -17350,11 +17543,6 @@ globalThis.aethermoorMechanicsInterceptor =
         const queuedMove = isSwipeOrRegen
             ? null
             : aethermoorUi.takeQueuedMove(activeChatMetadata);
-        const lastUserIndex = findLastUserMessage(chat);
-        const lastUserText =
-            typeof chat[lastUserIndex]?.mes === 'string'
-                ? chat[lastUserIndex].mes
-                : '';
 
         const preEnterMovement =
             !isSwipeOrRegen &&
@@ -17554,7 +17742,9 @@ globalThis.aethermoorMechanicsInterceptor =
             lastTurnSnapshotMatches(
                 preCheckStored?.lastTurnHandoff,
                 turnPosition,
-                lastUserIndex
+                lastUserIndex,
+                lastUserHash,
+                isSwipeOrRegen
             );
 
         let msqOfferedThisTurn = false;
@@ -17656,8 +17846,13 @@ globalThis.aethermoorMechanicsInterceptor =
                 }
             }
         }
+        const pending = getPendingAethermoorHandoffs(
+            turnPosition,
+            lastUserIndex,
+            lastUserHash,
+            isSwipeOrRegen
+        );
 
-        const pending = getPendingAethermoorHandoffs(turnPosition, lastUserIndex);
         const metadata = pending.metadata;
         const persistentEntries = clone(pending.entries);
 
@@ -18102,6 +18297,8 @@ globalThis.aethermoorMechanicsInterceptor =
             metadata,
             turnPosition,
             userIndex: lastUserIndex,
+            userHash: lastUserHash,
+            isSwipeOrRegen,
             persistentEntries: persistentForTurn,
             ids: keptEntries.map(entry => entry.id),
             pendingWorkReveals: keptEntries
@@ -18151,7 +18348,9 @@ async function consumeAethermoorHandoff(injected) {
                 lastTurnSnapshotMatches(
                     stored.lastTurnHandoff,
                     injected.turnPosition,
-                    injected.userIndex
+                    injected.userIndex,
+                    injected.userHash,
+                    injected.isSwipeOrRegen === true
                 )
                     ? stored.lastTurnHandoff.entries || []
                     : [];
@@ -18159,6 +18358,7 @@ async function consumeAethermoorHandoff(injected) {
             stored.lastTurnHandoff = {
                 turnPosition: injected.turnPosition,
                 userIndex: injected.userIndex,
+                userHash: injected.userHash ?? null,
                 entries: [
                     ...existingSnap,
                     ...clone(injected.persistentEntries).filter(
@@ -18172,7 +18372,9 @@ async function consumeAethermoorHandoff(injected) {
             !lastTurnSnapshotMatches(
                 stored.lastTurnHandoff,
                 injected.turnPosition,
-                injected.userIndex
+                injected.userIndex,
+                injected.userHash,
+                injected.isSwipeOrRegen === true
             )
         ) {
             delete stored.lastTurnHandoff;

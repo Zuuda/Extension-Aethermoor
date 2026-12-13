@@ -2351,6 +2351,14 @@ function evaluateAethermoorAchievements(
 
     if (caseResult?.itemUse?.qtik) stats.potionsUsed += 1;
     if (caseResult?.itemUse?.tansy) stats.potionsUsed += 1;
+    if (
+        (caseResult?.itemUse?.qtik?.effect === 'cleanse' &&
+            Number(caseResult.itemUse.qtik.stacksRemoved || 0) >= 3) ||
+        (caseResult?.itemUse?.tansy?.effect === 'cleanse' &&
+            Number(caseResult.itemUse.tansy.stacksRemoved || 0) >= 3)
+    ) {
+        stats.cleanBill = true;
+    }
     if (oneCase?.kind === 'consumable' && oneCase.action === 'use') {
         stats.potionsUsed += Number(caseResult?.quantity || 1);
     }
@@ -2378,15 +2386,53 @@ function evaluateAethermoorAchievements(
     if (trinketFeats.collateralSpill) stats.trinketCollateral = true;
     if (trinketFeats.crowdControl) stats.trinketCrowdControl = true;
 
+    const combatFeats = afterState.encounter?.combatFeats || {};
+    if (combatFeats.stampede) stats.stampede = true;
+    if (combatFeats.cleanSweep) stats.cleanSweep = true;
+    if (combatFeats.slipperyFloor) stats.slipperyFloor = true;
+    if (combatFeats.deadToRights) stats.deadToRights = true;
+
     const justClearedEncounter =
         afterState.encounter?.status === 'cleared' &&
         beforeState?.encounter?.status !== 'cleared';
+
+    const activeArchers = (afterState.crew.shadows?.active || [])
+        .filter(entry => entry?.type === 'archer')
+        .reduce((sum, entry) => sum + Number(entry.count || 0), 0);
+    if (
+        activeArchers >= 2 &&
+        (afterState.encounter?.status === 'active' || justClearedEncounter)
+    ) {
+        stats.shadowFiringSquad = true;
+    }
 
     if (justClearedEncounter) {
         const enc = afterState.encounter;
         stats.mobSilver += Number(caseResult?.rewards?.silver || 0);
         if (trinketFeats.bloodPrice) stats.trinketBloodPrice = true;
         if (trinketFeats.crackShell) stats.trinketCrackShell = true;
+        if (combatFeats.usedBodyguard === true && combatFeats.nonBodyguardQtik !== true) {
+            stats.holdTheLine = true;
+        }
+        if (combatFeats.fullSwarm) stats.fullSwarm = true;
+        if (Number(enc.turn || 0) === 1) stats.blitz = true;
+        if (
+            (enc.foes || []).some(foe => foe.role === 'boss' && foe.reinforcementsCalled === true) ||
+            (Array.isArray(enc.reinforcementLog) && enc.reinforcementLog.length > 0)
+        ) {
+            stats.bringYourFriends = true;
+        }
+        if (
+            Array.isArray(enc.shadowWarderSacrificeUsed) &&
+            enc.shadowWarderSacrificeUsed.length > 0
+        ) {
+            stats.shadowNotToday = true;
+        }
+        const activeShadowCount = (afterState.crew.shadows?.active || [])
+            .reduce((sum, entry) => sum + Number(entry?.count || 0), 0);
+        if (activeShadowCount >= 2 && Number(afterState.crew.weasels?.active || 0) === 0) {
+            stats.pureShadow = true;
+        }
 
         if (enc.crewTookDamage !== true) {
             stats.untouchable = true;
@@ -2420,6 +2466,38 @@ function evaluateAethermoorAchievements(
     }
 
     if (
+        oneCase?.kind === 'shadows' &&
+        oneCase.action === 'bind_imprints' &&
+        Array.isArray(caseResult?.bound)
+    ) {
+        if (
+            caseResult.bound.some(
+                entry =>
+                    entry &&
+                    entry.isNew === false &&
+                    Number(entry.shadowTier) > Number(entry.previousTier || 0)
+            )
+        ) {
+            stats.shadowUpgrade = true;
+        }
+    }
+    if (oneCase?.kind === 'shadows' && oneCase.action === 'replace') {
+        if (
+            Number(caseResult?.shadow?.shadowTier || 0) >
+            Number(caseResult?.previous?.shadowTier || 0)
+        ) {
+            stats.shadowUpgrade = true;
+        }
+    }
+
+    if (oneCase?.kind === 'world' && oneCase.action === 'swerve_onward') {
+        stats.offRoader = true;
+    }
+    if (caseResult?.zoneTransition?.flavor?.splinterVariant === true) {
+        stats.dejaVu = true;
+    }
+
+    if (
         (oneCase?.kind === 'travel' || oneCase?.kind === 'investigate_sign') &&
         caseResult?.created
     ) {
@@ -2438,6 +2516,11 @@ function evaluateAethermoorAchievements(
     if (recordedCaches > stats.caches) {
         stats.caches = recordedCaches;
     }
+
+    stats.trailSigns = Math.max(
+        Number(stats.trailSigns || 0),
+        Object.keys(afterState.trailSignSteps || {}).length
+    );
 
     if (oneCase?.kind === 'instance' && caseResult?.created) {
         if (oneCase.action === 'open_chest') stats.chests += 1;
@@ -2466,9 +2549,52 @@ function evaluateAethermoorAchievements(
     if (oneCase?.kind === 'vendor' && oneCase.action === 'commit') {
         stats.shopSilver += Number(caseResult?.receipt?.proceeds || 0);
     }
+    if (oneCase?.kind === 'vendor' && oneCase.action === 'reforge' && caseResult?.created) {
+        stats.freshEdge = true;
+    }
     if (oneCase?.kind === 'herbalist' && oneCase.action === 'commit') {
         stats.shopSilver += Number(caseResult?.receipt?.proceeds || 0);
     }
+    if (
+        oneCase?.kind === 'inn' &&
+        oneCase.action === 'commit' &&
+        caseResult?.restRecovery?.roomId === 'luxurious_room'
+    ) {
+        stats.highRoller = true;
+    }
+
+    const shopSettlement = beforeState
+        ? currentZoneSettlement(beforeState) ||
+          (beforeState.world?.zones?.[beforeState.zone]
+              ? savedPrimarySettlement(beforeState, beforeState.zone)
+              : null)
+        : null;
+    const shopDiscount = settlementRepDiscount(beforeState, shopSettlement);
+    if (
+        (oneCase?.kind === 'vendor' &&
+            oneCase.action === 'commit' &&
+            (caseResult?.receipt?.bought?.length || 0) > 0 &&
+            shopDiscount.smithPct > 0) ||
+        (oneCase?.kind === 'vendor' &&
+            oneCase.action === 'reforge' &&
+            caseResult?.created &&
+            shopDiscount.smithPct > 0) ||
+        (oneCase?.kind === 'herbalist' &&
+            oneCase.action === 'commit' &&
+            (caseResult?.receipt?.choices || []).some(c => c.side === 'buy') &&
+            shopDiscount.herbalistPct > 0) ||
+        (oneCase?.kind === 'inn' &&
+            oneCase.action === 'commit' &&
+            caseResult?.created &&
+            shopDiscount.innFlatOff > 0 &&
+            (caseResult?.receipt?.choices || []).reduce(
+                (sum, c) => sum + Number(c.unitPrice || 0) * Number(c.quantity || 0),
+                0
+            ) >= 3)
+    ) {
+        stats.friendsHighPlaces = true;
+    }
+
     if (
         oneCase?.kind === 'trade' &&
         ['settle', 'settle_all'].includes(oneCase.action)
@@ -2482,24 +2608,29 @@ function evaluateAethermoorAchievements(
         for (const entry of settled) {
             if (entry.status !== 'sold') continue;
             stats.tradeSilver += Number(entry.silverGained || 0);
+            if (entry.marketResult === 'bidding_war') {
+                stats.biddingWar = true;
+            }
             if (entry.marketResult === 'whale_collector_buyout') {
                 stats.whaleBuyout = true;
             }
+        }
+        if (
+            oneCase.action === 'settle_all' &&
+            settled.length >= 3 &&
+            settled.every(entry => entry.status === 'sold')
+        ) {
+            stats.fullHouse = true;
         }
     }
 
     // 2. Inspect current state snapshots
     const completedQuests = ensureQuestJournal(afterState).completed || [];
     const completedRanks = new Set(completedQuests.map(q => q?.rank));
-    const completedLocalContracts = completedQuests.filter(
-        q => q?.contractType === 'local' || q?.rank === 'F'
-    ).length;
     const completedSiteContracts = completedQuests.filter(
         q => q?.contractType === 'site' || q?.rank === 'D'
     ).length;
-    const completedMsqClimaxes = completedQuests.filter(
-        q => (q?.isMsq === true && (q.msq?.isClimax === true || q.msq?.phase === 'finale')) || q?.rank === 'B'
-    ).length;
+    const completedInTown = completedQuests.some(q => q?.inTown === true);
     const investigatedRumors = Object.values(afterState.leads || {}).filter(
         lead => lead?.kind === 'rumor' && lead.status === 'investigated' && lead.testOnly !== true
     ).length;
@@ -2507,7 +2638,8 @@ function evaluateAethermoorAchievements(
     const exhaustedInstances = allInstances.filter(i => i?.status === 'exhausted').length;
     const hiddenInstances = allInstances.filter(i => i?.kind === 'hidden').length;
     const completedRegionMaps = Object.values(afterState.world?.zones || {}).filter(zoneRec => {
-        const mapNodes = Object.values(zoneRec?.regionMap?.nodes || {});
+        const mapNodes = Object.values(zoneRec?.regionMap?.nodes || {})
+            .filter(node => node?.kind !== 'border');
         return mapNodes.length > 0 && mapNodes.every(node => node.explored === true);
     }).length;
 
@@ -2525,6 +2657,13 @@ function evaluateAethermoorAchievements(
     const all13Filled =
         tansyWorn.length === TANSY_SLOTS.length &&
         qtikWorn.length === QTIK_SLOTS.length;
+    const rarityRank = item => ({
+        common: 1,
+        uncommon: 2,
+        rare: 3,
+        epic: 4,
+        legendary: 5
+    }[String(item?.rarity || 'common').toLowerCase()] || 1);
     const wornRarities = new Set(
         allWorn.map(item => String(item.rarity || 'Common').toLowerCase())
     );
@@ -2536,12 +2675,14 @@ function evaluateAethermoorAchievements(
             stats.equippedTrinketIds.push(worn.trinket.id);
         }
     }
-    const hasEpicTrinket = [wornTansyTrinket, wornQtikTrinket].some(item =>
-        item && ['epic', 'legendary'].includes(String(item.rarity || '').toLowerCase())
+
+    const shadowDeckRoles = new Set(
+        (afterState.crew.shadows?.deck || [])
+            .map(entry => entry?.type)
+            .filter(Boolean)
     );
 
     const checks = {
-
         first_blood: stats.kills >= 1,
         kills_10: stats.kills >= 10,
         kills_50: stats.kills >= 50,
@@ -2549,9 +2690,21 @@ function evaluateAethermoorAchievements(
         elite_1: stats.elites >= 1,
         elite_5: stats.elites >= 5,
         sovereign_down: stats.bosses >= 1,
+        boss_3: stats.bosses >= 3,
+        boss_5: stats.bosses >= 5,
         untouchable: Boolean(stats.untouchable),
         punching_up: stats.maxPunchUp >= 5,
         severe_disparity: stats.maxPunchUp >= 10,
+        bring_your_friends: Boolean(stats.bringYourFriends),
+        hold_the_line: Boolean(stats.holdTheLine),
+        full_swarm: Boolean(stats.fullSwarm),
+        stampede: Boolean(stats.stampede),
+        clean_sweep: Boolean(stats.cleanSweep),
+        slippery_floor: Boolean(stats.slipperyFloor),
+        dead_to_rights: Boolean(stats.deadToRights),
+        blitz: Boolean(stats.blitz),
+        clean_bill: Boolean(stats.cleanBill),
+        pure_shadow: Boolean(stats.pureShadow),
         by_a_hair: Boolean(stats.byAHair),
         dry_powder: Boolean(stats.dryPowder),
         no_one_left_behind: Boolean(stats.noOneLeftBehind),
@@ -2562,6 +2715,16 @@ function evaluateAethermoorAchievements(
         zone_2: stats.maxZoneReached >= 2,
         zone_5: stats.maxZoneReached >= 5,
         zone_10: stats.maxZoneReached >= 10,
+        off_roader:
+            Boolean(stats.offRoader) ||
+            Object.values(afterState.world?.zones || {}).some(z =>
+                (z?.onwardOptions || []).some(o => o?.swerved === true)
+            ),
+        deja_vu:
+            Boolean(stats.dejaVu) ||
+            Object.values(afterState.world?.zones || {}).some(
+                z => z?.visited === true && z?.flavor?.splinterVariant === true
+            ),
         cache_1: stats.caches >= 1,
         cache_10: stats.caches >= 10,
         cache_50: stats.caches >= 50,
@@ -2579,14 +2742,16 @@ function evaluateAethermoorAchievements(
         cartographer_1: completedRegionMaps >= 1,
         cartographer_3: completedRegionMaps >= 3,
         cartographer_5: completedRegionMaps >= 5,
+        trail_sign_1: stats.trailSigns >= 1,
+        trail_sign_10: stats.trailSigns >= 10,
+        trail_sign_25: stats.trailSigns >= 25,
         rumor_1: investigatedRumors >= 1,
         rumor_10: investigatedRumors >= 10,
         rumor_50: investigatedRumors >= 50,
         rumor_100: investigatedRumors >= 100,
-        humble_start: completedLocalContracts >= 1,
         rank_d: completedSiteContracts >= 1,
         rank_c: completedSiteContracts >= 3 || completedRanks.has('C'),
-        rank_b: completedMsqClimaxes >= 1,
+        local_fixer: completedInTown,
         quest_1: completedQuests.length >= 1,
         quest_5: completedQuests.length >= 5,
         quest_20: completedQuests.length >= 20,
@@ -2599,11 +2764,17 @@ function evaluateAethermoorAchievements(
         full_kit_tansy: tansyWorn.length === TANSY_SLOTS.length,
         full_kit_qtik: qtikWorn.length === QTIK_SLOTS.length,
         full_kit_crew: all13Filled,
-        all_common_gear: all13Filled && allWorn.every(i => String(i.rarity || 'Common').toLowerCase() === 'common'),
-        all_uncommon_gear: all13Filled && allWorn.every(i => String(i.rarity || '').toLowerCase() === 'uncommon'),
+        all_uncommon_gear: all13Filled && allWorn.every(i => rarityRank(i) >= 2),
+        all_rare_gear: all13Filled && allWorn.every(i => rarityRank(i) >= 3),
+        all_epic_gear: all13Filled && allWorn.every(i => rarityRank(i) >= 4),
+        fresh_edge: Boolean(stats.freshEdge),
+        high_roller: Boolean(stats.highRoller),
+        friends_high_places: Boolean(stats.friendsHighPlaces),
         field_medicine: stats.potionsUsed >= 1,
         curio_broker: stats.curiosSold >= 5,
+        bidding_frenzy: Boolean(stats.biddingWar),
         whale_bait: Boolean(stats.whaleBuyout),
+        full_house: Boolean(stats.fullHouse),
         mob_silver_100: stats.mobSilver >= 100,
         mob_silver_500: stats.mobSilver >= 500,
         mob_silver_1000: stats.mobSilver >= 1000,
@@ -2613,11 +2784,15 @@ function evaluateAethermoorAchievements(
         trade_silver_100: stats.tradeSilver >= 100,
         trade_silver_500: stats.tradeSilver >= 500,
         trade_silver_1000: stats.tradeSilver >= 1000,
+        shadow_first: shadowDeckRoles.size >= 1,
+        shadow_choir: shadowDeckRoles.size >= 4,
+        shadow_upgrade: Boolean(stats.shadowUpgrade),
+        shadow_firing_squad: Boolean(stats.shadowFiringSquad),
+        shadow_not_today: Boolean(stats.shadowNotToday),
         trinket_first: stats.equippedTrinketIds.length >= 1,
         trinket_pair: Boolean(wornTansyTrinket && wornQtikTrinket),
         trinket_collector: stats.equippedTrinketIds.length >= 4,
         trinket_reliquary: stats.equippedTrinketIds.length >= 7,
-        trinket_epic: hasEpicTrinket,
         trinket_stop_hitting: Boolean(stats.trinketReactiveKill),
         trinket_no_dent: Boolean(stats.trinketNoDent),
         trinket_flash_freeze: Boolean(stats.trinketFlashFreeze),
@@ -3878,6 +4053,12 @@ function resolveTurn({ state, actions, rolls }) {
         : (encounter.used.stun ? 1 : 0);
     encounter.hexStacks ||= {};
     encounter.trinketFeats ||= {};
+    encounter.combatFeats ||= {};
+    if (fleeing || actions.qtik !== 'bodyguard') {
+        encounter.combatFeats.nonBodyguardQtik = true;
+    } else {
+        encounter.combatFeats.usedBodyguard = true;
+    }
     encounter.exposed = Number(encounter.exposed || 0);
     let eliteBossFoes = live(s).filter(foe => ['elite', 'boss'].includes(foe.role));
 
@@ -3987,7 +4168,11 @@ function resolveTurn({ state, actions, rolls }) {
     if (actions.tansy === 'surge') {
         assert(!encounter.used.surge, 'Surge has already been used this fight');
         encounter.used.surge = true;
-        c.weasels.active = maxWeasels - shadowMechanics(c).slots;
+        const looseCapacity = Math.max(0, maxWeasels - shadowMechanics(c).slots);
+        if (looseCapacity - Number(c.weasels.active || 0) >= 3) {
+            encounter.combatFeats.fullSwarm = true;
+        }
+        c.weasels.active = looseCapacity;
     }
 
     const logs = [];
@@ -4042,6 +4227,8 @@ function resolveTurn({ state, actions, rolls }) {
         weaselsDestroyed += destroyed;
         if (destroyed > 0) effects.push(`${cause} destroyed 1 melee weasel`);
     }
+
+    let enemyMissesThisTurn = 0;
 
     for (
         let ex = 0;
@@ -4125,6 +4312,9 @@ function resolveTurn({ state, actions, rolls }) {
 
         if (isAoE && !fleeing) {
             const stompTargets = [...live(s)].sort((a, b) => s.encounter.foes.indexOf(a) - s.encounter.foes.indexOf(b));
+            if (actions.qtik === 'frost_stomp' && overrunActive && stompTargets.length >= 4) {
+                encounter.combatFeats.stampede = true;
+            }
             // Frost Stomp = 50%, Overrun = 60%, Both together = 75%.
             const aoeFactor = actions.qtik === 'frost_stomp' && overrunActive ? 0.75 : overrunActive ? 0.6 : 0.5;
             let totalAttempted = 0;
@@ -4193,6 +4383,10 @@ function resolveTurn({ state, actions, rolls }) {
             damage = physicalDamage + fireDamage + exposedBonus;
             assert(Number.isFinite(damage), 'Player damage is not finite');
             hits = dealDamage(s, target, damage, kills);
+        }
+
+        if (exposedBonus > 0 && hits.some(hit => hit.hp === 0)) {
+            encounter.combatFeats.deadToRights = true;
         }
 
         // Tansy's Keystone Trinket fires once per turn on Exchange 1 (zero-RNG).
@@ -4294,7 +4488,12 @@ function resolveTurn({ state, actions, rolls }) {
         let shadowWarderSavedTansy = false;
         let bodyguardFullInterceptUsed = false;
 
+        if (enemyMiss) {
+            enemyMissesThisTurn += 1;
+        }
+
         if (!enemyMiss) {
+            let frostStompInterrupts = 0;
             const castingBuffer = live(s).find(
                 foe => foe.role === 'buffer' && foe.id !== stunnedFoeId && !specialistInterrupted && !visorDisrupts(foe, e, ex)
             );
@@ -4351,6 +4550,7 @@ function resolveTurn({ state, actions, rolls }) {
                     continue;
                 }
                 if (specialistInterrupted && isSpecialist) {
+                    frostStompInterrupts += 1;
                     effects.push(`${foe.id} was interrupted by Frost Stomp`);
                     continue;
                 }
@@ -4406,6 +4606,10 @@ function resolveTurn({ state, actions, rolls }) {
                     encounter.hexStacks[foe.id] = Number(encounter.hexStacks[foe.id] || 0) + stacks;
                     effects.push(`${foe.id} added ${stacks} hex stack(s)`);
                 }
+            }
+
+            if (frostStompInterrupts >= 3) {
+                encounter.combatFeats.cleanSweep = true;
             }
 
             if (frontliners.length > 0) {
@@ -4562,6 +4766,10 @@ function resolveTurn({ state, actions, rolls }) {
             qtikHp: c.qtik.hp, tansyHp: c.tansy.hp,
             livingFoes: live(s).map(foe => ({ id: foe.id, hp: foe.hp }))
         });
+    }
+
+    if (enemyMissesThisTurn >= 3) {
+        encounter.combatFeats.slipperyFloor = true;
     }
 
     // Swarm Momentum replenishes missing loose weasels after a full 3-exchange turn.
@@ -11930,7 +12138,8 @@ function resolveZoneSpine(test) {
 }
 
 function zoneExplorationProgress(state, zone = state.zone) {
-    const mapNodes = Object.values(state.world?.zones?.[zone]?.regionMap?.nodes || {});
+    const mapNodes = Object.values(state.world?.zones?.[zone]?.regionMap?.nodes || {})
+        .filter(node => node?.kind !== 'border');
     const totalNodes = mapNodes.length;
     const exploredNodes = mapNodes.filter(node => node.explored === true).length;
     const mapRatio = totalNodes > 0 ? exploredNodes / totalNodes : 0;

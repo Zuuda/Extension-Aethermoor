@@ -3655,14 +3655,20 @@ export function createAethermoorUi(api) {
     }
 
     function appendVictoryReceipt(host, receipt) {
+        const hasQuestDrop =
+            receipt.packDrop?.result === 'system_quest_drop' ||
+            receipt.packDrop?.result === 'diegetic_quest_breadcrumb';
         const lines = [
             `+${receipt.xp} XP · +${receipt.silver}s`,
             ...(receipt.loot || []).map(item =>
                 `Loot: ${item.name || 'Unnamed item'}`
             ),
-            ...(receipt.packDrop?.result ===
-                'diegetic_quest_breadcrumb'
-                ? ['A quest breadcrumb was found.']
+            ...(hasQuestDrop
+                ? [
+                    receipt.packDrop?.quest?.title
+                        ? `Contract dropped: ${receipt.packDrop.quest.title}`
+                        : 'A new contract was found.'
+                ]
                 : []),
             ...(receipt.levelUps || []).map(change =>
                 `Reached level ${change.level}.`
@@ -3676,11 +3682,7 @@ export function createAethermoorUi(api) {
                 : [])
         ];
 
-        if (
-            !receipt.loot?.length &&
-            receipt.packDrop?.result !==
-                'diegetic_quest_breadcrumb'
-        ) {
+        if (!receipt.loot?.length && !hasQuestDrop) {
             lines.push('No additional item dropped.');
         }
 
@@ -4333,7 +4335,7 @@ export function createAethermoorUi(api) {
                 const isExhaustedQuestInstance = exhaustedInstance && isQuestSite;
                 const isSettlement = node.kind === 'settlement';
                 const isBorder = node.kind === 'border';
-                const path = !isCurrent && !movementBlocked && currentRegionNode
+                const path = !isCurrent && !movementBlocked && !state.currentJourney && currentRegionNode
                     ? findRegionPath(regionMap, currentRegionNode.id, node.id)
                     : null;
                 const canMoveHere = Boolean(path);
@@ -4430,12 +4432,13 @@ export function createAethermoorUi(api) {
                 );
                 svg.appendChild(group);
             }
-
             const mapSection = makeAethermoorSection(
                 `REGIONAL MAP · ${zoneDisplayName(state, state.zone)} (${exploredCount}/${allNodes.length})`,
-                currentRegionNode
-                    ? `Current location: ${regionNodeDisplayLabel(state, regionMap, currentRegionNode.id)}`
-                    : 'Return to a regional road to use fast-retrace movement.',
+                state.currentJourney
+                    ? `On the road toward ${state.currentJourney.destinationLabel} (${state.currentJourney.completedSegments}/${state.currentJourney.totalSegments} segments).`
+                    : currentRegionNode
+                        ? `Current location: ${regionNodeDisplayLabel(state, regionMap, currentRegionNode.id)}`
+                        : 'Return to a regional road to use fast-retrace movement.',
                 'world'
             );
 
@@ -4585,6 +4588,23 @@ export function createAethermoorUi(api) {
 
             continueButton.disabled = movementBlocked;
             journeyRow.appendChild(continueButton);
+
+            if (
+                journey.completedSegments > 0 &&
+                journey.originId &&
+                journey.originId !== journey.destinationId
+            ) {
+                const originLabel = regionMap?.nodes?.[journey.originId]
+                    ? regionNodeDisplayLabel(state, regionMap, journey.originId)
+                    : (state.places?.[journey.originId]?.label || 'previous stop');
+                const turnBackButton = makeAethermoorAction(
+                    `Turn back to ${originLabel}`,
+                    'world',
+                    () => copyAethermoorCommand(destinationCommand(journey.originId))
+                );
+                turnBackButton.disabled = movementBlocked;
+                journeyRow.appendChild(turnBackButton);
+            }
 
             if (state.trailSign && !movementBlocked) {
                 const investigateButton = makeAethermoorAction(
@@ -6162,6 +6182,63 @@ export function createAethermoorUi(api) {
             }
         };
 
+        const formatCombatRoundLog = (result, headerLine, { includeRewardLine = true } = {}) => {
+            const resultFoes = result.summary?.encounter?.foes || [];
+            const foeLabel = id => {
+                const index = resultFoes.findIndex(foe => foe.id === id);
+                return index >= 0 ? combatFoeLabel(resultFoes[index], index) : id;
+            };
+            const foeReplacements = resultFoes
+                .map((foe, index) => [foe.id, combatFoeLabel(foe, index)])
+                .sort((a, b) => b[0].length - a[0].length);
+            const cleanLogLine = text => {
+                let cleaned = String(text ?? '');
+                for (const [id, label] of foeReplacements) {
+                    if (id && cleaned.includes(id)) cleaned = cleaned.replaceAll(id, label);
+                }
+                return cleaned;
+            };
+
+            return [
+                headerLine,
+                ...(result.exchanges || []).map(exchange => {
+                    const hits = (exchange.hits || [])
+                        .filter(hit => hit.damage > 0)
+                        .map(hit => `${foeLabel(hit.id)} −${hit.damage} HP (${hit.hp} left)`);
+                    const rollTag = `[P:${exchange.playerRoll}${exchange.enemyRoll != null ? `/E:${exchange.enemyRoll}` : ''}]`;
+                    const missNote = exchange.enemyMiss
+                        ? (exchange.enemyRoll === 1 ? '  Enemy attack missed (rolled 1).' : '  Enemy attack missed (Ice Patch).')
+                        : null;
+                    const rawEffects = (exchange.effects || []).map(cleanLogLine);
+                    const hasIndividualInterrupts = rawEffects.some(line => line.includes('was interrupted by Frost Stomp'));
+                    const cleanedEffects = rawEffects.filter(line =>
+                        !(hasIndividualInterrupts && line === 'Frost Stomp interrupted ordinary specialists for Ex1')
+                    );
+                    const tansyDamageAlreadyStated = exchange.backlineDamage > 0 && cleanedEffects.some(line =>
+                        line.includes(`dealt ${exchange.backlineDamage} damage to Tansy`) ||
+                        line.includes(`dealt ${exchange.backlineDamage} splash to Tansy`) ||
+                        line.includes(`, ${exchange.backlineDamage} to Tansy)`)
+                    );
+
+                    return [
+                        `Exchange ${exchange.exchange} ${rollTag}: ${hits.join('; ') || 'No damage dealt'}`,
+                        ...(exchange.frontlineDamage > 0 ? [`  Q'tik took ${exchange.frontlineDamage} damage.`] : []),
+                        ...(exchange.backlineDamage > 0 && !tansyDamageAlreadyStated ? [`  Tansy took ${exchange.backlineDamage} damage.`] : []),
+                        ...(missNote ? [missNote] : []),
+                        ...cleanedEffects.map(effect => `  ${effect}`)
+                    ].join('\n');
+                }),
+                ...(result.turnEffects || []).map(cleanLogLine),
+                '',
+                `Remaining: ${resultFoes.filter(f => f.hp > 0).map(f => `${foeLabel(f.id)} ${f.hp}/${f.maxHp} HP`).join('; ') || 'none'}`,
+                `Q'tik: ${result.summary.qtikHp}/${result.summary.qtikMaxHp} HP`,
+                `Tansy: ${result.summary.tansyHp}/${result.summary.tansyMaxHp} HP`,
+                ...(includeRewardLine
+                    ? [result.rewards?.applied ? `Rewards: +${result.rewards.xp} XP, +${result.rewards.silver} silver` : 'No victory rewards yet.']
+                    : [])
+            ].join('\n');
+        };
+
         const attemptFlee = async button => {
             if (aethermoorCombatBusy) return;
             aethermoorCombatBusy = true;
@@ -6179,6 +6256,13 @@ export function createAethermoorUi(api) {
                     );
                     openAethermoorTab('world');
                 } else {
+                    const fleeHeader = result.flee
+                        ? `Turn ${result.turn} · Flee Failed (1d6=${result.flee.roll} + LUK ${result.flee.lukBonus} = ${result.flee.total} vs ${result.flee.threshold})`
+                        : `Turn ${result.turn} · Flee Failed`;
+                    appendCombatLogRound(
+                        result.summary?.encounter?.id,
+                        formatCombatRoundLog(result, fleeHeader, { includeRewardLine: false })
+                    );
                     await refreshCombatViews();
                 }
             } catch (error) {
@@ -6371,60 +6455,11 @@ export function createAethermoorUi(api) {
                 const result = await runStoredMechanic({ actions: actionsInput });
                 assert(result?.ok === true, result?.error || 'Combat turn failed');
 
-                const resultFoes = result.summary?.encounter?.foes || [];
-                const foeLabel = id => {
-                    const index = resultFoes.findIndex(foe => foe.id === id);
-                    return index >= 0 ? combatFoeLabel(resultFoes[index], index) : id;
-                };
-                const foeReplacements = resultFoes
-                    .map((foe, index) => [foe.id, combatFoeLabel(foe, index)])
-                    .sort((a, b) => b[0].length - a[0].length);
-                const cleanLogLine = text => {
-                    let cleaned = String(text ?? '');
-                    for (const [id, label] of foeReplacements) {
-                        if (id && cleaned.includes(id)) cleaned = cleaned.replaceAll(id, label);
-                    }
-                    return cleaned;
-                };
-
-                const roundLog = [
-                    `Turn ${result.turn} · ${actionsInput.qtik ? combatActionLabel('qtik', actionsInput.qtik) : "Q'tik Down"} / ${actionsInput.tansy ? combatActionLabel('tansy', actionsInput.tansy) : 'Tansy Down'}`,
-                    ...(result.exchanges || []).map(exchange => {
-                        const hits = (exchange.hits || [])
-                            .filter(hit => hit.damage > 0)
-                            .map(hit => `${foeLabel(hit.id)} −${hit.damage} HP (${hit.hp} left)`);
-                        const rollTag = `[P:${exchange.playerRoll}${exchange.enemyRoll != null ? `/E:${exchange.enemyRoll}` : ''}]`;
-                        const missNote = exchange.enemyMiss
-                            ? (exchange.enemyRoll === 1 ? '  Enemy attack missed (rolled 1).' : '  Enemy attack missed (Ice Patch).')
-                            : null;
-                        const rawEffects = (exchange.effects || []).map(cleanLogLine);
-                        const hasIndividualInterrupts = rawEffects.some(line => line.includes('was interrupted by Frost Stomp'));
-                        const cleanedEffects = rawEffects.filter(line =>
-                            !(hasIndividualInterrupts && line === 'Frost Stomp interrupted ordinary specialists for Ex1')
-                        );
-                        const tansyDamageAlreadyStated = exchange.backlineDamage > 0 && cleanedEffects.some(line =>
-                            line.includes(`dealt ${exchange.backlineDamage} damage to Tansy`) ||
-                            line.includes(`dealt ${exchange.backlineDamage} splash to Tansy`) ||
-                            line.includes(`, ${exchange.backlineDamage} to Tansy)`)
-                        );
-
-                        return [
-                            `Exchange ${exchange.exchange} ${rollTag}: ${hits.join('; ') || 'No damage dealt'}`,
-                            ...(exchange.frontlineDamage > 0 ? [`  Q'tik took ${exchange.frontlineDamage} damage.`] : []),
-                            ...(exchange.backlineDamage > 0 && !tansyDamageAlreadyStated ? [`  Tansy took ${exchange.backlineDamage} damage.`] : []),
-                            ...(missNote ? [missNote] : []),
-                            ...cleanedEffects.map(effect => `  ${effect}`)
-                        ].join('\n');
-                    }),
-                    ...(result.turnEffects || []).map(cleanLogLine),
-                    '',
-                    `Remaining: ${resultFoes.filter(f => f.hp > 0).map(f => `${foeLabel(f.id)} ${f.hp}/${f.maxHp} HP`).join('; ') || 'none'}`,
-                    `Q'tik: ${result.summary.qtikHp}/${result.summary.qtikMaxHp} HP`,
-                    `Tansy: ${result.summary.tansyHp}/${result.summary.tansyMaxHp} HP`,
-                    result.rewards?.applied ? `Rewards: +${result.rewards.xp} XP, +${result.rewards.silver} silver` : 'No victory rewards yet.'
-                ].join('\n');
+                const roundHeader = `Turn ${result.turn} · ${actionsInput.qtik ? combatActionLabel('qtik', actionsInput.qtik) : "Q'tik Down"} / ${actionsInput.tansy ? combatActionLabel('tansy', actionsInput.tansy) : 'Tansy Down'}`;
+                const roundLog = formatCombatRoundLog(result, roundHeader);
 
                 appendCombatLogRound(result.summary?.encounter?.id, roundLog);
+
                 resultBox.textContent = getCombatLogText(result.summary?.encounter?.id);
                 resultBox.scrollTop = 0;
 

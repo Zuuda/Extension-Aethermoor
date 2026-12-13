@@ -115,7 +115,7 @@ export function createAethermoorUi(api) {
         aethermoorContractNotificationBusy = false;
         document.getElementById('aethermoor_contract_popup')?.remove();
         document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
-        document.getElementById('aethermoor_chest_popup')?.remove();
+        document.getElementById('aethermoor_loot_popup')?.remove();
     }
 
     function scheduleAethermoorContractNotifications(before, after, metadata) {
@@ -128,8 +128,50 @@ export function createAethermoorUi(api) {
         const oldAccepted = new Map(
             oldJournal.accepted.map(quest => [quest.id, quest])
         );
+        const oldCompleted = new Set(
+            oldJournal.completed.map(quest => quest.id)
+        );
 
         const notices = [];
+
+        const justClearedCombat =
+            after?.encounter?.status === 'cleared' &&
+            before?.encounter?.status !== 'cleared';
+        const victoryReceipt = justClearedCombat
+            ? after.encounter?.victoryReceipt
+            : null;
+        if (
+            victoryReceipt &&
+            victoryReceipt.encounterId === after.encounter.id &&
+            Array.isArray(victoryReceipt.loot) &&
+            victoryReceipt.loot.length > 0
+        ) {
+            notices.push({
+                type: 'loot',
+                heading: 'System Log // Combat Loot',
+                rightText: 'Victory',
+                accent: '#4da6ff',
+                items: clone(victoryReceipt.loot),
+                xp: Number(victoryReceipt.xp || 0),
+                silver: Number(victoryReceipt.silver || 0)
+            });
+        }
+
+        for (const quest of newJournal.completed) {
+            if (!oldCompleted.has(quest.id) && quest.salvage?.name) {
+                notices.push({
+                    type: 'loot',
+                    heading: quest.isMsq === true
+                        ? 'System Log // Main Story Salvage'
+                        : 'System Log // Contract Salvage',
+                    rightText: quest.title || 'Contract',
+                    accent: quest.isMsq === true ? '#c084fc' : '#d99b26',
+                    items: [clone(quest.salvage)],
+                    xp: Number(quest.payout?.xp || 0),
+                    silver: Number(quest.payout?.silver || 0)
+                });
+            }
+        }
 
         for (const quest of newJournal.offered) {
             if (!oldOffers.has(quest.id)) {
@@ -209,7 +251,12 @@ export function createAethermoorUi(api) {
         }
 
         try {
-            if (notice.type === 'offered') {
+            if (notice.type === 'loot') {
+                showAethermoorLootPopup({
+                    ...notice,
+                    fromQueue: true
+                });
+            } else if (notice.type === 'offered') {
                 await showAethermoorContractOffer(
                     notice.questId,
                     notice.metadata,
@@ -242,6 +289,7 @@ export function createAethermoorUi(api) {
     function finishAethermoorContractNotification() {
         document.getElementById('aethermoor_contract_popup')?.remove();
         document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
+        document.getElementById('aethermoor_loot_popup')?.remove();
         aethermoorContractNotificationBusy = false;
         void showNextAethermoorContractNotification();
     }
@@ -741,20 +789,46 @@ export function createAethermoorUi(api) {
         close.focus();
     }
 
-    function showAethermoorChestPopup({ roomLabel, siteLabel, loot, bonusTrinket = null }) {
+    function showAethermoorLootPopup({
+        heading = 'System Log // Acquired Items',
+        rightText = '',
+        accent = '#4da6ff',
+        items = [],
+        loot = null,
+        bonusTrinket = null,
+        xp = 0,
+        silver = 0,
+        fromQueue = false
+    }) {
         addAethermoorPanelStyles();
-        document.getElementById('aethermoor_chest_popup')?.remove();
+        document.getElementById('aethermoor_loot_popup')?.remove();
 
         const rows = [];
-        const addGearRow = (item, heading = null) => {
+        let hasGear = false;
+
+        const addGearRow = (item, labelPrefix = null) => {
             if (!item) return;
+            hasGear = true;
             const rarityKey = String(item.rarity || 'common').toLowerCase();
             const color = item.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#d0d7de';
+            const slot = gearSlotLabel(item);
             const bonusText = formatSalvageBonuses(item);
+            const pawn = Number.isInteger(item.sellValue) ? ` · Pawn ${item.sellValue}s` : '';
+
             rows.push(el('div', { style: { marginTop: '6px' } },
-                heading ? el('span', { style: { color: '#9caab8' }, text: `${heading}: ` }) : null,
+                labelPrefix ? el('span', { style: { color: '#9caab8' }, text: `${labelPrefix}: ` }) : null,
                 el('b', { style: { color }, text: formatGearLabel(item) }),
-                bonusText ? el('span', { style: { color: '#4ade80' }, text: ` — ${bonusText}` }) : null,
+                slot ? el('span', { style: { color: '#6e7f91' }, text: ` [${slot}]` }) : null,
+                item.classRestricted
+                    ? el('div', {
+                        style: { color: '#f87171', marginTop: '1px' },
+                        text: `✕ Class Restricted (Trade/Pawn Fodder)${pawn}`
+                    })
+                    : bonusText
+                        ? el('div', { style: { color: '#4ade80', marginTop: '1px' }, text: `${bonusText}${pawn}` })
+                        : pawn
+                            ? el('div', { style: { color: '#9caab8', marginTop: '1px' }, text: pawn.slice(3) })
+                            : null,
                 item.trinket?.name
                     ? el('div', {
                         style: { color: '#ffd166', marginTop: '2px' },
@@ -764,11 +838,26 @@ export function createAethermoorUi(api) {
             ));
         };
 
-        const silverTotal = Number(loot?.silver || 0) + Number(loot?.bossHaul?.silver || 0);
-        if (silverTotal > 0) {
-            rows.push(el('div', { style: { marginTop: '6px' } },
-                el('b', { style: { color: '#ffd166' }, text: `+${silverTotal} silver` })
-            ));
+        const silverTotal =
+            Number(silver || 0) +
+            Number(loot?.silver || 0) +
+            Number(loot?.bossHaul?.silver || 0);
+        if (Number(xp || 0) > 0 || silverTotal > 0) {
+            const summaryNodes = [];
+            if (Number(xp || 0) > 0) {
+                summaryNodes.push(el('b', { style: { color: '#4ade80' }, text: `+${xp} XP` }));
+            }
+            if (Number(xp || 0) > 0 && silverTotal > 0) {
+                summaryNodes.push(' | ');
+            }
+            if (silverTotal > 0) {
+                summaryNodes.push(el('b', { style: { color: '#ffd166' }, text: `+${silverTotal} silver` }));
+            }
+            rows.push(el('div', { style: { marginTop: '4px' } }, ...summaryNodes));
+        }
+
+        for (const item of items || []) {
+            addGearRow(item, item?.trinket?.name ? 'Keystone Trinket' : null);
         }
 
         if (loot?.kind === 'consumable' || loot?.consumable || loot?.potion) {
@@ -781,7 +870,7 @@ export function createAethermoorUi(api) {
                 el('b', { style: { color: '#4ade80' }, text: `${label} ×${qty}` })
             ));
         } else if (loot?.item) {
-            addGearRow(loot.item, 'Gear');
+            addGearRow(loot.item, loot.item.trinket?.name ? 'Keystone Trinket' : 'Gear');
         }
 
         if (loot?.curio) {
@@ -801,21 +890,28 @@ export function createAethermoorUi(api) {
         }
 
         if (rows.length === 0) {
-            rows.push(el('div', { style: { marginTop: '6px' }, text: 'Chest opened and saved to inventory.' }));
+            rows.push(el('div', { style: { marginTop: '6px' }, text: 'Loot saved to inventory.' }));
         }
 
-        const hasGear = Boolean(loot?.item || extraTrinket);
+        const closePopup = () => {
+            if (fromQueue) {
+                finishAethermoorContractNotification();
+            } else {
+                popup.remove();
+            }
+        };
+
         const close = el('button', {
             type: 'button',
             text: 'Close',
-            onClick: () => popup.remove()
+            onClick: closePopup
         });
         const openSheet = hasGear
             ? el('button', {
                 type: 'button',
                 text: 'Open Character Sheet',
                 onClick: () => {
-                    popup.remove();
+                    closePopup();
                     void openAethermoorCharacterSheetWindow().catch(error => {
                         toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
                     });
@@ -824,26 +920,25 @@ export function createAethermoorUi(api) {
             : null;
 
         const popup = el('section', {
-            id: 'aethermoor_chest_popup',
+            id: 'aethermoor_loot_popup',
             className: 'aethermoor-contract-popup',
-            style: { borderLeftColor: '#ffd166' },
-            attrs: { role: 'dialog', 'aria-label': `Chest opened in ${roomLabel || 'vault'}` }
+            style: { borderLeftColor: accent },
+            attrs: { role: 'dialog', 'aria-label': `${heading}${rightText ? ` (${rightText})` : ''}` }
         },
             el('div', { className: 'aethermoor-contract-popup-header' },
                 el('b', {
                     className: 'aethermoor-contract-popup-heading',
-                    style: { color: '#ffd166' },
-                    text: 'System Log // Chest Opened'
+                    style: { color: accent },
+                    text: heading
                 }),
-                el('span', {
-                    style: { color: '#9caab8' },
-                    text: roomLabel || siteLabel || 'Vault'
-                })
+                rightText
+                    ? el('span', { style: { color: '#9caab8' }, text: rightText })
+                    : null
             ),
             ...rows,
             el('div', {
                 style: { marginTop: '8px', color: '#9caab8' },
-                text: 'Saved to inventory and queued for your next GM reply.'
+                text: 'Saved to Bag Reserves and queued for your next GM reply.'
             }),
             el('div', { className: 'aethermoor-contract-popup-actions' }, openSheet, close)
         );
@@ -3514,11 +3609,38 @@ export function createAethermoorUi(api) {
             .filter(item => item && Number(item.stat ?? item.rawStat) > 0);
         const allWorn = [...tansyWorn, ...qtikWorn];
 
+        const rarityRank = item => ({
+            common: 1,
+            uncommon: 2,
+            rare: 3,
+            epic: 4,
+            legendary: 5
+        }[String(item?.rarity || 'common').toLowerCase()] || 1);
+
+        const clearedRegionMaps = Object.values(state.world?.zones || {}).filter(z => {
+            const n = Object.values(z?.regionMap?.nodes || {})
+                .filter(entry => entry?.kind !== 'border');
+            return n.length > 0 && n.every(entry => entry.explored === true);
+        }).length;
+
+        const trailSignsCount = Math.max(
+            Number(stats.trailSigns || 0),
+            Object.keys(state.trailSignSteps || {}).length
+        );
+
+        const shadowDeckRoles = new Set(
+            (state.crew?.shadows?.deck || [])
+                .map(entry => entry?.type)
+                .filter(Boolean)
+        ).size;
+
         const pairs = {
             kills_10: [stats.kills || 0, 10],
             kills_50: [stats.kills || 0, 50],
             kills_100: [stats.kills || 0, 100],
             elite_5: [stats.elites || 0, 5],
+            boss_3: [stats.bosses || 0, 3],
+            boss_5: [stats.bosses || 0, 5],
             zone_2: [stats.maxZoneReached || state.zone || 1, 2],
             zone_5: [stats.maxZoneReached || state.zone || 1, 5],
             zone_10: [stats.maxZoneReached || state.zone || 1, 10],
@@ -3531,20 +3653,10 @@ export function createAethermoorUi(api) {
             instance_10: [(stats.enteredInstanceIds || []).length, 10],
             instance_50: [(stats.enteredInstanceIds || []).length, 50],
             instance_100: [(stats.enteredInstanceIds || []).length, 100],
-            cartographer_3: [
-                Object.values(state.world?.zones || {}).filter(z => {
-                    const n = Object.values(z?.regionMap?.nodes || {});
-                    return n.length > 0 && n.every(entry => entry.explored === true);
-                }).length,
-                3
-            ],
-            cartographer_5: [
-                Object.values(state.world?.zones || {}).filter(z => {
-                    const n = Object.values(z?.regionMap?.nodes || {});
-                    return n.length > 0 && n.every(entry => entry.explored === true);
-                }).length,
-                5
-            ],
+            cartographer_3: [clearedRegionMaps, 3],
+            cartographer_5: [clearedRegionMaps, 5],
+            trail_sign_10: [trailSignsCount, 10],
+            trail_sign_25: [trailSignsCount, 25],
             rumor_10: [investigatedRumors, 10],
             rumor_50: [investigatedRumors, 50],
             rumor_100: [investigatedRumors, 100],
@@ -3554,12 +3666,16 @@ export function createAethermoorUi(api) {
             full_kit_tansy: [tansyWorn.length, TANSY_SLOTS.length],
             full_kit_qtik: [qtikWorn.length, QTIK_SLOTS.length],
             full_kit_crew: [allWorn.length, TANSY_SLOTS.length + QTIK_SLOTS.length],
-            all_common_gear: [
-                allWorn.filter(i => String(i.rarity || 'Common').toLowerCase() === 'common').length,
+            all_uncommon_gear: [
+                allWorn.filter(i => rarityRank(i) >= 2).length,
                 TANSY_SLOTS.length + QTIK_SLOTS.length
             ],
-            all_uncommon_gear: [
-                allWorn.filter(i => String(i.rarity || '').toLowerCase() === 'uncommon').length,
+            all_rare_gear: [
+                allWorn.filter(i => rarityRank(i) >= 3).length,
+                TANSY_SLOTS.length + QTIK_SLOTS.length
+            ],
+            all_epic_gear: [
+                allWorn.filter(i => rarityRank(i) >= 4).length,
                 TANSY_SLOTS.length + QTIK_SLOTS.length
             ],
             curio_broker: [stats.curiosSold || 0, 5],
@@ -3572,6 +3688,7 @@ export function createAethermoorUi(api) {
             trade_silver_100: [stats.tradeSilver || 0, 100],
             trade_silver_500: [stats.tradeSilver || 0, 500],
             trade_silver_1000: [stats.tradeSilver || 0, 1000],
+            shadow_choir: [shadowDeckRoles, 4],
             trinket_collector: [(stats.equippedTrinketIds || []).length, 4],
             trinket_reliquary: [(stats.equippedTrinketIds || []).length, 7]
         };
@@ -4061,9 +4178,10 @@ export function createAethermoorUi(api) {
                         const loot = chestResult.loot || savedRoom?.chest?.loot || null;
                         const bonusTrinket = chestResult.bonusTrinket || chestResult.trinket || null;
                         await renderWorldTab(host);
-                        showAethermoorChestPopup({
-                            roomLabel: room.label,
-                            siteLabel: instance.label,
+                        showAethermoorLootPopup({
+                            heading: 'System Log // Chest Opened',
+                            rightText: room.label || instance.label || 'Vault',
+                            accent: '#ffd166',
                             loot,
                             bonusTrinket
                         });
@@ -4269,9 +4387,9 @@ export function createAethermoorUi(api) {
         const regionMap = world.zones?.[state.zone]?.regionMap || null;
         if (regionMap?.nodes && Object.keys(regionMap.nodes).length > 0) {
             const allNodes = Object.values(regionMap.nodes);
-            const exploredCount = allNodes.filter(n => n.explored).length;
+            const interiorNodes = allNodes.filter(n => n.kind !== 'border');
+            const exploredCount = interiorNodes.filter(n => n.explored).length;
             const currentRegionNode = regionMap.nodes[currentLocationId] || null;
-
             const rumorByNode = new Map();
             for (const lead of Object.values(state.leads || {})) {
                 if (
@@ -4477,7 +4595,7 @@ export function createAethermoorUi(api) {
                 svg.appendChild(group);
             }
             const mapSection = makeAethermoorSection(
-                `REGIONAL MAP · ${zoneDisplayName(state, state.zone)} (${exploredCount}/${allNodes.length})`,
+                `REGIONAL MAP · ${zoneDisplayName(state, state.zone)} (${exploredCount}/${interiorNodes.length})`,
                 state.currentJourney
                     ? `On the road toward ${state.currentJourney.destinationLabel} (${state.currentJourney.completedSegments}/${state.currentJourney.totalSegments} segments).`
                     : currentRegionNode

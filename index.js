@@ -16748,7 +16748,15 @@ function stableReplySlotIdForAssistantMessage(message) {
                 }
             }
 
+            return `slot-${savedPosition}-${userHash}`;
+        }
+    }
+
+    return null;
+}
+
 function assistantReplyMetaForMessage(message) {
+
     const chat = getContext().chat;
     if (!Array.isArray(chat)) return null;
 

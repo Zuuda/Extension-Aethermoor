@@ -2388,7 +2388,7 @@ function evaluateAethermoorAchievements(
             stats.ironStomach = true;
         }
 
-        if (caseResult?.death?.fallen?.length > 0 && !caseResult.death.totalDefeat) {
+        if (caseResult?.death?.newlyFallen?.length > 0 && !caseResult.death.totalDefeat) {
             stats.noOneLeftBehind = true;
         }
 
@@ -6647,6 +6647,13 @@ function applyArrivalLocation(state, locationId, outcome) {
     }
 
     if (previousZone !== destinationZone) {
+        if (
+            state.gmQuestProposals?.pending &&
+            state.gmQuestProposals.pending.zone !== destinationZone
+        ) {
+            state.gmQuestProposals.pending = null;
+        }
+
         const previousZoneRecord =
             state.world.zones?.[previousZone];
 
@@ -7164,10 +7171,12 @@ function resolveTravelStep(test) {
     const regionMap = state.world?.zones?.[state.zone]?.regionMap || null;
     const regionOriginId = state.currentPosition?.nodeId || state.currentLocationId;
     if (
+        !state.currentJourney &&
         test.destinationId &&
         regionMap?.nodes?.[test.destinationId] &&
         regionMap.nodes[regionOriginId]
     ) {
+
         assert(
             !['active', 'spotted'].includes(state.encounter?.status),
             'Resolve or avoid the current encounter before moving'
@@ -7444,6 +7453,12 @@ function resolveTravelStep(test) {
             state = completeQuestArrivalGate(state, outcome, arrivalQuest.id);
         }
 
+        // Re-read after arrival/social/quest clones so mutations land on live state.
+        const liveZoneRecord = state.world?.zones?.[state.zone];
+        const liveTargetNode =
+            liveZoneRecord?.regionMap?.nodes?.[targetNode.id] || null;
+        const liveDungeonRecord = liveZoneRecord?.dungeon || null;
+
         /*
          * Zone dungeon discovery is diegetic: arriving at the entrance
          * node reveals and pins it. The GM narrates the reveal in this
@@ -7451,24 +7466,25 @@ function resolveTravelStep(test) {
          */
         let dungeonJustDiscovered = false;
         if (
-            dungeonRecord?.established === true &&
-            dungeonRecord.discovered !== true &&
-            dungeonRecord.entranceNodeId === targetNode.id
+            liveTargetNode &&
+            liveDungeonRecord?.established === true &&
+            liveDungeonRecord.discovered !== true &&
+            liveDungeonRecord.entranceNodeId === liveTargetNode.id
         ) {
             const dungeonInstanceId = `instance-z${state.zone}-known`;
-            dungeonRecord.discovered = true;
-            dungeonRecord.discoveredAtStep = test.stepId;
-            targetNode.instanceId = dungeonInstanceId;
-            targetNode.featureNote = 'Zone Dungeon';
+            liveDungeonRecord.discovered = true;
+            liveDungeonRecord.discoveredAtStep = test.stepId;
+            liveTargetNode.instanceId = dungeonInstanceId;
+            liveTargetNode.featureNote = 'Zone Dungeon';
             ensureKnownInstance(state);
             dungeonJustDiscovered = true;
             const dungeonInstance = state.instances?.[dungeonInstanceId];
             outcome.dungeonDiscovery = {
                 instanceId: dungeonInstanceId,
-                entranceNodeId: targetNode.id,
+                entranceNodeId: liveTargetNode.id,
                 entranceLabel: dungeonInstance?.label || 'the zone dungeon',
-                wingCount: dungeonRecord.wings?.length || 2,
-                bossUnlock: dungeonRecord.bossUnlock || 'wings_cleared'
+                wingCount: liveDungeonRecord.wings?.length || 2,
+                bossUnlock: liveDungeonRecord.bossUnlock || 'wings_cleared'
             };
         }
 
@@ -7476,9 +7492,10 @@ function resolveTravelStep(test) {
         // Hidden instances always stay outside until the player chooses to enter.
         // Skip auto-enter when the dungeon was just discovered or an unrelated
         // overland quest/rumor is anchored on this node.
-        const siteAtNode = targetNode.instanceId
-            ? state.instances?.[targetNode.instanceId]
+        const siteAtNode = liveTargetNode?.instanceId
+            ? state.instances?.[liveTargetNode.instanceId]
             : null;
+
         const hasExternalOverlandAnchor =
             hasOpenRumor ||
             questsForArrival(state, targetNode.id).some(
@@ -10052,6 +10069,31 @@ function resolveQuestAction(test) {
             result.introduceMsqOffer = true;
         }
 
+        // If a delayed Climax was bound to the Zone Dungeon and its Boss was
+        // cleared before acceptance, detach and fall back to a fresh climax site.
+        if (quest.instanceId) {
+            const boundSite = state.instances?.[quest.instanceId];
+            const bossRoom = boundSite?.rooms?.boss_chamber;
+            if (
+                bossRoom?.threatStatus === 'cleared' &&
+                quest.terminalThreat?.resolved !== true
+            ) {
+                if (bossRoom.threat?.questId === quest.id) {
+                    delete bossRoom.threat.questId;
+                    delete bossRoom.threat.targetId;
+                }
+                if (bossRoom.encounterBlueprint?.questTerminal?.questId === quest.id) {
+                    delete bossRoom.encounterBlueprint.questTerminal;
+                }
+                quest.instanceId = null;
+                quest.destinationId = null;
+                quest.usesQuestInstance = true;
+                if (state.leads?.[`quest-lead-${quest.id}`]) {
+                    delete state.leads[`quest-lead-${quest.id}`];
+                }
+            }
+        }
+
         registerQuestDestination(state, quest);
         if (relocatedFromTown && quest.destinationId) {
             const zone = quest.seed?.zone ?? state.zone;
@@ -11202,9 +11244,6 @@ function resolveCastAction(test) {
     assert(name.length >= 2, 'Cast name is too short');
     assert(role.length >= 3, 'Cast role is too short');
     assert(blurb.length >= 5, 'Cast blurb is too short to be useful');
-
-    settlement.cast ||= {};
-    settlement.cast[role] = { name, role, blurb };
 
     settlement.cast ||= {};
     const castKey = name.toLowerCase();
@@ -13763,11 +13802,9 @@ function dealNameLedger(state, count = 6) {
         ) {
             continue;
         }
-        if (used.has(name.masc)) continue;
-
+        if (used.has(name.masc) || used.has(name.fem)) continue;
         rows.push(name);
     }
-
     return rows;
 }
 

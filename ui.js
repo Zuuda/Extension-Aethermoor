@@ -6830,7 +6830,11 @@ export function createAethermoorUi(api) {
             }
 
             for (const site of Object.values(state.instances || {})) {
-                if (site?.zone === state.zone && site.entranceId) {
+                if (
+                    site?.zone === state.zone &&
+                    site.entranceId &&
+                    state.places?.[site.entranceId]
+                ) {
                     addOption(site.entranceId, `${site.label} · Instance Entrance`);
                 }
             }

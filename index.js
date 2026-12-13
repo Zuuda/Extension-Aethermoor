@@ -1991,13 +1991,28 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
 
     const id = `instance-z${zone}-hidden-${stepId}`;
     const regionMap = state.world?.zones?.[zone]?.regionMap || null;
-    const mapNode = anchorNodeId && regionMap?.nodes?.[anchorNodeId]
+    let mapNode = anchorNodeId && regionMap?.nodes?.[anchorNodeId]
         ? regionMap.nodes[anchorNodeId]
         : null;
+
+    if (!mapNode && regionMap?.nodes) {
+        const reservedDungeonId = state.world?.zones?.[zone]?.dungeon?.entranceNodeId || null;
+        const wildPool = Object.values(regionMap.nodes).filter(
+            node =>
+                node.kind === 'wild' &&
+                !node.instanceId &&
+                node.id !== reservedDungeonId
+        );
+        const preferred = wildPool.filter(node => !node.explored);
+        const candidates = preferred.length > 0 ? preferred : wildPool;
+        if (candidates.length > 0) {
+            mapNode = candidates[roll(state, candidates.length) - 1];
+        }
+    }
+
     const entranceId = mapNode ? mapNode.id : `${id}-entrance`;
     const anchor = savedPrimarySettlement(state, zone);
     const label = `Hidden site, Zone ${zone}`;
-
     if (state.instances[id]) {
         return state.instances[id];
     }
@@ -2041,9 +2056,10 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
             zone,
             kind: 'instance_entrance',
             instanceId: id,
-            visited: true
+            visited: Boolean(anchorNodeId || mapNode.explored)
         };
     } else {
+
         state.places[entranceId] = {
             id: entranceId,
             label,
@@ -9804,9 +9820,13 @@ function resolveSelectedQuestEvent(test) {
     );
 
     assert(discovery, 'Unknown authored quest discovery');
+    const visitedSiteFallback =
+        test.allowVisitedFallback === true &&
+        state.places?.[discovery.locationId]?.visited === true;
     assert(
+        test.fromPendingFlush === true ||
+        visitedSiteFallback ||
         state.currentLocationId === discovery.locationId,
-
         'Quest discovery is at the wrong location'
     );
 
@@ -9867,7 +9887,8 @@ function resolveSelectedQuestEvent(test) {
             kind: 'quest_event',
             event: 'found',
             questId: quest.id,
-            questItemId: discovery.id
+            questItemId: discovery.id,
+            ...(test.replyMeta ? { replyMeta: clone(test.replyMeta) } : {})
         });
 
         return {
@@ -10335,10 +10356,10 @@ function resolveQuestAction(test) {
         'Secure the quest objective before turning it in'
     );
     assert(quest.currentGate.step === quest.gates, 'Quest cannot complete before its final gate');
-
     if (quest.structureV2?.family === 'retrieve_item' && quest.requiresDelivery !== false) {
         assert(
-            quest.deliveryReady === true && state.currentLocationId === quest.turnIn?.locationId && !state.currentJourney,
+            test.fromPendingFlush === true ||
+            (quest.deliveryReady === true && state.currentLocationId === quest.turnIn?.locationId && !state.currentJourney),
             'Return to the locked recipient with the quest cargo before completion'
         );
     }
@@ -14622,7 +14643,8 @@ function resolveBatch(args) {
                         'Quest cargo has not returned ready for delivery'
                     );
                     assert(
-                        state.currentLocationId === quest.turnIn?.locationId && !state.currentJourney,
+                        test.fromPendingFlush === true ||
+                        (state.currentLocationId === quest.turnIn?.locationId && !state.currentJourney),
                         'The crew is not free at this quest turn-in location'
                     );
                     const cargo = quest.discoveries?.find(item => item.id === quest.turnIn?.discoveryId);
@@ -14648,7 +14670,8 @@ function resolveBatch(args) {
                         state.pendingQuestCompletions.push({
                             id: pendingId,
                             kind: 'quest_delivery',
-                            questId: quest.id
+                            questId: quest.id,
+                            ...(test.replyMeta ? { replyMeta: clone(test.replyMeta) } : {})
                         });
                         result = {
                             ok: true,
@@ -14665,6 +14688,7 @@ function resolveBatch(args) {
                         state,
                         questId: quest.id,
                         action: 'complete',
+                        fromPendingFlush: test.fromPendingFlush === true,
                         objectiveCompleted: true,
                         completionEvidence:
                             `Delivered ${cargo.name || quest.facts?.cargo || 'the quest cargo'} to ${quest.turnIn.recipient}.`
@@ -16724,7 +16748,23 @@ function stableReplySlotIdForAssistantMessage(message) {
                 }
             }
 
-            return `slot-${savedPosition}-${userHash}`;
+function assistantReplyMetaForMessage(message) {
+    const chat = getContext().chat;
+    if (!Array.isArray(chat)) return null;
+
+    for (let index = chat.length - 1; index >= 0; index--) {
+        const entry = chat[index];
+        if (
+            entry?.is_user !== true &&
+            entry?.is_system !== true &&
+            entry?.mes === message.text
+        ) {
+            const replySlot = chat
+                .slice(0, index)
+                .filter(item => item?.is_system !== true)
+                .length;
+            const swipeId = Number.isInteger(entry.swipe_id) ? entry.swipe_id : 0;
+            return { replySlot, swipeId };
         }
     }
 
@@ -17229,22 +17269,26 @@ async function processAethermoorAssistantEvents(data) {
                     }]
                 });
             } else if (event.event === 'delivered') {
+                const replyMeta = assistantReplyMetaForMessage(message);
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_herb_handover',
                         kind: 'quest_delivery',
                         questId: event.questId,
-                        deferCompletion: true
+                        deferCompletion: true,
+                        ...(replyMeta ? { replyMeta } : {})
                     }]
                 });
             } else {
+                const replyMeta = assistantReplyMetaForMessage(message);
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_quest_event',
                         kind: 'quest_event',
                         event: event.event,
                         questItemId: event.questItemId,
-                        deferCompletion: true
+                        deferCompletion: true,
+                        ...(replyMeta ? { replyMeta } : {})
                     }]
                 });
             }
@@ -17280,7 +17324,16 @@ function findLastUserMessage(chat) {
     return -1;
 }
 
-function findPreviousAssistantMessageText(chat, beforeIndex) {
+function assistantEntryFullText(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    const body = typeof entry.mes === 'string' ? entry.mes : '';
+    const reasoning = typeof entry.extra?.reasoning === 'string'
+        ? entry.extra.reasoning
+        : '';
+    return reasoning ? `${body}\n${reasoning}` : body;
+}
+
+function findPreviousAssistantMessage(chat, beforeIndex) {
     if (!Array.isArray(chat)) return null;
     const start = Number.isInteger(beforeIndex) && beforeIndex >= 0
         ? beforeIndex - 1
@@ -17290,7 +17343,44 @@ function findPreviousAssistantMessageText(chat, beforeIndex) {
         const entry = chat[index];
         if (entry?.is_system === true) continue;
         if (entry?.is_user === true) return null;
-        if (typeof entry?.mes === 'string') return entry.mes;
+        if (typeof entry?.mes === 'string') {
+            const replySlot = chat
+                .slice(0, index)
+                .filter(item => item?.is_system !== true)
+                .length;
+            return {
+                entry,
+                replySlot,
+                swipeId: Number.isInteger(entry.swipe_id) ? entry.swipe_id : 0,
+                text: assistantEntryFullText(entry)
+            };
+        }
+    }
+
+    return null;
+}
+
+function findAssistantMessageAtSlot(chat, targetSlot) {
+    if (!Array.isArray(chat) || !Number.isInteger(targetSlot) || targetSlot < 0) {
+        return null;
+    }
+
+    let slot = 0;
+    for (let index = 0; index < chat.length; index++) {
+        const entry = chat[index];
+        if (entry?.is_system === true) continue;
+        if (slot === targetSlot) {
+            if (entry?.is_user === true || typeof entry?.mes !== 'string') {
+                return null;
+            }
+            return {
+                entry,
+                replySlot: slot,
+                swipeId: Number.isInteger(entry.swipe_id) ? entry.swipe_id : 0,
+                text: assistantEntryFullText(entry)
+            };
+        }
+        slot++;
     }
 
     return null;
@@ -17454,12 +17544,9 @@ globalThis.aethermoorMechanicsInterceptor =
                 : [];
 
         if (pendingCompletions.length > 0) {
-            const keptReplyText = findPreviousAssistantMessageText(chat, lastUserIndex);
-            const keptEvents = keptReplyText
-                ? extractAethermoorQuestEvents(keptReplyText)
-                : [];
-            const keptPendingIds = new Set(
-                keptEvents
+            const prevAssistant = findPreviousAssistantMessage(chat, lastUserIndex);
+            const extractPendingIds = text => new Set(
+                (text ? extractAethermoorQuestEvents(text) : [])
                     .filter(ev => ev.event === 'found' || ev.event === 'delivered')
                     .map(ev =>
                         ev.event === 'delivered'
@@ -17467,13 +17554,26 @@ globalThis.aethermoorMechanicsInterceptor =
                             : `found:${ev.questItemId}`
                     )
             );
+            const prevTagIds = extractPendingIds(prevAssistant?.text || '');
+
+            const isPendingItemKept = item => {
+                if (prevTagIds.has(item.id)) return true;
+
+                const meta = item.replyMeta;
+                if (meta && Number.isInteger(meta.replySlot)) {
+                    const slotMsg = findAssistantMessageAtSlot(chat, meta.replySlot);
+                    if (!slotMsg) return false;
+                    if (slotMsg.swipeId === meta.swipeId) return true;
+                    return extractPendingIds(slotMsg.text).has(item.id);
+                }
+
+                return false;
+            };
 
             const orphanedIds = pendingCompletions
-                .filter(item => !keptPendingIds.has(item.id))
+                .filter(item => !isPendingItemKept(item))
                 .map(item => item.id);
-            const toFlush = pendingCompletions.filter(
-                item => keptPendingIds.has(item.id)
-            );
+            const toFlush = pendingCompletions.filter(isPendingItemKept);
 
             if (orphanedIds.length > 0) {
                 try {
@@ -17506,6 +17606,7 @@ globalThis.aethermoorMechanicsInterceptor =
                                 name: 'flush_pending_quest_delivery',
                                 kind: 'quest_delivery',
                                 questId: item.questId,
+                                fromPendingFlush: true,
                                 deferNotifications: true
                             }
                             : {
@@ -17514,6 +17615,7 @@ globalThis.aethermoorMechanicsInterceptor =
                                 event: item.event || 'found',
                                 questId: item.questId,
                                 questItemId: item.questItemId,
+                                fromPendingFlush: true,
                                 deferNotifications: true
                             };
 

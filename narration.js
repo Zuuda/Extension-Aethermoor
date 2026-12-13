@@ -1593,43 +1593,46 @@ export function questDiscoveryContextPacket(quest, state) {
         '* **Stop before success:** Arrival alone does not perform the ' +
           'required action, acquire the object, complete the gate, or ' +
           'award rewards. Leave the next action to the player.',
-        `* **Required action:** ${
-            discovery.requiredAction || 'expose the object'
+        `* **Goal:** ${
+            {
+                open_sealed_cache: 'Locate and claim the cache/reserve',
+                complete_field_job: 'Resolve the on-site task',
+                recover_item: 'Locate and secure the target item'
+            }[discovery.requiredAction] || 'Resolve or secure the objective'
         }.`,
-        `* **Significance once found:** ${discovery.significance}`,
+        `* **Significance once resolved:** ${discovery.significance}`,
         ...(stageHasObstacleLock
             ? [
                 ...(quest.problemLens
                     ? [
-                        `* **Obstacle angle (${quest.problemLens.label}):** ${quest.problemLens.guidance} ` +
-                            'Ground it in this region’s terrain, cast, factions, or spine — avoid recycling "a heavy beam or rubble pinning a box."'
+                        `* **Complication angle (${quest.problemLens.label}):** ${quest.problemLens.guidance} ` +
+                            'Ground it directly in this region’s terrain, cast, factions, or spine.'
                     ]
                     : []),
-                '* **Lock the obstacle in <template> (once per gate):** ' +
-                    'If no <template> exists yet in chat locking this gate’s ' +
-                    'obstacle, write one now recording: (1) the concrete ' +
-                    'snag standing in the way, ' +
-                    '(2) the clear warning sign (telegraph) and what goes wrong ' +
-                    'if the crew rushes or uses an ill-suited method, and ' +
-                    '(3) what condition solves it (keep solutions open to any ' +
-                    'clever use of powers, gear, social maneuvering, or mundane work—never require ' +
-                    'one secret password). If a <template> for this gate ' +
+                '* **Lock the situation in <template> (once per gate):** ' +
+                    'If no <template> exists yet in chat locking this gate, ' +
+                    'write one now recording: (1) who or what stands in the way, ' +
+                    '(2) what pushes back or complicates things if the crew ' +
+                    'barges in blindly, and ' +
+                    '(3) what kinds of approaches resolve it cleanly (stay open to ' +
+                    'any clever social, investigative, stealth, or practical plan — never require ' +
+                    'one secret gimmick). If a <template> for this gate ' +
                     'already exists, enforce it strictly; do not soften or rewrite it.',
                 '* **Goal vs. method:** If the player states a desired outcome ' +
                     'without a workable method (e.g. "we take care of it"), ' +
-                    'stop on the locked snag so they must decide how to tackle it.',
-                '* **Obstacle vs. real fight:** If the snag involves hostile ' +
+                    'stop on the locked complication so they must decide how to tackle it.',
+                '* **Complication vs. real fight:** If the situation involves hostile ' +
                     'threats and the crew chooses to FIGHT them, do NOT narrate ' +
                     'the fight yourself — emit `<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">` or ' +
                     '`<AETHERMOOR:REQUEST_ENCOUNTER type="elite">` inside `<plan>` ' +
                     'first and let the engine roll the foes. Non-combat solutions ' +
-                    '(talking, bluffing, sneaking, luring, disarming, outsmarting) stay narrative with no tag.',
-                '* **Telegraph before break:** If the crew tries a risky or ' +
+                    '(talking, bluffing, sneaking, luring, deducing, outsmarting) stay narrative with no tag.',
+                '* **Telegraph before setback:** If the crew tries a risky or ' +
                     'mismatched approach, show the clear warning sign once ' +
                     'and pause so they can back off or pivot. Only if they push past ' +
-                    'the warning, enforce the failure mode. If they then invent ' +
-                    'a genuinely clever way to improvise past the setback, let ' +
-                    'them try it; if the objective is ruined or abandoned, ' +
+                    'the warning, enforce the setback. If they then invent ' +
+                    'a genuinely clever way to improvise past it, let ' +
+                    'them try; if the objective is ruined or abandoned, ' +
                     'withhold <AETHERMOOR:FOUND>.'
             ]
             : []),
@@ -2840,7 +2843,7 @@ export function dungeonDiscoveryPacket(discovery) {
         'PRIVATE ZONE DUNGEON DISCOVERY — do not recite this heading.',
         `The crew has uncovered the entrance to this region's main dungeon (engine instance: ${discovery.instanceId}, presented name: ${discovery.entranceLabel}).`,
         'Narrate the reveal diegetically, following however the crew searched or the clue directed them. Do NOT enter the dungeon, spawn enemies, or grant loot in this reply.',
-        'The entrance is now pinned on the regional map; entering is the player\'s decision (Instance tab / engine enter command).',
+        'The entrance is now pinned on the regional map; entering is the player\'s decision (World tab / regional map).',
         `Inside: ${discovery.wingCount} sealed wings, each guarded by an Elite, and a Boss chamber that unlocks once every wing is cleared (${discovery.bossUnlock}).`
     ].join('\n');
 }

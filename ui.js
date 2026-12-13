@@ -1320,17 +1320,53 @@ export function createAethermoorUi(api) {
                 { isMsq, open: true }
             );
 
-            const hasPendingCompletion = (state.pendingQuestCompletions || []).some(
+            const pendingCompletionEntry = (state.pendingQuestCompletions || []).find(
                 entry => entry.questId === quest.id
-            );
+            ) || null;
+            const hasPendingCompletion = Boolean(pendingCompletionEntry);
             const primaryRow = el('div', { className: 'aethermoor-action-row' });
 
             if (hasPendingCompletion) {
                 body.appendChild(el('div', {
                     className: 'aethermoor-ui-text',
                     style: { color: '#4ade80' },
-                    text: 'Completion pending — rewards and System cards will land on your next reply.'
+                    text: 'Completion pending — rewards and System cards will land on your next reply (or click Complete Now).'
                 }));
+
+                const completeNow = makeAethermoorAction(
+                    'Complete Now',
+                    'quest',
+                    async () => {
+                        completeNow.disabled = true;
+                        try {
+                            const flushCase = pendingCompletionEntry.kind === 'quest_delivery'
+                                ? {
+                                    name: 'manual_flush_quest_delivery',
+                                    kind: 'quest_delivery',
+                                    questId: pendingCompletionEntry.questId,
+                                    fromPendingFlush: true
+                                }
+                                : {
+                                    name: 'manual_flush_quest_event',
+                                    kind: 'quest_event',
+                                    event: pendingCompletionEntry.event || 'found',
+                                    questId: pendingCompletionEntry.questId,
+                                    questItemId: pendingCompletionEntry.questItemId,
+                                    fromPendingFlush: true
+                                };
+
+                            await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                flushCase,
+                                `Completed: ${quest.title}. System cards queued for your next reply.`
+                            );
+                        } finally {
+                            completeNow.disabled = false;
+                        }
+                    }
+                );
+                primaryRow.appendChild(completeNow);
             }
 
             const linkedSite = quest.instanceId ? state.instances?.[quest.instanceId] : null;
@@ -1390,14 +1426,20 @@ export function createAethermoorUi(api) {
                 quest.currentGate?.requiredDiscoveryId
                     ? quest.discoveries?.find(item =>
                         item.id === quest.currentGate.requiredDiscoveryId &&
-                        item.locationId === state.currentLocationId &&
-                        item.state !== 'acquired'
+                        item.state !== 'acquired' &&
+                        (
+                            item.locationId === state.currentLocationId ||
+                            state.places?.[item.locationId]?.visited === true
+                        )
                     )
                     : null;
 
             if (pendingDiscovery) {
+                const awayFromSite = pendingDiscovery.locationId !== state.currentLocationId;
                 const markFound = makeAethermoorAction(
-                    `Mark Found · ${pendingDiscovery.name}`,
+                    awayFromSite
+                        ? `Mark Found (Fallback) · ${pendingDiscovery.name}`
+                        : `Mark Found · ${pendingDiscovery.name}`,
                     'quest',
                     async () => {
                         markFound.disabled = true;
@@ -1411,7 +1453,8 @@ export function createAethermoorUi(api) {
                                     kind: 'quest_event',
                                     event: 'found',
                                     questId: quest.id,
-                                    questItemId: pendingDiscovery.id
+                                    questItemId: pendingDiscovery.id,
+                                    ...(awayFromSite ? { allowVisitedFallback: true } : {})
                                 },
                                 `Marked found: ${pendingDiscovery.name}.`
                             );
@@ -1421,8 +1464,9 @@ export function createAethermoorUi(api) {
                     }
                 );
 
-                markFound.title =
-                    'Manual fallback if the GM misses the <AETHERMOOR:FOUND> tag.';
+                markFound.title = awayFromSite
+                    ? 'Manual fallback for an already-visited quest site if completion was missed before moving.'
+                    : 'Manual fallback if the GM misses the <AETHERMOOR:FOUND> tag.';
                 primaryRow.appendChild(markFound);
             }
 
@@ -4469,10 +4513,13 @@ export function createAethermoorUi(api) {
             }
 
             const quickActions = el('div', { className: 'aethermoor-action-row' });
-            const hereInstance = currentRegionNode?.instanceId
-                ? state.instances?.[currentRegionNode.instanceId]
-                : null;
-            if (hereInstance && !state.currentJourney && !movementBlocked) {
+            const hereInstance =
+                (currentRegionNode?.instanceId && state.instances?.[currentRegionNode.instanceId]) ||
+                Object.values(state.instances || {}).find(
+                    site => site?.zone === state.zone && site.entranceId === currentLocationId
+                ) ||
+                null;
+            if (hereInstance && !state.currentJourney) {
                 if (exitingInstance && state.activeInstanceId === hereInstance.id) {
                     quickActions.appendChild(makeAethermoorAction(
                         `Stay inside ${hereInstance.label} (cancel exit)`,
@@ -4480,11 +4527,16 @@ export function createAethermoorUi(api) {
                         () => clearAethermoorQueuedMove()
                     ));
                 } else {
-                    quickActions.appendChild(makeAethermoorAction(
+                    const enterBtn = makeAethermoorAction(
                         `Enter ${hereInstance.label}`,
                         'world',
                         () => copyAethermoorCommand(instanceCommand(hereInstance.id, 'enter'))
-                    ));
+                    );
+                    enterBtn.disabled = movementBlocked;
+                    if (movementBlocked) {
+                        enterBtn.title = 'Resolve or avoid the encounter before entering.';
+                    }
+                    quickActions.appendChild(enterBtn);
                 }
             }
 
@@ -4520,14 +4572,46 @@ export function createAethermoorUi(api) {
                 );
                 quickActions.appendChild(crossBtn);
             }
-
             if (quickActions.childElementCount > 0) {
                 mapSection.appendChild(quickActions);
             }
             host.appendChild(mapSection);
         }
 
+        const offMapInstances = Object.values(state.instances || {}).filter(site =>
+            site &&
+            site.zone === state.zone &&
+            site.status !== 'exhausted' &&
+            site.id !== `instance-z${state.zone}-known` &&
+            (!regionMap?.nodes || !regionMap.nodes[site.entranceId])
+        );
+        if (offMapInstances.length > 0 && !state.currentJourney) {
+            const sitesSection = makeAethermoorSection(
+                'DISCOVERED SITES',
+                'Discovered off-map sites in this region.',
+                'world'
+            );
+            for (const site of offMapInstances) {
+                if (site.entranceId === currentLocationId) {
+                    const enterBtn = makeAethermoorAction(
+                        `Enter ${site.label}`,
+                        'world',
+                        () => copyAethermoorCommand(instanceCommand(site.id, 'enter'))
+                    );
+                    enterBtn.disabled = movementBlocked;
+                    if (movementBlocked) {
+                        enterBtn.title = 'Resolve or avoid the encounter before entering.';
+                    }
+                    sitesSection.appendChild(enterBtn);
+                } else {
+                    addTravelAction(sitesSection, `Travel to ${site.label}`, site.entranceId);
+                }
+            }
+            host.appendChild(sitesSection);
+        }
+
         const nearbySettlement = Object.values(
+
             world.settlements || {}
         ).find(settlement =>
             currentLocationId === `outskirts-${settlement.id}`

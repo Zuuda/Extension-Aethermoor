@@ -2770,7 +2770,7 @@ export function instanceThemeRequestPacket(contextState, instance) {
         instance.kind === 'hidden'
             ? `This is a rare, off-the-map hidden ${archetype.label.toLowerCase()}. ` +
                 'Choose a short locally fitting name, kind of place, and one sentence of atmosphere.'
-            : `This is a finite fixed site (${archetype.label}). Choose a short locally fitting name, a kind of place, and one sentence of atmosphere.',
+            : `This is a finite fixed site (${archetype.label}). Choose a short locally fitting name, a kind of place, and one sentence of atmosphere.`,
         'In this reply, place exactly this form inside <plan>, replacing the JSON values:',
         `<AETHERMOOR:INSTANCE_THEME instance=${
             instance.id

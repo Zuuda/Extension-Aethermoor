@@ -4510,15 +4510,21 @@ export function createAethermoorUi(api) {
 
             const questByNode = new Map();
             for (const q of ensureQuestJournal(state).accepted) {
-                if (q?.status === 'in_progress' && q.destinationId && regionMap.nodes[q.destinationId]) {
-                    if (
-                        hideUndiscoveredDungeonPin &&
-                        q.isMsq === true &&
-                        q.destinationId === zoneDungeon.entranceNodeId
-                    ) {
-                        continue;
-                    }
-                    questByNode.set(q.destinationId, q);
+                if (q?.status !== 'in_progress') continue;
+                const returning =
+                    Boolean(q.objectiveResolution) &&
+                    ['rescue_person', 'retrieve_item'].includes(q.structureV2?.family);
+                const pinNodeId = returning ? q.turnIn?.locationId : q.destinationId;
+                if (!pinNodeId || !regionMap.nodes[pinNodeId]) continue;
+                if (
+                    hideUndiscoveredDungeonPin &&
+                    q.isMsq === true &&
+                    pinNodeId === zoneDungeon.entranceNodeId
+                ) {
+                    continue;
+                }
+                if (!returning || !questByNode.has(pinNodeId)) {
+                    questByNode.set(pinNodeId, q);
                 }
             }
 
@@ -7303,6 +7309,7 @@ export function createAethermoorUi(api) {
         registerAethermoorCombatAutoRefresh,
         registerAethermoorCampaignAutoRefresh,
         scheduleAethermoorContractNotifications,
+        scheduleOfferedQuestPopups,
         clearAethermoorContractNotifications,
         updateAethermoorPauseButton,
         aethermoorStatusReadouts,

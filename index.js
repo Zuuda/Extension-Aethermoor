@@ -173,8 +173,12 @@ import { createAethermoorUi } from './ui.js';
  * 7. Ideal progression pacing: Zone 1 = Stun/Vitals basics (3-mob packs); Zone 2 =
  *    4–5 mob packs (Bodyguard, Visor, Ice Patch + Overrun); Lv 10 (~Zone 3)
  *    = Q'tik First Awakening & Tansy's Shadow Deck.
+ * 8. Overland vs. Instance split:
+ *    - Overland = exploration, lore, scenic landmarks, NPCs, rumors, and RP beats.
+ *    - Instances = action, delving, combat, and treasure (never empty lore/scenic
+ *      alcoves; dead ends always hold threats or chests; quiet rooms exist only
+ *      as multi-exit navigation junctions).
  */
-
  
 function nextCandidateProfiles(zoneRecord) {
     const profile = zoneRecord?.geography?.profile || 'valley';
@@ -807,7 +811,9 @@ function migrateLegacyTrinkets(state) {
         if (
             oldId !== nextId ||
             item.trinket.name !== def.name ||
-            item.trinket.summary !== def.summary
+            item.trinket.summary !== def.summary ||
+            item.bound !== true ||
+            item.tradeStreamEligible !== false
         ) {
             const oldName = item.trinket.name;
             if (typeof item.name === 'string' && oldName && item.name.endsWith(oldName)) {
@@ -820,6 +826,8 @@ function migrateLegacyTrinkets(state) {
                 name: def.name,
                 summary: def.summary
             };
+            item.bound = true;
+            item.tradeStreamEligible = false;
             changed = true;
         }
     };
@@ -1343,15 +1351,15 @@ function pickDungeonEntranceNodeId(regionMap, zone, worldSeed) {
  */
 function buildDungeonPlan(state, zone, entranceNodeId) {
     const seed = `${state.world.seed}:dungeon-plan:${zone}`;
-    const wingCount = 2 + (worldHash(`${seed}:wings`) % 2); // 2-3 wings
-    const wingNumerals = ['I', 'II', 'III'];
+    const wingCount = 3 + (worldHash(`${seed}:wings`) % 2); // 3-4 Elites
+    const wingNumerals = ['I', 'II', 'III', 'IV'];
     const wings = [];
 
     for (let index = 0; index < wingCount; index++) {
         wings.push({
             id: `wing_${index + 1}`,
-            label: `Wing ${wingNumerals[index]}`,
-            guardian: 'elite',
+            label: `Sanctum ${wingNumerals[index]}`,
+            guardian: 'elite_escort',
             status: 'sealed'
         });
     }
@@ -1550,93 +1558,309 @@ function ensureKnownInstance(state) {
             ? dungeon.wings
             : null;
 
+        const chestObstacles = [
+            'a warded lock or calibration clasp',
+            'a flooded alcove or slick stone footing',
+            'an active aether-vent guarding the niche',
+            'a stubborn Imperial seal plate'
+        ];
+
+        const roomSpecs = {};
+
         if (wings) {
             /*
-             * Dungeon layout: central entrance hub, Boss chamber perched
-             * above the hub (gated behind all Wing Elites), 2-3 wings
-             * fanning downward, an optional mid-wing cross-link between
-             * adjacent wings, and 1-2 optional bonus chest vaults tucked
-             * onto the outer flanks. Deterministic via worldHash only.
+             * Sprawling ARPG labyrinth (12-15 rooms, orthogonal zero-crossing grid,
+             * deterministic via worldHash only):
+             * - Entrance at (0,0) with 2-3 arms.
+             * - Boss Chamber at maximum distance on a 1-exit leaf, sealed behind all Elites.
+             * - 1-2 orthogonal cross-link loops for real exploration flow.
+             * - 3-4 Elite+Escort rooms (1-2 guarding a Vault Chest in the same room).
+             * - 2-3 Normal Packs on corridor approaches.
+             * - Every 1-exit dead end holds an Elite, Vault Chest, or Boss (zero empty dead ends).
+             * - Quiet rooms exist strictly as multi-exit navigation junctions.
              */
-            coords.entrance = { x: 0, y: 0 };
-            exitsMap.entrance = [];
-            requiresMap.entrance = [];
-
-            const wingEliteRoomIds = [];
-            const wingEntryRoomIds = [];
-            const wingMeta = [];
-
-            wings.forEach((wing, index) => {
-                const eliteId = `wing_${index + 1}_elite`;
-                const columnX = (index - (wings.length - 1) / 2) * 2;
-                const hasGuard =
-                    worldHash(
-                        `${state.world.seed}:dungeon-guard:${zone}:${index}`
-                    ) % 4 !== 0;
-
-                if (hasGuard) {
-                    const guardId = `wing_${index + 1}_guard`;
-                    coords[guardId] = { x: columnX, y: 1 };
-                    exitsMap[guardId] = ['entrance', eliteId];
-                    requiresMap[guardId] = [];
-                    exitsMap.entrance.push(guardId);
-
-                    coords[eliteId] = { x: columnX, y: 2 };
-                    exitsMap[eliteId] = [guardId];
-                    requiresMap[eliteId] = [guardId];
-
-                    wingEntryRoomIds.push(guardId);
-                    wingMeta.push({ index, columnX, anchorId: guardId, anchorY: 1 });
-                } else {
-                    coords[eliteId] = { x: columnX, y: 1 };
-                    exitsMap[eliteId] = ['entrance'];
-                    requiresMap[eliteId] = [];
-                    exitsMap.entrance.push(eliteId);
-
-                    wingEntryRoomIds.push(eliteId);
-                    wingMeta.push({ index, columnX, anchorId: eliteId, anchorY: 1 });
-                }
-
-                wingEliteRoomIds.push(eliteId);
-            });
-
-            // 50% chance to add a cross-link passage between two adjacent wings at y = 1.
-            if (
-                wingEntryRoomIds.length >= 2 &&
-                worldHash(`${state.world.seed}:dungeon-cross:${zone}`) % 2 === 0
-            ) {
-                const pairIdx =
-                    worldHash(`${state.world.seed}:dungeon-cross-pair:${zone}`) %
-                    (wingEntryRoomIds.length - 1);
-                const leftId = wingEntryRoomIds[pairIdx];
-                const rightId = wingEntryRoomIds[pairIdx + 1];
-                if (!exitsMap[leftId].includes(rightId)) exitsMap[leftId].push(rightId);
-                if (!exitsMap[rightId].includes(leftId)) exitsMap[rightId].push(leftId);
-            }
-
-            // 1-2 optional Bonus Chest vaults on the outer left/right flanks (zero overlap).
-            const outerFlanks = [
-                { meta: wingMeta[0], dir: -1 },
-                { meta: wingMeta[wingMeta.length - 1], dir: 1 }
+            const seed = `${state.world.seed}:dungeon-maze-v2:${zone}`;
+            const targetRooms = 12 + (worldHash(`${seed}:size`) % 4);
+            const bounds = 4;
+            const ortho = [
+                { dx: 0, dy: -1 },
+                { dx: 1, dy: 0 },
+                { dx: 0, dy: 1 },
+                { dx: -1, dy: 0 }
             ];
-            const chestCount =
-                1 + (worldHash(`${state.world.seed}:dungeon-chests:${zone}`) % 2);
-            const firstFlank =
-                worldHash(`${state.world.seed}:dungeon-chest-side:${zone}`) % 2;
 
-            for (let c = 0; c < chestCount; c++) {
-                const { meta, dir } = outerFlanks[(firstFlank + c) % outerFlanks.length];
-                const chestRoomId = `wing_${meta.index + 1}_chest`;
-                coords[chestRoomId] = { x: meta.columnX + dir, y: meta.anchorY };
-                exitsMap[chestRoomId] = [meta.anchorId];
-                requiresMap[chestRoomId] = [meta.anchorId];
-                exitsMap[meta.anchorId].push(chestRoomId);
+            const graphNodes = [{ key: 'n0', x: 0, y: 0, exits: [] }];
+            const byKey = { n0: graphNodes[0] };
+            const usedCoords = new Set(['0,0']);
+            const coordKey = (x, y) => `${x},${y}`;
+
+            const linkKeys = (aKey, bKey) => {
+                if (!byKey[aKey].exits.includes(bKey)) byKey[aKey].exits.push(bKey);
+                if (!byKey[bKey].exits.includes(aKey)) byKey[bKey].exits.push(aKey);
+            };
+
+            const addGraphNode = (x, y, parentKey) => {
+                const key = `n${graphNodes.length}`;
+                const node = { key, x, y, exits: [] };
+                graphNodes.push(node);
+                byKey[key] = node;
+                usedCoords.add(coordKey(x, y));
+                linkKeys(parentKey, key);
+                return node;
+            };
+
+            const shuffledOrtho = salt => {
+                const dirs = [...ortho];
+                for (let i = dirs.length - 1; i > 0; i--) {
+                    const j = worldHash(`${seed}:${salt}:${i}`) % (i + 1);
+                    [dirs[i], dirs[j]] = [dirs[j], dirs[i]];
+                }
+                return dirs;
+            };
+
+            // Sprout 2-3 initial arms from the entrance.
+            const initialArms = 2 + (worldHash(`${seed}:arms`) % 2);
+            const armDirs = shuffledOrtho('arm-dirs').slice(0, initialArms);
+            for (const dir of armDirs) {
+                addGraphNode(dir.dx, dir.dy, 'n0');
             }
 
-            coords.boss_chamber = { x: 0, y: -1 };
-            exitsMap.boss_chamber = ['entrance'];
-            requiresMap.boss_chamber = [...wingEliteRoomIds];
-            exitsMap.entrance.push('boss_chamber');
+            // Grow an irregular branching tree to targetRooms.
+            for (let attempt = 0; attempt < 240 && graphNodes.length < targetRooms; attempt++) {
+                const nonRoot = graphNodes.filter(n => n.key !== 'n0' && n.exits.length <= 2);
+                const tips = nonRoot.filter(n => n.exits.length === 1);
+                const forks = nonRoot.filter(n => n.exits.length === 2);
+                const wantTip = (worldHash(`${seed}:tip-bias:${attempt}`) % 100) < 65;
+
+                const pool = wantTip && tips.length > 0
+                    ? tips
+                    : !wantTip && forks.length > 0
+                        ? forks
+                        : nonRoot.length > 0
+                            ? nonRoot
+                            : graphNodes.filter(n => n.exits.length <= 3);
+                if (pool.length === 0) break;
+
+                const parent = pool[worldHash(`${seed}:parent:${attempt}`) % pool.length];
+                for (const dir of shuffledOrtho(`grow:${attempt}`)) {
+                    const nx = parent.x + dir.dx;
+                    const ny = parent.y + dir.dy;
+                    if (
+                        Math.abs(nx) <= bounds &&
+                        Math.abs(ny) <= bounds &&
+                        !usedCoords.has(coordKey(nx, ny))
+                    ) {
+                        addGraphNode(nx, ny, parent.key);
+                        break;
+                    }
+                }
+            }
+
+            const computeDistances = () => {
+                const dist = { n0: 0 };
+                const queue = ['n0'];
+                while (queue.length > 0) {
+                    const cur = queue.shift();
+                    for (const next of byKey[cur].exits) {
+                        if (dist[next] === undefined) {
+                            dist[next] = dist[cur] + 1;
+                            queue.push(next);
+                        }
+                    }
+                }
+                return dist;
+            };
+
+            // Pick the furthest 1-exit leaf as the Boss Chamber so nothing can sit behind it.
+            let dist = computeDistances();
+            const initialLeaves = graphNodes
+                .filter(n => n.key !== 'n0' && n.exits.length === 1)
+                .sort((a, b) =>
+                    (dist[b.key] - dist[a.key]) ||
+                    (worldHash(`${seed}:boss:${a.key}`) - worldHash(`${seed}:boss:${b.key}`))
+                );
+            const bossKey = (initialLeaves[0] || graphNodes.at(-1)).key;
+
+            // Add 1-2 orthogonal cross-link loops while preserving >= 3 non-boss dead ends.
+            const maxLoops = 1 + (worldHash(`${seed}:loops`) % 2);
+            let loopsAdded = 0;
+            const loopCandidates = [];
+            for (let i = 0; i < graphNodes.length; i++) {
+                for (let j = i + 1; j < graphNodes.length; j++) {
+                    const a = graphNodes[i];
+                    const b = graphNodes[j];
+                    if (a.key === 'n0' || b.key === 'n0' || a.key === bossKey || b.key === bossKey) {
+                        continue;
+                    }
+                    if (
+                        Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1 &&
+                        !a.exits.includes(b.key) &&
+                        a.exits.length <= 2 &&
+                        b.exits.length <= 2
+                    ) {
+                        loopCandidates.push([a.key, b.key]);
+                    }
+                }
+            }
+            for (let attempt = 0; attempt < loopCandidates.length && loopsAdded < maxLoops; attempt++) {
+                const idx = worldHash(`${seed}:loop-pick:${attempt}`) % loopCandidates.length;
+                const [aKey, bKey] = loopCandidates.splice(idx, 1)[0];
+                const leafDrop =
+                    (byKey[aKey].exits.length === 1 ? 1 : 0) +
+                    (byKey[bKey].exits.length === 1 ? 1 : 0);
+                const currentLeaves = graphNodes.filter(
+                    n => n.key !== 'n0' && n.key !== bossKey && n.exits.length === 1
+                ).length;
+                if (currentLeaves - leafDrop < 3) continue;
+                linkKeys(aKey, bKey);
+                loopsAdded++;
+            }
+
+            dist = computeDistances();
+            const otherNodes = graphNodes.filter(n => n.key !== 'n0' && n.key !== bossKey);
+            const sortDeepest = (list, salt) => [...list].sort((a, b) =>
+                (dist[b.key] - dist[a.key]) ||
+                (worldHash(`${seed}:${salt}:${a.key}`) - worldHash(`${seed}:${salt}:${b.key}`))
+            );
+
+            const deadEnds = sortDeepest(
+                otherNodes.filter(n => n.exits.length === 1),
+                'dead-end'
+            );
+            const interior = sortDeepest(
+                otherNodes.filter(n => n.exits.length >= 2),
+                'interior'
+            );
+
+            const eliteTarget = Math.min(wings.length, Math.max(1, otherNodes.length - 2));
+            const pureChestTarget = 2 + (worldHash(`${seed}:chests`) % 2); // 2-3
+            const packTarget = 2 + (worldHash(`${seed}:packs`) % 2); // 2-3
+
+            const roleByKey = { n0: 'entrance', [bossKey]: 'boss' };
+            const chestKeys = new Set([bossKey]);
+            const eliteKeys = [];
+
+            const isAdjacentToAny = (key, groupKeys) =>
+                byKey[key].exits.some(adj => groupKeys.includes(adj));
+
+            // 1. Place Elites into deep dead ends first, keeping room for Vault Chests.
+            const eliteDeadEndCap = Math.min(
+                eliteTarget,
+                Math.max(1, deadEnds.length - 2)
+            );
+            for (const node of deadEnds) {
+                if (eliteKeys.length >= eliteDeadEndCap) break;
+                if (isAdjacentToAny(node.key, eliteKeys)) continue;
+                roleByKey[node.key] = 'elite';
+                eliteKeys.push(node.key);
+            }
+            for (const node of deadEnds) {
+                if (eliteKeys.length >= eliteDeadEndCap) break;
+                if (roleByKey[node.key]) continue;
+                roleByKey[node.key] = 'elite';
+                eliteKeys.push(node.key);
+            }
+
+            // 2. Every remaining dead end gets a Vault Chest (or Elite/Pack+Chest if overflowing).
+            let pureChestsPlaced = 0;
+            for (const node of deadEnds) {
+                if (roleByKey[node.key]) continue;
+                if (pureChestsPlaced < pureChestTarget) {
+                    roleByKey[node.key] = 'chest';
+                    chestKeys.add(node.key);
+                    pureChestsPlaced++;
+                } else if (eliteKeys.length < eliteTarget) {
+                    roleByKey[node.key] = 'elite';
+                    eliteKeys.push(node.key);
+                } else {
+                    roleByKey[node.key] = 'pack';
+                    chestKeys.add(node.key);
+                }
+            }
+
+            // 3. Fill any remaining Elites onto deep interior nodes (prefer non-adjacent & dist >= 2).
+            const interiorForElites = [
+                ...interior.filter(n => !roleByKey[n.key] && dist[n.key] >= 2 && !isAdjacentToAny(n.key, eliteKeys)),
+                ...interior.filter(n => !roleByKey[n.key] && dist[n.key] >= 2),
+                ...interior.filter(n => !roleByKey[n.key])
+            ];
+            for (const node of interiorForElites) {
+                if (eliteKeys.length >= eliteTarget) break;
+                if (roleByKey[node.key]) continue;
+                roleByKey[node.key] = 'elite';
+                eliteKeys.push(node.key);
+            }
+
+            // 4. Add 1-2 Vault Chests guarded directly inside Elite rooms.
+            const guardedChestCount = Math.min(
+                eliteKeys.length,
+                1 + (worldHash(`${seed}:guarded-chests`) % 2)
+            );
+            for (let g = 0; g < guardedChestCount; g++) {
+                chestKeys.add(eliteKeys[g]);
+            }
+
+            // 5. Place 2-3 Normal Packs on remaining interior corridors.
+            const packKeys = [];
+            const interiorFree = interior.filter(n => !roleByKey[n.key]);
+            const packCandidates = [
+                ...interiorFree.filter(n => dist[n.key] >= 1 && !isAdjacentToAny(n.key, packKeys)),
+                ...interiorFree
+            ];
+            for (const node of packCandidates) {
+                if (packKeys.length >= packTarget) break;
+                if (roleByKey[node.key]) continue;
+                if (isAdjacentToAny(node.key, packKeys) && interiorFree.length > packTarget + 1) continue;
+                roleByKey[node.key] = 'pack';
+                packKeys.push(node.key);
+            }
+            for (const node of interiorFree) {
+                if (packKeys.length >= packTarget) break;
+                if (roleByKey[node.key]) continue;
+                roleByKey[node.key] = 'pack';
+                packKeys.push(node.key);
+            }
+
+            // 6. All remaining interior rooms are quiet multi-exit junctions.
+            for (const node of otherNodes) {
+                roleByKey[node.key] ||= 'junction';
+            }
+
+            // Map graph keys to stable room IDs.
+            const idMap = { n0: 'entrance', [bossKey]: 'boss_chamber' };
+            eliteKeys.forEach((key, idx) => { idMap[key] = `wing_${idx + 1}_elite`; });
+            let packSeq = 1;
+            let vaultSeq = 1;
+            let junctionSeq = 1;
+            for (const node of otherNodes) {
+                if (idMap[node.key]) continue;
+                const role = roleByKey[node.key];
+                if (role === 'pack') idMap[node.key] = `pack_${packSeq++}`;
+                else if (role === 'chest') idMap[node.key] = `vault_${vaultSeq++}`;
+                else idMap[node.key] = `junction_${junctionSeq++}`;
+            }
+
+            const eliteRoomIds = eliteKeys.map(key => idMap[key]);
+            for (const node of graphNodes) {
+                const roomId = idMap[node.key];
+                coords[roomId] = { x: node.x, y: node.y };
+                exitsMap[roomId] = node.exits.map(adj => idMap[adj]);
+                requiresMap[roomId] = roomId === 'boss_chamber' ? [...eliteRoomIds] : [];
+                roomSpecs[roomId] = {
+                    role: roleByKey[node.key],
+                    hasChest: chestKeys.has(node.key)
+                };
+            }
+
+            // Keep dungeon.wings length synchronized with the actual Elite count.
+            if (dungeon && Array.isArray(dungeon.wings) && dungeon.wings.length !== eliteRoomIds.length) {
+                dungeon.wings = eliteRoomIds.map((_, idx) => ({
+                    id: `wing_${idx + 1}`,
+                    label: `Sanctum ${idx + 1}`,
+                    guardian: 'elite_escort',
+                    status: 'sealed'
+                }));
+            }
         } else {
             // Minimal fallback if the dungeon plan is unexpectedly absent.
             coords.entrance = { x: 0, y: 0 };
@@ -1645,21 +1869,16 @@ function ensureKnownInstance(state) {
             exitsMap.inner_chamber = ['entrance'];
             requiresMap.entrance = [];
             requiresMap.inner_chamber = [];
+            roomSpecs.entrance = { role: 'entrance', hasChest: false };
+            roomSpecs.inner_chamber = { role: 'elite', hasChest: false };
         }
 
-        const chestObstacles = [
-            'a warded lock or calibration clasp',
-            'a flooded alcove or slick stone footing',
-            'an active aether-vent guarding the niche',
-            'a stubborn Imperial seal plate'
-        ];
-
         for (const roomId of Object.keys(coords)) {
-            const isGuard = roomId.endsWith('_guard');
-            const isWingElite = roomId.endsWith('_elite');
-            const isWingChest = roomId.endsWith('_chest');
-            const isBoss = roomId === 'boss_chamber';
-            const isPack = isGuard;
+            const spec = roomSpecs[roomId] || { role: 'junction', hasChest: false };
+            const isBoss = spec.role === 'boss';
+            const isElite = spec.role === 'elite';
+            const isPack = spec.role === 'pack';
+            const hasChest = spec.hasChest === true;
 
             const composition = isPack
                 ? instancePackComposition(state, zone, roomId)
@@ -1669,15 +1888,10 @@ function ensureKnownInstance(state) {
                 ? chooseInstancePackTactic(state, zone, composition, roomId)
                 : null;
 
-            const wingIndex = isGuard || isWingElite || isWingChest
-                ? Number(roomId.split('_')[1]) - 1
-                : null;
-            const wingLabel = wingIndex !== null && wings
-                ? wings[wingIndex].label
-                : null;
-
-            const wingChestObstacle =
-                isWingChest &&
+            const chestObstacle =
+                hasChest &&
+                !isBoss &&
+                !isElite &&
                 worldHash(`${state.world.seed}:dungeon-chest-obs:${zone}:${roomId}`) % 2 === 0
                     ? chestObstacles[
                         worldHash(`${state.world.seed}:dungeon-chest-obs-pick:${zone}:${roomId}`) %
@@ -1692,24 +1906,18 @@ function ensureKnownInstance(state) {
                         ? 'Entrance'
                         : isBoss
                             ? 'Boss Chamber'
-                            : isGuard
-                                ? `${wingLabel} Approach`
-                                : isWingElite
-                                    ? `${wingLabel} Sanctum`
-                                    : isWingChest
-                                        ? `${wingLabel} Vault`
-                                        : 'Inner Chamber',
+                            : 'Chamber',
                 x: coords[roomId].x,
                 y: coords[roomId].y,
                 exits: exitsMap[roomId],
                 requiresCleared: requiresMap[roomId],
                 visited: false,
-                ...(isGuard || isWingElite || isBoss
+                ...(isBoss || isElite || isPack
                     ? {
                         threat: isBoss
                             ? { type: 'boss' }
-                            : isWingElite
-                                ? { type: 'elite' }
+                            : isElite
+                                ? { type: 'elite_escort' }
                                 : {
                                     type: 'normal_pack',
                                     bracket: 'mid',
@@ -1721,18 +1929,19 @@ function ensureKnownInstance(state) {
                         encounterBlueprint: null
                     }
                     : { threatStatus: 'none' }),
-                ...(isBoss || isWingChest
+                ...(hasChest
                     ? {
                         chest: {
                             id: isBoss ? `${id}-boss-chest` : `${id}-${roomId}`,
                             opened: false,
-                            obstacle: isBoss ? null : wingChestObstacle,
+                            obstacle: chestObstacle,
                             loot: null
                         }
                     }
                     : {})
             };
         }
+
 
         const archetypeId = worldChoice(
             state.world,
@@ -3129,7 +3338,12 @@ function finalizeEncounterRewards(state, slainIds) {
                 assert(guaranteedGear, `Missing guaranteed gear for ${foe.id}`);
 
                 const generated = rollLootFromState(state, foe.role);
-                assert(generated.item.rawStat === guaranteedGear.rawStat, `${foe.id} generated gear stat does not match locked reward`);
+                assert(
+                    foe.role === 'elite'
+                        ? generated.item.rawStat >= guaranteedGear.rawStat
+                        : generated.item.rawStat === guaranteedGear.rawStat,
+                    `${foe.id} generated gear stat does not match locked reward`
+                );
 
                 const item = {
                     ...generated.item,
@@ -3143,8 +3357,7 @@ function finalizeEncounterRewards(state, slainIds) {
 
                 const dropsTrinket =
                     foe.role === 'boss' ||
-                    encounter.instanceId === `instance-z${encounter.zone}-known` ||
-                    (Boolean(encounter.instanceId) && roll(state, 10) <= 3);
+                    (Boolean(encounter.instanceId) && roll(state, 4) === 1);
 
                 if (dropsTrinket) {
                     const trinket = rollTrinketFromState(
@@ -3152,13 +3365,63 @@ function finalizeEncounterRewards(state, slainIds) {
                         encounter.zone,
                         foe.role === 'boss' ? 'epic' : 'uncommon',
                         foe.role === 'boss' ? 'boss' : 'instance_elite',
-                        encounter.id
+                        encounter.id,
+                        { skipIfNoUpgrade: true }
                     );
-                    state.inventory.bagReserves.push(trinket);
-                    loot.push(trinket);
+                    if (trinket) {
+                        state.inventory.bagReserves.push(trinket);
+                        loot.push(trinket);
+                    }
                 }
             }
         }
+    } else if (encounter.type === 'elite' || encounter.type === 'boss') {
+        const foe = encounter.foes[0];
+        assert(new Set(slainIds).has(foe.id), 'Elite/Boss clear requires its slain foe');
+
+        xp = xpForKill(crew.level, foe);
+        silver = silverForKill(foe);
+
+        const guaranteedGear = encounter.rewards.guaranteedGear;
+        assert(guaranteedGear && Number.isInteger(guaranteedGear.rawStat), 'Elite/Boss guaranteed gear is missing');
+
+        const generated = rollLootFromState(state, encounter.type);
+        const item = {
+            ...generated.item,
+            acquiredFrom: encounter.type,
+            acquiredAtEncounter: encounter.id,
+            bound: false
+        };
+        assert(
+            encounter.type === 'elite'
+                ? item.rawStat >= guaranteedGear.rawStat
+                : item.rawStat === guaranteedGear.rawStat,
+            'Generated Elite/Boss gear stat does not match locked reward'
+        );
+
+        state.inventory.bagReserves.push(item);
+        loot.push(item);
+
+        const dropsTrinket =
+            encounter.type === 'boss' ||
+            (Boolean(encounter.instanceId) && roll(state, 4) === 1);
+
+        if (dropsTrinket) {
+            const trinket = rollTrinketFromState(
+                state,
+                encounter.zone,
+                encounter.type === 'boss' ? 'epic' : 'uncommon',
+                encounter.type === 'boss' ? 'boss' : 'instance_elite',
+                encounter.id,
+                { skipIfNoUpgrade: true }
+            );
+            if (trinket) {
+                state.inventory.bagReserves.push(trinket);
+                loot.push(trinket);
+            }
+        }
+    }
+}
     } else if (encounter.type === 'elite' || encounter.type === 'boss') {
         const foe = encounter.foes[0];
         assert(new Set(slainIds).has(foe.id), 'Elite/Boss clear requires its slain foe');
@@ -6176,24 +6439,7 @@ function resolveInstanceTheme(test) {
         );
     }
 
-    if (
-        names.rooms &&
-        typeof names.rooms === 'object' &&
-        !Array.isArray(names.rooms)
-    ) {
-        for (const [roomId, roomName] of Object.entries(names.rooms)) {
-            const room = instance.rooms?.[roomId];
-            if (!room) continue;
-            if (
-                typeof roomName === 'string' &&
-                roomName.trim().length >= 2 &&
-                roomName.trim().length <= 60 &&
-                !/[<>\r\n]/.test(roomName)
-            ) {
-                room.label = roomName.trim();
-            }
-        }
-    }
+    // Room names are intentionally unused (fog-of-war + lean JSON); ignore any legacy rooms key.
 
     instance.presentation = {
         established: true,
@@ -6611,6 +6857,7 @@ function resolveInstanceAction(test) {
     const outcome = {
         stepId: test.stepId,
         instanceId: instance.id,
+        instanceLabel: instance.label,
         action: test.action,
         requestedRoomId: test.roomId || null,
         ...(exitedFromRoomId ? { exitedFromRoomId } : {}),
@@ -6637,11 +6884,15 @@ function resolveInstanceAction(test) {
             }
             : null,
         knownExits: room
-            ? room.exits.map(id => ({
-                id,
-                label: instance.rooms[id].label,
-                blocked: isInstanceRoomBlocked(instance, instance.rooms[id])
-            }))
+            ? room.exits.map(id => {
+                const target = instance.rooms[id];
+                return {
+                    id,
+                    visited: Boolean(target.visited),
+                    label: target.visited ? target.label : 'Unexplored passage',
+                    blocked: isInstanceRoomBlocked(instance, target)
+                };
+            })
             : []
     };
 
@@ -6717,7 +6968,7 @@ function resolveInstanceChestOpen(test) {
     if (room.id === 'boss_chamber') {
         state.inventory ||= {};
         state.inventory.bagReserves ||= [];
-        const generated = rollLootFromState(state, 'elite', instance.zone);
+        const generated = rollLootFromState(state, 'rare', instance.zone);
         const gear = {
             ...generated.item,
             acquiredFrom: 'boss_chest',
@@ -6741,16 +6992,19 @@ function resolveInstanceChestOpen(test) {
         );
     }
 
-    if (roll(state, 10) <= 3) {
+    if (roll(state, 4) === 1) {
         const trinket = rollTrinketFromState(
             state,
             instance.zone,
             'uncommon',
             'instance_chest',
-            room.chest.id
+            room.chest.id,
+            { skipIfNoUpgrade: true }
         );
-        state.inventory.bagReserves.push(trinket);
-        loot.trinket = trinket;
+        if (trinket) {
+            state.inventory.bagReserves.push(trinket);
+            loot.trinket = trinket;
+        }
     }
 
     room.chest.opened = true;
@@ -7789,11 +8043,15 @@ function resolveTravelStep(test) {
                 roomId: entranceRoom?.id || 'entrance',
                 roomLabel: entranceRoom?.label || 'Entrance',
                 knownExits: entranceRoom
-                    ? entranceRoom.exits.map(id => ({
-                        id,
-                        label: siteAtNode.rooms[id].label,
-                        blocked: isInstanceRoomBlocked(siteAtNode, siteAtNode.rooms[id])
-                    }))
+                    ? entranceRoom.exits.map(id => {
+                        const target = siteAtNode.rooms[id];
+                        return {
+                            id,
+                            visited: Boolean(target.visited),
+                            label: target.visited ? target.label : 'Unexplored passage',
+                            blocked: isInstanceRoomBlocked(siteAtNode, target)
+                        };
+                    })
                     : []
             };
         }
@@ -10768,7 +11026,7 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
             rawStat: oldItem.stat,
             bound: Boolean(oldItem.bound),
             classRestricted: false,
-            tradeStreamEligible: oldItem.bound !== true,
+            tradeStreamEligible: false,
             sellValue: oldItem.sellValue ?? 2 * oldItem.stat,
             bonus: lootBonus(item.owner, targetSlot, oldItem.variant || null, oldItem.stat)
         });
@@ -10824,8 +11082,11 @@ function resolveTradeAction(test) {
 
         const item = state.inventory.bagReserves[test.itemIndex];
         assert(
-            item && item.bound !== true && item.tradeStreamEligible !== false,
-            'Only unbound Aether-Net-eligible gear may be listed'
+            item &&
+            item.classRestricted === true &&
+            item.bound !== true &&
+            item.tradeStreamEligible !== false,
+            'Only unbound off-class gear and skill tomes may be listed on Aether-Net'
         );
 
         const tradeStat = Number(item.tradeStat || item.rawStat);
@@ -10835,11 +11096,11 @@ function resolveTradeAction(test) {
         const rarity = String(item.rarity || 'Common').toLowerCase();
         const tierIdx = rarity === 'common' ? 0 : rarity === 'uncommon' ? 1 : 2;
         const rollTable = {
-            2: ['standard_market', [5, 8, 15]],
-            3: ['standard_market', [6, 9, 18]],
-            4: ['guild_bulk_buyer', [7, 11, 20]],
-            5: ['bidding_war', [9, 13, 25]],
-            6: ['whale_collector_buyout', [12, 16, 35]]
+            2: ['standard_market', [4, 5, 8]],
+            3: ['standard_market', [5, 6, 10]],
+            4: ['guild_bulk_buyer', [6, 8, 12]],
+            5: ['bidding_war', [7, 9, 16]],
+            6: ['whale_collector_buyout', [8, 11, 22]]
         };
 
         const saleStatus = tradeRoll === 1 ? 'unsold' : 'sold';
@@ -11328,7 +11589,7 @@ function resolveVendorAction(test) {
         sellValue: pawnValue,
         bound: false,
         classRestricted: false,
-        tradeStreamEligible: true,
+        tradeStreamEligible: false,
         bonus: lootBonus(test.owner, test.slot, variant, stat),
         acquiredFrom: 'armory'
     };
@@ -15400,10 +15661,9 @@ function appendMergedDiscoveryHandoff(
 function shortLocationLabel(state) {
     if (state.activeInstanceId) {
         const inst = state.instances?.[state.activeInstanceId];
-        const room = inst?.rooms?.[inst.currentRoomId];
-        if (room?.label && inst?.label) return `${room.label} (${inst.label})`;
-        return room?.label || inst?.label || 'Instance';
+        return inst?.label || 'Instance';
     }
+
     if (state.currentJourney) {
         return `Road toward ${state.currentJourney.destinationLabel || 'next destination'}`;
     }
@@ -15977,11 +16237,15 @@ async function runStoredMechanic(args) {
             batch && oneCase?.kind === 'instance' && oneCase.action === 'enter'
                 ? `ENTER ${String(nextState.instances?.[oneCase.instanceId]?.label || 'INSTANCE').toUpperCase()}`
                 : batch && oneCase?.kind === 'instance' && oneCase.action === 'move'
-                    ? `MOVE TO ${String(caseResult.roomLabel || 'NEXT ROOM').toUpperCase()}`
+                    ? (caseResult.roomId === 'boss_chamber'
+                        ? 'ENTER BOSS CHAMBER'
+                        : caseResult.firstVisit
+                            ? 'EXPLORE NEW CHAMBER'
+                            : 'RETRACE THROUGH SITE')
                     : batch && oneCase?.kind === 'instance' && oneCase.action === 'exit'
                         ? 'EXIT INSTANCE'
                         : batch && oneCase?.kind === 'instance' && oneCase.action === 'open_chest'
-                            ? `OPEN CHEST (${String(caseResult.roomLabel || 'ROOM').toUpperCase()})`
+                            ? 'OPEN CHEST'
                             : batch && oneCase?.kind === 'travel' && caseResult.destinationLabel
                                 ? `MOVE TO ${String(caseResult.destinationLabel).toUpperCase()}`
                                 : batch && oneCase?.kind === 'travel'

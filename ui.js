@@ -21,6 +21,7 @@ import {
     SHADOW_UNLOCK_LEVEL,
     QTIK_AWAKENING_LEVEL,
     qtikMaxStunCharges,
+    qtikMaxIcePatchCharges,
     SHADOW_TYPE_LABELS,
     shadowTierFromLevel,
     shadowSummaryText,
@@ -3689,8 +3690,7 @@ export function createAethermoorUi(api) {
             trade_silver_500: [stats.tradeSilver || 0, 500],
             trade_silver_1000: [stats.tradeSilver || 0, 1000],
             shadow_choir: [shadowDeckRoles, 4],
-            trinket_collector: [(stats.equippedTrinketIds || []).length, 4],
-            trinket_reliquary: [(stats.equippedTrinketIds || []).length, 7]
+            trinket_reliquary: [(stats.equippedTrinketIds || []).length, 4]
         };
 
         const levelMatch = /^level_(\d+)$/.exec(ach.id);
@@ -5434,23 +5434,35 @@ export function createAethermoorUi(api) {
 
     function qtikCombatOptionsFor(state) {
         const maxStuns = qtikMaxStunCharges(state?.crew?.level);
-        if (maxStuns <= 1) return QTIK_COMBAT_OPTIONS;
+        const maxIcePatches = qtikMaxIcePatchCharges(state?.crew);
+        if (maxStuns <= 1 && maxIcePatches <= 1) return QTIK_COMBAT_OPTIONS;
 
         const inCombat = state?.encounter?.status === 'active';
         const used = state?.encounter?.used || {};
         const stunUsed = Number.isInteger(used.stunCount)
             ? used.stunCount
             : (used.stun ? 1 : 0);
-        const remaining = Math.max(0, maxStuns - stunUsed);
+        const icePatchUsed = Number.isInteger(used.icePatchCount)
+            ? used.icePatchCount
+            : (used.icePatch ? 1 : 0);
 
-        return QTIK_COMBAT_OPTIONS.map(option =>
-            option.value === 'stun'
-                ? {
+        return QTIK_COMBAT_OPTIONS.map(option => {
+            if (option.value === 'stun' && maxStuns > 1) {
+                const remaining = Math.max(0, maxStuns - stunUsed);
+                return {
                     ...option,
                     detail: inCombat ? `${remaining}/${maxStuns} left` : `${maxStuns}/fight`
-                }
-                : option
-        );
+                };
+            }
+            if (option.value === 'ice_patch' && maxIcePatches > 1) {
+                const remaining = Math.max(0, maxIcePatches - icePatchUsed);
+                return {
+                    ...option,
+                    detail: inCombat ? `${remaining}/${maxIcePatches} left` : `${maxIcePatches}/fight`
+                };
+            }
+            return option;
+        });
     }
 
     function tansyCombatOptionsFor(state) {
@@ -5576,13 +5588,19 @@ export function createAethermoorUi(api) {
             ? used.stunCount
             : (used.stun ? 1 : 0);
         const stunExhausted = stunUsed >= maxStuns || (maxStuns === 1 && Boolean(used.stun));
+        const maxIcePatches = qtikMaxIcePatchCharges(state.crew);
+        const icePatchUsed = Number.isInteger(used.icePatchCount)
+            ? used.icePatchCount
+            : (used.icePatch ? 1 : 0);
+        const icePatchExhausted = icePatchUsed >= maxIcePatches || (maxIcePatches === 1 && Boolean(used.icePatch));
         const potionUses = normalizeEncounterPotionUses(state.encounter);
         const hasPotions = potionOptionsFor(state).length > 0;
         const canRaiseShadow = raiseShadowOptionsFor(state).length > 0;
         const canUnfuseShadow = unfuseShadowOptionsFor(state).length > 0;
 
+        if (combatSelections.qtik === 'frost_stomp') combatSelections.qtik = 'fire_melee';
         if (stunExhausted && combatSelections.qtik === 'stun') combatSelections.qtik = 'fire_melee';
-        if (used.icePatch && combatSelections.qtik === 'ice_patch') combatSelections.qtik = 'fire_melee';
+        if (icePatchExhausted && combatSelections.qtik === 'ice_patch') combatSelections.qtik = 'fire_melee';
         if (used.surge && combatSelections.tansy === 'surge') combatSelections.tansy = 'visor';
         if ((!hasPotions || potionUses.qtik >= 4) && combatSelections.qtik === 'drink') combatSelections.qtik = 'fire_melee';
         if ((!hasPotions || potionUses.tansy >= 4) && combatSelections.tansy === 'drink') combatSelections.tansy = 'visor';
@@ -5598,7 +5616,7 @@ export function createAethermoorUi(api) {
 
             const exhausted =
                 (group === 'qtik' && value === 'stun' && stunExhausted) ||
-                (group === 'qtik' && value === 'ice_patch' && used.icePatch) ||
+                (group === 'qtik' && value === 'ice_patch' && icePatchExhausted) ||
                 (group === 'tansy' && value === 'surge' && used.surge) ||
                 (group === 'qtik' && value === 'drink' && (!hasPotions || potionUses.qtik >= 4)) ||
                 (group === 'tansy' && value === 'drink' && (!hasPotions || potionUses.tansy >= 4)) ||
@@ -5616,7 +5634,9 @@ export function createAethermoorUi(api) {
                             ? 'No active shadows to unfuse'
                             : value === 'stun' && maxStuns > 1
                                 ? `Already used ${maxStuns} times in this encounter`
-                                : 'Already used in this encounter'
+                                : value === 'ice_patch' && maxIcePatches > 1
+                                    ? `Already used ${maxIcePatches} times in this encounter`
+                                    : 'Already used in this encounter'
                 : '';
 
             button.disabled = false;
@@ -5844,10 +5864,7 @@ export function createAethermoorUi(api) {
         const tansyTrinket = tansyDown ? null : equippedTrinket(crew, 'tansy');
         const trinketId = tansyTrinket?.trinket?.id || null;
         const trinketPower = tansyTrinket
-            ? trinketBudget(tansyTrinket, stats.luk, crew.level, tansyAction === 'vitals')
-            : 0;
-        const sunderShred = trinketId === 'sundering_charm'
-            ? Math.max(2, Math.round(trinketPower * 0.3))
+            ? trinketBudget(tansyTrinket, stats.luk, crew.level)
             : 0;
 
         let targetDef = 0;
@@ -5858,7 +5875,7 @@ export function createAethermoorUi(api) {
             targetDef = Math.max(
                 0,
                 target.def + bufferBonus + telegraphBonus -
-                stunReduction - fireShred - sunderShred - shadows.hexStrip
+                stunReduction - fireShred - shadows.hexStrip
             );
         }
 
@@ -5879,32 +5896,18 @@ export function createAethermoorUi(api) {
         if (trinketId === 'keen_edge') {
             trinketTurnBonus = trinketPower;
             trinketNote = ` · Fang +${trinketPower}`;
-        } else if (trinketId === 'ember_burst') {
-            const burst = Math.max(1, Math.round(trinketPower * 0.75));
-            trinketTurnBonus = burst;
-            trinketNote = ` · Ember +${burst} AoE`;
-        } else if (trinketId === 'siphon_fang') {
-            const drain = Math.max(1, Math.round(trinketPower * 0.5));
-            const heal = Math.max(1, Math.round(trinketPower * 0.25));
-            trinketTurnBonus = drain;
-            trinketNote = ` · Siphon +${drain} (+${heal} HP)`;
-        } else if (trinketId === 'sundering_charm') {
-            const chip = Math.max(1, Math.round(trinketPower * 0.35));
-            trinketTurnBonus = chip;
-            trinketNote = ` · Sunder +${chip} (−${sunderShred} DEF)`;
+        } else if (trinketId === 'umbral_ward') {
+            trinketNote = activeWeasels > 0
+                ? ` · Umbral Ward: absorbs ${trinketPower} (1 weasel)`
+                : ' · Umbral Ward: no loose weasels';
         }
 
         const qLabel = qtikDown ? "Q'tik Down" : combatActionLabel('qtik', qtikAction);
         const tLabel = tansyDown ? 'Tansy Down' : combatActionLabel('tansy', tansyAction);
-        const isAoE = qtikAction === 'frost_stomp' || tansyAction === 'overrun';
+        const isAoE = tansyAction === 'overrun';
 
         if (isAoE) {
-            const aoeFactor =
-                qtikAction === 'frost_stomp' && tansyAction === 'overrun'
-                    ? 0.75
-                    : tansyAction === 'overrun'
-                        ? 0.6
-                        : 0.5;
+            const aoeFactor = 0.6;
             const baseAoE = Math.max(0, Math.floor((effectiveAtk - targetDef) * aoeFactor));
             const stunnedPreviewId = qtikAction === 'stun' ? target?.id : null;
             const bruteCoverPreview =
@@ -5914,8 +5917,7 @@ export function createAethermoorUi(api) {
             const targetCovered =
                 bruteCoverPreview &&
                 target &&
-                target.role !== 'brute' &&
-                tansyAction !== 'visor';
+                target.role !== 'brute';
 
             const primaryBonus = fireDmg + vitalsBonus;
             const rawMinEx = baseAoE + 2 + primaryBonus;
@@ -5950,6 +5952,7 @@ export function createAethermoorUi(api) {
         const vitalsPierce = Math.floor(summons / 2);
         const qtikAwakened = (crew.level || 1) >= QTIK_AWAKENING_LEVEL;
         const maxStuns = qtikMaxStunCharges(crew.level);
+        const maxIcePatches = qtikMaxIcePatchCharges(crew);
 
         const descriptions = {
             qtik: {
@@ -5974,14 +5977,11 @@ export function createAethermoorUi(api) {
                     'for the turn. Cancels its current Elite/Boss telegraph. ' +
                     'A guarding Brute may intercept.',
                 ice_patch:
-                    'Once per encounter. Freezes the floor: enemies miss on ' +
-                    'rolls 1–3 for all three exchanges and Brute Guard (including ' +
-                    'backline AoE Cover) is stripped for the turn.',
-                frost_stomp:
-                    'Hits all living enemies each exchange (50% of ATK − DEF + roll; ' +
-                    '75% when paired with Overrun; halved on backline foes while an ' +
-                    'unstunned Brute lives). Excess damage spills forward and ' +
-                    'interrupts ordinary specialists in Exchange 1.',
+                    `${maxIcePatches > 1 ? `Up to ${maxIcePatches} times per encounter (Permafrost Seal).` : 'Once per encounter.'} ` +
+                    'Freezes the floor: knocks down every foe on Exchange 1 (guaranteed miss ' +
+                    'and specialist interrupt) and strips Brute Guard & AoE Cover for the whole turn. ' +
+                    'Enemies roll normally on Exchanges 2–3' +
+                    (maxIcePatches > 1 ? ' (Permafrost Seal suppresses enemy roll-6 spikes on Ex2–3).' : '.'),
                 drink:
                     'Choose a stocked potion below. Four potions per ' +
                     'character per encounter, including cleansing tonics. ' +
@@ -5994,16 +5994,16 @@ export function createAethermoorUi(api) {
                     'specialist action or Elite/Boss passive stack on its first ' +
                     'un-interrupted response of the turn, and disrupts on enemy ' +
                     'rolls 2–4 on remaining exchanges. Does not cancel telegraphs. ' +
-                    `Enemy roll 1 grants Exposed (+${stats.luk} damage).`,
+                    `Whenever Visor disrupts a foe (or enemy rolls 1), grants Exposed (+${stats.luk} damage on the next strike).`,
                 vitals:
                     'Doubles loose-weasel and Shadow-Skirmisher attack contributions. ' +
-                    'Boosts Tansy’s equipped Keystone Trinket by 1.5×. On rolls 2–6, ' +
+                    'On rolls 2–6, ' +
                     `pierces up to ${vitalsPierce} target DEF based on current summons.`,
                 overrun:
                     'AoE weasel swarm. Hits all living foes each exchange (60% of ' +
-                    'ATK − DEF + roll; 75% when paired with Frost Stomp; halved on ' +
-                    'backline foes while an unstunned Brute lives unless Ice Patch ' +
-                    'is active). Excess damage spills forward.',
+                    'ATK − DEF + roll; halved on backline foes while an unstunned ' +
+                    'Brute lives unless Ice Patch is active). Excess damage spills forward.',
+
                 recall:
                     'Removes loose-weasel attack participation and protects ' +
                     'loose weasels from Carapace/Cleave destruction (does NOT ' +
@@ -6147,7 +6147,6 @@ export function createAethermoorUi(api) {
         { value: 'bodyguard', label: 'Bodyguard' },
         { value: 'stun', label: 'Stun' },
         { value: 'ice_patch', label: 'Ice Patch' },
-        { value: 'frost_stomp', label: 'Frost Stomp' },
         { value: 'drink', label: 'Drink Potion' }
     ];
 
@@ -6408,14 +6407,12 @@ export function createAethermoorUi(api) {
                         .filter(hit => hit.damage > 0)
                         .map(hit => `${foeLabel(hit.id)} −${hit.damage} HP (${hit.hp} left)`);
                     const rollTag = `[P:${exchange.playerRoll}${exchange.enemyRoll != null ? `/E:${exchange.enemyRoll}` : ''}]`;
-                    const missNote = exchange.enemyMiss
-                        ? (exchange.enemyRoll === 1 ? '  Enemy attack missed (rolled 1).' : '  Enemy attack missed (Ice Patch).')
-                        : null;
                     const rawEffects = (exchange.effects || []).map(cleanLogLine);
-                    const hasIndividualInterrupts = rawEffects.some(line => line.includes('was interrupted by Frost Stomp'));
-                    const cleanedEffects = rawEffects.filter(line =>
-                        !(hasIndividualInterrupts && line === 'Frost Stomp interrupted ordinary specialists for Ex1')
-                    );
+                    const hasIcePatchKnockdown = rawEffects.some(line => line.startsWith('Ice Patch knocked down'));
+                    const missNote = exchange.enemyMiss && !hasIcePatchKnockdown
+                        ? '  Enemy attack missed (rolled 1).'
+                        : null;
+                    const cleanedEffects = rawEffects;
                     const tansyDamageAlreadyStated = exchange.backlineDamage > 0 && cleanedEffects.some(line =>
                         line.includes(`dealt ${exchange.backlineDamage} damage to Tansy`) ||
                         line.includes(`dealt ${exchange.backlineDamage} splash to Tansy`) ||

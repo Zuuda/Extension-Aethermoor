@@ -120,10 +120,11 @@ export function createAethermoorUi(api) {
         document.getElementById('aethermoor_shadow_imprint_popup')?.remove();
         document.getElementById('aethermoor_loot_popup')?.remove();
     }
-
-    function scheduleAethermoorContractNotifications(before, after, metadata) {
+   
+    function scheduleAethermoorContractNotifications(before, after, metadata, options = {}) {
         const oldJournal = ensureQuestJournal(clone(before));
         const newJournal = ensureQuestJournal(clone(after));
+        const skipOffers = new Set(options.skipOfferedQuestIds || []);
 
         const oldOffers = new Set(
             oldJournal.offered.map(quest => quest.id)
@@ -177,7 +178,7 @@ export function createAethermoorUi(api) {
         }
 
         for (const quest of newJournal.offered) {
-            if (!oldOffers.has(quest.id)) {
+            if (!oldOffers.has(quest.id) && !skipOffers.has(quest.id)) {
                 notices.push({
                     type: 'offered',
                     questId: quest.id
@@ -232,6 +233,30 @@ export function createAethermoorUi(api) {
                 aethermoorContractNotifications.push(...scheduledNotices);
                 void showNextAethermoorContractNotification();
             }
+        }, 0);
+    }
+
+    function scheduleOfferedQuestPopups(questIds, metadata) {
+        const ids = [...new Set((questIds || []).filter(Boolean))];
+        if (ids.length === 0) return;
+
+        const epoch = aethermoorContractNotificationEpoch;
+        const scheduledNotices = ids.map(questId => ({
+            type: 'offered',
+            questId,
+            metadata
+        }));
+
+        setTimeout(() => {
+            if (
+                epoch !== aethermoorContractNotificationEpoch ||
+                getContext().chatMetadata !== metadata
+            ) {
+                return;
+            }
+
+            aethermoorContractNotifications.push(...scheduledNotices);
+            void showNextAethermoorContractNotification();
         }, 0);
     }
 

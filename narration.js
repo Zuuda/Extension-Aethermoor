@@ -275,7 +275,7 @@ export function xpProgressCardHtml(crew, levelUps = []) {
             rightHtml: `<b style="color:#ffffff;">Lv ${oldLevel} → Lv ${crew.level} (${crew.xp}/${threshold} XP)</b>`,
             bodyHtml:
                 `<div>• <b>Vitality:</b> Q'tik ${before.qtikMaxHp} → <b style="color:#4ade80;">${after.qtikMaxHp} HP</b> | Tansy ${before.tansyMaxHp} → <b style="color:#4ade80;">${after.tansyMaxHp} HP</b>${regenPart}</div>` +
-                `<div>• <b>Parameters:</b> ATK ${before.atk} → <b style="color:#4ade80;">${after.atk}</b> | DEF ${before.def} → <b style="color:#4ade80;">${after.def}</b> | LUK ${before.luk} → <b style="color:#4ade80;">${after.luk}</b></div>` +
+                `<div>• <b>Parameters:</b> ATK ${before.atk} → <b style="color:#4ade80;">${after.atk}</b> | DEF ${before.def} → <b style="color:#4ade80;">${after.def}</b> | FIN ${before.luk} → <b style="color:#4ade80;">${after.luk}</b></div>` +
                 summonsLine +
                 awakeningLine,
             buttons: ['close']
@@ -302,7 +302,7 @@ function formatAcquiredBonusHtml(item) {
         tansyMaxHp: 'Tansy MaxHP',
         qtikMaxHp: "Q'tik MaxHP",
         frontlineDef: 'Frontline DEF',
-        crewLuk: 'Crew LUK'
+        crewLuk: 'Crew FIN'
     };
 
     const parts = Object.entries(item.bonus || {})

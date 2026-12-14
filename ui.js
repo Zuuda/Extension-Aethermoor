@@ -722,7 +722,7 @@ export function createAethermoorUi(api) {
         tansyMaxHp: 'Tansy MaxHP',
         qtikMaxHp: "Q'tik MaxHP",
         frontlineDef: 'Frontline DEF',
-        crewLuk: 'Crew LUK'
+        crewLuk: 'Crew FIN'
     };
 
     function formatSalvageBonuses(salvage) {
@@ -6471,7 +6471,7 @@ export function createAethermoorUi(api) {
                     openAethermoorTab('world');
                 } else {
                     const fleeHeader = result.flee
-                        ? `Turn ${result.turn} · Flee Failed (1d6=${result.flee.roll} + LUK ${result.flee.lukBonus} = ${result.flee.total} vs ${result.flee.threshold})`
+                        ? `Turn ${result.turn} · Flee Failed (1d6=${result.flee.roll} + FIN ${result.flee.lukBonus} = ${result.flee.total} vs ${result.flee.threshold})`
                         : `Turn ${result.turn} · Flee Failed`;
                     appendCombatLogRound(
                         result.summary?.encounter?.id,

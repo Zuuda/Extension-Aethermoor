@@ -504,7 +504,7 @@ export function formatAchievementBonus(bonus) {
     }
     if (bonus.atk) parts.push(`+${bonus.atk} ATK`);
     if (bonus.def) parts.push(`+${bonus.def} DEF`);
-    if (bonus.luk) parts.push(`+${bonus.luk} LUK`);
+    if (bonus.luk) parts.push(`+${bonus.luk} FIN`);
     return parts.join(', ') || 'None';
 }
 

@@ -261,32 +261,53 @@ export function rollTrinketFromState(
     zone,
     rarity = 'uncommon',
     source = 'instance',
-    sourceId = null
+    sourceId = null,
+    { skipIfNoUpgrade = false } = {}
 ) {
     assert(ZONES[zone], `Unknown trinket zone: ${zone}`);
 
-    const ownedIds = new Set([
-        ...(state.stats?.equippedTrinketIds || []),
-        state.crew?.gear?.tansy?.neck?.trinket?.id,
-        state.crew?.gear?.qtik?.amulet?.trinket?.id,
-        ...(state.inventory?.bagReserves || []).map(item => item?.trinket?.id),
-        ...(state.inventory?.activeTradeListings || []).map(item => item?.trinket?.id)
-    ].filter(Boolean));
+    const rarityInfo = LOOT_RARITY_INFO[rarity];
+    assert(rarityInfo, `Unsupported trinket rarity: ${rarity}`);
+    const rawStat = lootStatFromRarity(zone, rarity);
+
+    const bestOwnedStat = new Map();
+    const recordOwned = item => {
+        const id = item?.trinket?.id;
+        if (!id) return;
+        const stat = Number(item.stat ?? item.rawStat ?? 0);
+        if (stat > (bestOwnedStat.get(id) || 0)) {
+            bestOwnedStat.set(id, stat);
+        }
+    };
+
+    recordOwned(state.crew?.gear?.tansy?.neck);
+    recordOwned(state.crew?.gear?.qtik?.amulet);
+    for (const item of state.inventory?.bagReserves || []) recordOwned(item);
+    for (const item of state.inventory?.activeTradeListings || []) recordOwned(item);
 
     const allCandidates = [
         ...KEYSTONE_TRINKETS.tansy.map(def => ({ owner: 'tansy', slot: 'neck', def })),
         ...KEYSTONE_TRINKETS.qtik.map(def => ({ owner: 'qtik', slot: 'amulet', def }))
     ];
-    const unowned = allCandidates.filter(entry => !ownedIds.has(entry.def.id));
-    const pool = unowned.length > 0 ? unowned : allCandidates;
+    const unowned = allCandidates.filter(entry => !bestOwnedStat.has(entry.def.id));
+    const upgrades = allCandidates.filter(
+        entry => (bestOwnedStat.get(entry.def.id) || 0) < rawStat
+    );
+
+    if (skipIfNoUpgrade && unowned.length === 0 && upgrades.length === 0) {
+        return null;
+    }
+
+    const pool = unowned.length > 0
+        ? unowned
+        : upgrades.length > 0
+            ? upgrades
+            : allCandidates;
     const { owner, slot, def } = pool[roll(state, pool.length) - 1];
 
     const variant = owner === 'tansy'
         ? (roll(state, 2) === 1 ? 'luck' : 'vitality')
         : (roll(state, 2) === 1 ? 'bulwark' : 'vitality');
-    const rarityInfo = LOOT_RARITY_INFO[rarity];
-    assert(rarityInfo, `Unsupported trinket rarity: ${rarity}`);
-    const rawStat = lootStatFromRarity(zone, rarity);
 
     return {
         name: `${ZONE_LOOT_MATERIALS[zone]} ${def.name}`,
@@ -297,9 +318,9 @@ export function rollTrinketFromState(
         rarityColor: rarityInfo.color,
         rawStat,
         sellValue: rawStat * 2,
-        bound: false,
+        bound: true,
         classRestricted: false,
-        tradeStreamEligible: true,
+        tradeStreamEligible: false,
         bonus: lootBonus(owner, slot, variant, rawStat),
         trinket: {
             id: def.id,
@@ -310,6 +331,7 @@ export function rollTrinketFromState(
         ...(sourceId ? { acquiredAtSource: sourceId } : {})
     };
 }
+
 
 export const SHADOW_UNLOCK_LEVEL = 10;
 export const QTIK_AWAKENING_LEVEL = 10;
@@ -988,7 +1010,9 @@ export function rollLootFromState(
     const slotRoll = roll(state, slots.length);
     const rarityRoll = source === 'wild'
         ? roll(state, 6)
-        : undefined;
+        : source === 'elite'
+            ? roll(state, 10)
+            : undefined;
 
     return {
         ...resolveLootSeed({
@@ -1005,7 +1029,7 @@ export function resolveLootSeed(test, state = null) {
     assert(ZONES[test.zone], `Unknown zone: ${test.zone}`);
 
     assert(
-        ['wild', 'elite', 'boss'].includes(test.source),
+        ['wild', 'elite', 'rare', 'boss'].includes(test.source),
         `Unsupported loot source: ${test.source}`
     );
 
@@ -1022,11 +1046,26 @@ export function resolveLootSeed(test, state = null) {
 
     const loot = slots[test.slotRoll - 1];
 
-    const rarity = test.source === 'wild'
-        ? lootRarityFromRoll(test.rarityRoll)
-        : test.source === 'elite'
-            ? 'uncommon'
-            : 'epic';
+    let rarity;
+    if (test.source === 'wild') {
+        rarity = lootRarityFromRoll(test.rarityRoll);
+    } else if (test.source === 'elite') {
+        if (test.rarityRoll !== undefined) {
+            assert(
+                Number.isInteger(test.rarityRoll) &&
+                test.rarityRoll >= 1 &&
+                test.rarityRoll <= 10,
+                'elite rarityRoll must be 1-10'
+            );
+            rarity = test.rarityRoll <= 3 ? 'rare' : 'uncommon';
+        } else {
+            rarity = 'uncommon';
+        }
+    } else if (test.source === 'rare') {
+        rarity = 'rare';
+    } else {
+        rarity = 'epic';
+    }
 
     const rarityInfo = LOOT_RARITY_INFO[rarity];
     const rawStat = lootStatFromRarity(test.zone, rarity);
@@ -1062,8 +1101,8 @@ export function resolveLootSeed(test, state = null) {
         ),
         classRestricted: !loot.usable,
 
-        // Any never-equipped gear is unbound and may be listed.
-        tradeStreamEligible: true
+        // Only off-class gear and skill tomes may be listed on Aether-Net.
+        tradeStreamEligible: !loot.usable
     };
 
     if (!loot.usable) {

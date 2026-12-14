@@ -214,36 +214,21 @@ export function gearBonus(owner, slot, item) {
 /*
  * KEYSTONE TRINKET & LUK SCALING MATH
  *
- * Random crits (1-in-6 normally, 1-in-3 with Vitals, adding 0.5x baseHit + LUK)
- * were removed to eliminate feast-or-famine RNG. Their average per-turn damage
- * budget across a 3-exchange turn was:
- *   Normal: 0.25 * baseHit + 0.5 * LUK
- *   Vitals: 0.50 * baseHit + 1.0 * LUK
+ * Random crits were removed to eliminate feast-or-famine RNG. Their budget
+ * lives in 4 build-defining Keystone Trinkets (2 for Tansy `neck`, 2 for
+ * Q'tik `amulet`), keeping their full modular slot stats (HP/LUK or HP/DEF):
+ *   - Tansy: Executioner's Fang (Hammer Ex1 burst) vs. Umbral Ward
+ *     (sacrifices 1 loose weasel to absorb damage aimed at Tansy — never heals).
+ *   - Q'tik: Thorns Ward (DEF-scaled frontline reflect) vs. Permafrost Seal
+ *     (+1 Ice Patch charge; Ice Patch suppresses enemy roll-6 spikes on Ex2–3).
  *
- * That exact budget is redistributed into once-per-turn Keystone Trinkets on
- * Tansy's `neck` slot and reactive frontline Keystones on Q'tik's `amulet` slot.
- * Trinkets KEEP their normal modular slot stats (HP/LUK or HP/DEF) so Q'tik
- * never loses one of her 4 stat slots.
- *
- * Tansy Trinket Power Formula:
+ * Tansy Trinket Power Formula (same across all Tansy buttons — no Vitals bias):
  *   baseBudget     = trinketStat * 2
  *   lukMultiplier  = 1 + LUK / (LUK + 10 + 2 * level)
- *   vitalsBoost    = 1.5 when Tansy uses Vitals, else 1.0
- *   power          = round(baseBudget * lukMultiplier * vitalsBoost)
+ *   power          = round(baseBudget * lukMultiplier)
  *
- * Diminishing-returns LUK curve:
- *   - No hard cap needed; smoothly approaches 2.0x asymptotically.
- *   - Because (2 * level) rises on every level-up, old LUK gear gradually loses
- *     potency until upgraded.
- *   - Reference check (Zone 2, Lv 6, Uncommon stat 5, LUK 13):
- *     10 * (1 + 13 / 35) = 13.7 (~14 dmg/turn vs ~14.5 old crit average).
- *
- * When adding new trinkets:
- *   - Tansy (`neck`) effects fire once per turn on Exchange 1 and scale from
- *     `power` (100% for single-target, ~55% for AoE, ~50% dmg + 25% heal for
- *     siphon, ~35% dmg + 30% DEF shred for sunder).
- *   - Q'tik (`amulet`) effects are reactive (1/turn) and scale from trinket
- *     `stat` and/or frontline DEF, never Crew ATK or LUK.
+ * Reference check (Zone 2, Lv 6, Uncommon stat 5, LUK 13):
+ *   10 * (1 + 13 / 35) = 13.7 (~14 dmg strike or ~14 Veil absorb/turn).
  */
 
 export function lukTrinketMultiplier(luk, level) {
@@ -259,12 +244,16 @@ export function equippedTrinket(crew, owner) {
     return item?.trinket?.id && stat > 0 ? item : null;
 }
 
-export function trinketBudget(item, luk, level, vitalsActive = false) {
+export function trinketBudget(item, luk, level) {
     const stat = Number(item?.stat ?? item?.rawStat ?? 0);
     if (!item?.trinket?.id || stat <= 0) return 0;
     const base = stat * 2;
-    const scaled = base * lukTrinketMultiplier(luk, level) * (vitalsActive ? 1.5 : 1);
+    const scaled = base * lukTrinketMultiplier(luk, level);
     return Math.max(1, Math.round(scaled));
+}
+
+export function qtikMaxIcePatchCharges(crew) {
+    return equippedTrinket(crew, 'qtik')?.trinket?.id === 'permafrost_seal' ? 2 : 1;
 }
 
 export function rollTrinketFromState(

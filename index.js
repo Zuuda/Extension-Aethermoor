@@ -10443,10 +10443,23 @@ function resolveSelectedQuestEvent(test) {
     if (test.deferCompletion === true && isImmediateOnSiteCompletion) {
         state.pendingQuestCompletions ||= [];
         const pendingId = `found:${discovery.id}`;
-        if (state.pendingQuestCompletions.some(entry => entry.id === pendingId)) {
+        const existingPending = state.pendingQuestCompletions.find(
+            entry => entry.id === pendingId
+        );
+        if (existingPending) {
+            const metaChanged = Boolean(
+                test.replyMeta &&
+                (
+                    existingPending.replyMeta?.replySlot !== test.replyMeta.replySlot ||
+                    existingPending.replyMeta?.swipeId !== test.replyMeta.swipeId
+                )
+            );
+            if (metaChanged) {
+                existingPending.replyMeta = clone(test.replyMeta);
+            }
             return {
                 ok: true,
-                created: false,
+                created: metaChanged,
                 deferred: true,
                 action: 'quest_event',
                 event: 'found',
@@ -10620,7 +10633,7 @@ function resolveQuestAction(test) {
                 }
             }
         }
-        if (quest.instanceId && ['cancelled', 'failed'].includes(quest.status)) {
+        if (quest.instanceId && ['declined', 'cancelled', 'failed'].includes(quest.status)) {
             const linkedSite = state.instances?.[quest.instanceId];
             if (linkedSite?.rooms) {
                 for (const room of Object.values(linkedSite.rooms)) {
@@ -11081,8 +11094,9 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
     state.inventory.bagReserves.splice(itemIndex, 1);
 
     if (oldItem && Number(oldItem.stat) > 0) {
+        const { stat: _wornStat, ...reserveBase } = oldItem;
         state.inventory.bagReserves.push({
-            ...oldItem,
+            ...reserveBase,
             name: oldItem.name || 'Replaced gear',
             owner: item.owner,
             slot: targetSlot,
@@ -11701,7 +11715,11 @@ function resolveVendorReforge(test) {
     }
 
     assert(item?.trinket?.id, 'Only Keystone Trinkets can be reforged');
-    const currentStat = Number(item.stat ?? item.rawStat ?? 0);
+    const currentStat = Number(
+        test.location === 'worn'
+            ? (item.stat ?? item.rawStat ?? 0)
+            : (item.rawStat ?? item.stat ?? 0)
+    );
     assert(
         currentStat < targetStat,
         `${item.name} is already at or above this region's reforge floor (Stat ${targetStat})`
@@ -11711,7 +11729,11 @@ function resolveVendorReforge(test) {
     state.crew.purse = purseBefore - cost;
 
     item.rawStat = targetStat;
-    if (test.location === 'worn') item.stat = targetStat;
+    if (test.location === 'worn') {
+        item.stat = targetStat;
+    } else {
+        delete item.stat;
+    }
     item.sellValue = targetStat * 2;
     item.bound = true;
     item.tradeStreamEligible = false;
@@ -11858,16 +11880,26 @@ function resolveCastAction(test) {
 
     settlement.cast ||= {};
     const castKey = name.toLowerCase();
+    let existingEntry = settlement.cast[castKey] || null;
     for (const [existingKey, entry] of Object.entries(settlement.cast)) {
         if (
             existingKey !== castKey &&
             typeof entry?.name === 'string' &&
             entry.name.toLowerCase() === castKey
         ) {
+            existingEntry ||= entry;
             delete settlement.cast[existingKey];
         }
     }
-    settlement.cast[castKey] = { name, role, blurb };
+    const isNewThisSlot =
+        Number.isInteger(test.replySlot) &&
+        (!existingEntry || existingEntry.createdAtSlot === test.replySlot);
+    settlement.cast[castKey] = {
+        name,
+        role,
+        blurb,
+        ...(isNewThisSlot ? { createdAtSlot: test.replySlot } : {})
+    };
 
     // Pinned names never return from the name ledger.
     state.world.usedNames ||= [];
@@ -11951,19 +11983,15 @@ function resolveSubplotAction(test) {
     assert(cleaned.length >= 10, 'Subplot description is too short to be meaningful');
 
     // Updating an active subplot's description is allowed (escalations).
+    const isNewThisSlot =
+        Number.isInteger(test.replySlot) &&
+        (!existing || existing.createdAtSlot === test.replySlot);
     state.world.subplots[test.id] = {
         id: test.id,
         status: 'active',
         text: cleaned,
-        startedAtZone: existing?.startedAtZone ?? state.zone
-    };
-
-    return {
-        ok: true,
-        created: true,
-        action: 'subplot',
-        subplot: clone(state.world.subplots[test.id]),
-        state
+        startedAtZone: existing?.startedAtZone ?? state.zone,
+        ...(isNewThisSlot ? { createdAtSlot: test.replySlot } : {})
     };
 }
 /*
@@ -15331,10 +15359,23 @@ function resolveBatch(args) {
                     if (test.deferCompletion === true) {
                         state.pendingQuestCompletions ||= [];
                         const pendingId = `delivered:${quest.id}`;
-                        if (state.pendingQuestCompletions.some(entry => entry.id === pendingId)) {
+                        const existingPending = state.pendingQuestCompletions.find(
+                            entry => entry.id === pendingId
+                        );
+                        if (existingPending) {
+                            const metaChanged = Boolean(
+                                test.replyMeta &&
+                                (
+                                    existingPending.replyMeta?.replySlot !== test.replyMeta.replySlot ||
+                                    existingPending.replyMeta?.swipeId !== test.replyMeta.swipeId
+                                )
+                            );
+                            if (metaChanged) {
+                                existingPending.replyMeta = clone(test.replyMeta);
+                            }
                             result = {
                                 ok: true,
-                                created: false,
+                                created: metaChanged,
                                 deferred: true,
                                 action: 'quest_delivery',
                                 questId: quest.id,
@@ -15342,6 +15383,7 @@ function resolveBatch(args) {
                             };
                             break;
                         }
+
                         state.pendingQuestCompletions.push({
                             id: pendingId,
                             kind: 'quest_delivery',
@@ -17695,17 +17737,17 @@ function extractAethermoorQuestEvents(text) {
                 supplies: match[1].trim()
             });
         }
-
         const expensePattern =
             /<AETHERMOOR:EXPENSE\b([^>]*?)\/?>/g;
 
         for (const match of plan[1].matchAll(expensePattern)) {
             const attrs = parseTagAttrs(match[1]);
-            if (!/^[1-9]\d*$/.test(attrs.amount || '')) continue;
+            const amountMatch = /^([1-9]\d*)s?$/i.exec((attrs.amount || '').trim());
+            if (!amountMatch) continue;
             const reason = (attrs.reason || '').trim().slice(0, 120);
             events.push({
                 event: 'expense',
-                amount: Number(attrs.amount),
+                amount: Number(amountMatch[1]),
                 reason: reason.length > 0 ? reason : 'Civilian expense'
             });
         }
@@ -17913,7 +17955,8 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'subplot',
                         id: event.id,
                         status: event.status,
-                        text: event.text
+                        text: event.text,
+                        ...slotArg
                     }]
                 });
             } else if (event.event === 'cast') {
@@ -17923,9 +17966,11 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'cast',
                         npcName: event.name,
                         role: event.role,
-                        text: event.text
+                        text: event.text,
+                        ...slotArg
                     }]
                 });
+
             } else if (event.event === 'spine_log') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -18746,6 +18791,38 @@ globalThis.aethermoorMechanicsInterceptor =
 
         const state = metadata?.[AETHERMOOR_METADATA_KEY]?.state;
         const contextState = state ? clone(state) : null;
+
+        const activeSwipeReplySlot =
+            isSwipeOrRegen && Number.isInteger(turnPosition)
+                ? turnPosition + 1
+                : null;
+
+        if (contextState && activeSwipeReplySlot !== null) {
+            if (contextState.gmQuestProposals?.pending?.replySlot === activeSwipeReplySlot) {
+                contextState.gmQuestProposals.pending = null;
+            }
+            const curZoneRec = contextState.world?.zones?.[contextState.zone];
+            if (Array.isArray(curZoneRec?.spineLogs)) {
+                curZoneRec.spineLogs = curZoneRec.spineLogs.filter(
+                    entry => entry?.replySlot !== activeSwipeReplySlot
+                );
+            }
+            for (const settlement of Object.values(contextState.world?.settlements || {})) {
+                if (!settlement?.cast) continue;
+                for (const [key, entry] of Object.entries(settlement.cast)) {
+                    if (entry?.createdAtSlot === activeSwipeReplySlot) {
+                        delete settlement.cast[key];
+                    }
+                }
+            }
+            if (contextState.world?.subplots) {
+                for (const [id, entry] of Object.entries(contextState.world.subplots)) {
+                    if (entry?.createdAtSlot === activeSwipeReplySlot) {
+                        delete contextState.world.subplots[id];
+                    }
+                }
+            }
+        }
 
         const questJournal = contextState
             ? ensureQuestJournal(contextState)

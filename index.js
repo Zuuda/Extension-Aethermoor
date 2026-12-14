@@ -7,6 +7,7 @@ import {
     WORLD_FLAVORS,
     WORLD_ZONE_OVERRIDES,
     ONWARD_DIRECTIONS,
+    KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
     QUEST_ARCHETYPES,
     QUEST_ARCHETYPES_BY_CHANNEL,
@@ -39,6 +40,7 @@ import {
     SHADOW_UNLOCK_LEVEL,
     QTIK_AWAKENING_LEVEL,
     qtikMaxStunCharges,
+    qtikMaxIcePatchCharges,
     SHADOW_TYPE_LABELS,
     shadowTierFromLevel,
     shadowSummaryText,
@@ -145,7 +147,34 @@ import { createAethermoorUi } from './ui.js';
  *   The LLM provider strips that exact token from replies, corrupting pasted
  *   patches. Lowercase (`final`, `finale`) and all-caps (`FINAL`, `FINALE`)
  *   are safe; prefer `isClimax` / `Last` / `Climax`.
+ *
+ * DESIGN PHILOSOPHY & BALANCE INVARIANTS (do not drift across future passes):
+ * 1. RP-first story with a coat of MUX paint: progression, loot, and combat
+ *    are fuel to move across regions, meet locals, and discover vistas — not
+ *    an MMO grind spreadsheet.
+ * 2. Two fight types only:
+ *    - Trash packs are Skirmisher delivery vehicles whose job is whittling
+ *      Tansy's persistent Shadow-Veil (the only resource that persists
+ *      between fights). Do not tune the whole game around trash-mob parity.
+ *    - Elites & Bosses are the real tactical tests.
+ * 3. Role purity: Q'tik is the Anvil & Control (never the main or AoE DPS). Tansy is the
+ *    Hammer & Commander (single-target & AoE damage). Each character's gear
+ *    affects only their own powers.
+ * 4. Protected kryptonites:
+ *    - Q'tik's weakness is stacking debuffs (never let stances or trinkets
+ *      cleanse or ignore debuffs; her regen/DEF handle straight damage).
+ *    - Tansy's weakness is persistent Veil attrition (no out-of-combat Veil
+ *      regen and no healing trinkets that replace potions, Inns, or Lv 10
+ *      Shadow-Mender).
+ * 5. Deterministic buttons over feast-or-famine RNG: pressing an active skill
+ *    or equipping a Keystone Trinket must produce a reliable tactical result rather than praying for a d6 roll.
+ * 6. Zones are difficulty sliders: punch-up XP exists so an over-geared crew
+ *    can jump into a harder zone instead of sitting in a solved one.
+ * 7. Ideal progression pacing: Zone 1 = Stun/Vitals basics (3-mob packs); Zone 2 =
+ *    4–5 mob packs (Bodyguard, Visor, Ice Patch + Overrun); Lv 10 (~Zone 3)
+ *    = Q'tik First Awakening & Tansy's Shadow Deck.
  */
+
  
 function nextCandidateProfiles(zoneRecord) {
     const profile = zoneRecord?.geography?.profile || 'valley';
@@ -744,6 +773,74 @@ function ensureWorldRecords(state) {
 
     if (ensureKnownInstance(state)) {
         changed = true;
+    }
+
+    if (migrateLegacyTrinkets(state)) {
+        changed = true;
+    }
+
+    return changed;
+}
+
+const LEGACY_TRINKET_MAP = {
+    ember_burst: 'keen_edge',
+    sundering_charm: 'keen_edge',
+    siphon_fang: 'umbral_ward',
+    bastion_seal: 'thorns_ward',
+    rime_pulse: 'permafrost_seal'
+};
+
+function migrateLegacyTrinkets(state) {
+    let changed = false;
+    const allDefs = new Map(
+        [...KEYSTONE_TRINKETS.tansy, ...KEYSTONE_TRINKETS.qtik]
+            .map(def => [def.id, def])
+    );
+
+    const migrateItem = item => {
+        const oldId = item?.trinket?.id;
+        if (!oldId) return;
+        const nextId = LEGACY_TRINKET_MAP[oldId] || oldId;
+        const def = allDefs.get(nextId);
+        if (!def) return;
+
+        if (
+            oldId !== nextId ||
+            item.trinket.name !== def.name ||
+            item.trinket.summary !== def.summary
+        ) {
+            const oldName = item.trinket.name;
+            if (typeof item.name === 'string' && oldName && item.name.endsWith(oldName)) {
+                item.name = `${item.name.slice(0, -oldName.length)}${def.name}`;
+            } else if (oldId !== nextId) {
+                item.name = def.name;
+            }
+            item.trinket = {
+                id: def.id,
+                name: def.name,
+                summary: def.summary
+            };
+            changed = true;
+        }
+    };
+
+    migrateItem(state.crew?.gear?.tansy?.neck);
+    migrateItem(state.crew?.gear?.qtik?.amulet);
+    for (const item of state.inventory?.bagReserves || []) migrateItem(item);
+    for (const item of state.inventory?.activeTradeListings || []) migrateItem(item);
+
+    if (Array.isArray(state.stats?.equippedTrinketIds)) {
+        const mapped = [];
+        for (const id of state.stats.equippedTrinketIds) {
+            const nextId = LEGACY_TRINKET_MAP[id] || id;
+            if (allDefs.has(nextId) && !mapped.includes(nextId)) {
+                mapped.push(nextId);
+            }
+        }
+        if (JSON.stringify(mapped) !== JSON.stringify(state.stats.equippedTrinketIds)) {
+            state.stats.equippedTrinketIds = mapped;
+            changed = true;
+        }
     }
 
     return changed;
@@ -2382,14 +2479,11 @@ function evaluateAethermoorAchievements(
     const trinketFeats = afterState.encounter?.trinketFeats || {};
     if (trinketFeats.reactiveKill) stats.trinketReactiveKill = true;
     if (trinketFeats.noDent) stats.trinketNoDent = true;
-    if (trinketFeats.flashFreeze) stats.trinketFlashFreeze = true;
     if (trinketFeats.collateralSpill) stats.trinketCollateral = true;
-    if (trinketFeats.crowdControl) stats.trinketCrowdControl = true;
 
     const combatFeats = afterState.encounter?.combatFeats || {};
     if (combatFeats.stampede) stats.stampede = true;
     if (combatFeats.cleanSweep) stats.cleanSweep = true;
-    if (combatFeats.slipperyFloor) stats.slipperyFloor = true;
     if (combatFeats.deadToRights) stats.deadToRights = true;
 
     const justClearedEncounter =
@@ -2409,8 +2503,7 @@ function evaluateAethermoorAchievements(
     if (justClearedEncounter) {
         const enc = afterState.encounter;
         stats.mobSilver += Number(caseResult?.rewards?.silver || 0);
-        if (trinketFeats.bloodPrice) stats.trinketBloodPrice = true;
-        if (trinketFeats.crackShell) stats.trinketCrackShell = true;
+        if (trinketFeats.doubleIcePatch) stats.trinketFlashFreeze = true;
         if (combatFeats.usedBodyguard === true && combatFeats.nonBodyguardQtik !== true) {
             stats.holdTheLine = true;
         }
@@ -2700,7 +2793,6 @@ function evaluateAethermoorAchievements(
         full_swarm: Boolean(stats.fullSwarm),
         stampede: Boolean(stats.stampede),
         clean_sweep: Boolean(stats.cleanSweep),
-        slippery_floor: Boolean(stats.slipperyFloor),
         dead_to_rights: Boolean(stats.deadToRights),
         blitz: Boolean(stats.blitz),
         clean_bill: Boolean(stats.cleanBill),
@@ -2791,15 +2883,11 @@ function evaluateAethermoorAchievements(
         shadow_not_today: Boolean(stats.shadowNotToday),
         trinket_first: stats.equippedTrinketIds.length >= 1,
         trinket_pair: Boolean(wornTansyTrinket && wornQtikTrinket),
-        trinket_collector: stats.equippedTrinketIds.length >= 4,
-        trinket_reliquary: stats.equippedTrinketIds.length >= 7,
+        trinket_reliquary: stats.equippedTrinketIds.length >= 4,
         trinket_stop_hitting: Boolean(stats.trinketReactiveKill),
         trinket_no_dent: Boolean(stats.trinketNoDent),
         trinket_flash_freeze: Boolean(stats.trinketFlashFreeze),
-        trinket_collateral: Boolean(stats.trinketCollateral),
-        trinket_crowd_control: Boolean(stats.trinketCrowdControl),
-        trinket_blood_price: Boolean(stats.trinketBloodPrice),
-        trinket_crack_shell: Boolean(stats.trinketCrackShell)
+        trinket_collateral: Boolean(stats.trinketCollateral)
     };
 
     for (const lvl of [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]) {
@@ -3643,7 +3731,6 @@ function combatNarrativeTurn(
         bodyguard: 'Bodyguard',
         stun: 'Stun',
         ice_patch: 'Ice Patch',
-        frost_stomp: 'Frost Stomp',
         drink: 'Drink',
         visor: 'Visor',
         vitals: 'Vitals',
@@ -3711,8 +3798,10 @@ function combatNarrativeTurn(
             if ((m = /^(.+) destroyed 1 melee weasel$/.exec(effect))) {
                 weaselsLost += 1;
                 weaselCause ||= m[1];
-            } else if ((m = /^(\S+) was interrupted by Frost Stomp$/.exec(effect))) {
-                notes.add(`Frost Stomp interrupted ${foeName(m[1])}`);
+            } else if (effect.startsWith('Ice Patch knocked down')) {
+                notes.add('Ice Patch knocked down every foe on the opening exchange');
+            } else if (effect.startsWith('Permafrost Seal suppressed')) {
+                notes.add('Permafrost Seal blunted an enemy surge on the ice');
             } else if ((m = /^(\S+) lost its Ex1 response to Stun$/.exec(effect))) {
                 notes.add(`Stun disrupted ${foeName(m[1])}`);
             } else if ((m = /^(\S+) intercepted Stun with Guard/.exec(effect))) {
@@ -3727,16 +3816,8 @@ function combatNarrativeTurn(
                 notes.add('Visor exposed a weak point');
             } else if (effect.startsWith('Executioner’s Fang struck')) {
                 notes.add('Executioner’s Fang triggered');
-            } else if (effect.startsWith('Ember Burst hit')) {
-                notes.add('Ember Burst scorched the pack');
-            } else if (effect.startsWith('Siphon Fang dealt')) {
-                notes.add('Siphon Fang drained life for Tansy');
-            } else if (effect.startsWith('Sundering Charm dealt')) {
-                notes.add('Sundering Charm shredded enemy armor');
-            } else if (effect.startsWith('Rime Pulse chilled')) {
-                notes.add('Rime Pulse chilled the pack');
-            } else if (effect.startsWith('Bastion Seal absorbed')) {
-                notes.add('Bastion Seal absorbed frontline impact');
+            } else if (effect.startsWith('Umbral Ward sacrificed')) {
+                notes.add('a Shadow-Weasel dove in front of a blow aimed at Tansy (Umbral Ward)');
             } else if ((m = /^Thorns Ward reflected .* to (\S+)$/.exec(effect))) {
                 notes.add(`Thorns Ward reflected damage onto ${foeName(m[1])}`);
             } else if (effect.startsWith('Spiked Carapace reflected')) {
@@ -3971,10 +4052,11 @@ function resolveTurn({ state, actions, rolls }) {
             assert(actions.qtik === undefined || actions.qtik === null, "Q'tik is down and cannot act");
         } else {
             assert(
-                ['fire_melee', 'bodyguard', 'stun', 'ice_patch', 'frost_stomp', 'drink'].includes(actions.qtik),
+                ['fire_melee', 'bodyguard', 'stun', 'ice_patch', 'drink'].includes(actions.qtik),
                 `Unsupported Q'tik action: ${actions.qtik}`
             );
         }
+
         if (tansyDownAtStart) {
             assert(actions.tansy === undefined || actions.tansy === null, 'Tansy is down and cannot act');
         } else {
@@ -4046,11 +4128,15 @@ function resolveTurn({ state, actions, rolls }) {
     }
 
     const maxStuns = qtikMaxStunCharges(c.level);
-    encounter.used ||= { stun: false, stunCount: 0, icePatch: false, surge: false };
+    const maxIcePatches = qtikMaxIcePatchCharges(c);
+    encounter.used ||= { stun: false, stunCount: 0, icePatch: false, icePatchCount: 0, surge: false };
     encounter.used.surge ??= false;
     encounter.used.stunCount = Number.isInteger(encounter.used.stunCount)
         ? encounter.used.stunCount
         : (encounter.used.stun ? 1 : 0);
+    encounter.used.icePatchCount = Number.isInteger(encounter.used.icePatchCount)
+        ? encounter.used.icePatchCount
+        : (encounter.used.icePatch ? 1 : 0);
     encounter.hexStacks ||= {};
     encounter.trinketFeats ||= {};
     encounter.combatFeats ||= {};
@@ -4116,8 +4202,17 @@ function resolveTurn({ state, actions, rolls }) {
     }
 
     if (actions.qtik === 'ice_patch') {
-        assert(!encounter.used.icePatch, 'Ice Patch has already been used this fight');
-        encounter.used.icePatch = true;
+        assert(
+            encounter.used.icePatchCount < maxIcePatches,
+            maxIcePatches > 1
+                ? `Ice Patch has already been used ${maxIcePatches} times this fight`
+                : 'Ice Patch has already been used this fight'
+        );
+        encounter.used.icePatchCount += 1;
+        encounter.used.icePatch = encounter.used.icePatchCount >= maxIcePatches;
+        if (encounter.used.icePatchCount >= 2 && equippedTrinket(c, 'qtik')?.trinket?.id === 'permafrost_seal') {
+            encounter.trinketFeats.doubleIcePatch = true;
+        }
     }
 
     assert(
@@ -4193,19 +4288,22 @@ function resolveTurn({ state, actions, rolls }) {
     const tansyTrinketId = tansyTrinketItem?.trinket?.id || null;
     const qtikTrinketId = qtikTrinketItem?.trinket?.id || null;
     const tansyTrinketPower = tansyTrinketItem
-        ? trinketBudget(tansyTrinketItem, crewStats.luk, c.level, actions.tansy === 'vitals')
+        ? trinketBudget(tansyTrinketItem, crewStats.luk, c.level)
         : 0;
     const qtikTrinketStat = Number(qtikTrinketItem?.stat ?? qtikTrinketItem?.rawStat ?? 0);
     let qtikTrinketTriggered = false;
+    let tansyTrinketTriggered = false;
 
     let visorGuaranteedExchange = null;
+    let visorDisruptedThisExchange = false;
     function visorDisrupts(foe, enemyRoll, ex = 1) {
         if (actions.tansy !== 'visor' || !foe || foe.id !== actions.target) return false;
-        if (visorGuaranteedExchange === null || visorGuaranteedExchange === ex) {
-            visorGuaranteedExchange = ex;
-            return true;
-        }
-        return enemyRoll >= 2 && enemyRoll <= 4;
+        const disrupted =
+            visorGuaranteedExchange === null || visorGuaranteedExchange === ex
+                ? ((visorGuaranteedExchange = ex), true)
+                : enemyRoll >= 2 && enemyRoll <= 4;
+        if (disrupted) visorDisruptedThisExchange = true;
+        return disrupted;
     }
 
     function enemyDefense(foe, isFireTarget = false) {
@@ -4214,11 +4312,8 @@ function resolveTurn({ state, actions, rolls }) {
         const telegraphBonus = Number(activeTelegraphs.find(e => e.foe.id === foe.id)?.effect?.defenseBonus || 0);
         const stunReduction = actions.qtik === 'stun' && foe.id === stunTargetId ? 4 * enemyTier(foe.level) : 0;
         const fireShred = actions.qtik === 'fire_melee' && isFireTarget ? Math.max(2, 2 * enemyTier(foe.level)) : 0;
-        const sunderShred = tansyTrinketId === 'sundering_charm' && isFireTarget && !fleeing
-            ? Math.max(2, Math.round(tansyTrinketPower * 0.3))
-            : 0;
         const hexStrip = tansyDownAtStart ? 0 : shadowMechanics(c).hexStrip;
-        return Math.max(0, foe.def + bufferBonus + telegraphBonus - stunReduction - fireShred - sunderShred - hexStrip);
+        return Math.max(0, foe.def + bufferBonus + telegraphBonus - stunReduction - fireShred - hexStrip);
     }
 
     function destroyWeasel(effects, cause) {
@@ -4227,8 +4322,6 @@ function resolveTurn({ state, actions, rolls }) {
         weaselsDestroyed += destroyed;
         if (destroyed > 0) effects.push(`${cause} destroyed 1 melee weasel`);
     }
-
-    let enemyMissesThisTurn = 0;
 
     for (
         let ex = 0;
@@ -4239,17 +4332,19 @@ function resolveTurn({ state, actions, rolls }) {
         const p = tape.player[ex];
         const e = tape.enemy[ex];
         const effects = [];
-        if (actions.qtik === 'frost_stomp' && ex === 0) {
-            effects.push('Frost Stomp interrupted ordinary specialists for Ex1');
-        }
+        visorDisruptedThisExchange = false;
 
         const patchActive = actions.qtik === 'ice_patch';
         const bodyguardActive = actions.qtik === 'bodyguard';
         const overrunActive = actions.tansy === 'overrun';
-        const isAoE = actions.qtik === 'frost_stomp' || overrunActive;
-        const enemyMiss = e <= (patchActive ? 3 : 1);
+        const isAoE = overrunActive;
+        // Deterministic CoH Ice Patch: guaranteed mass knockdown on Ex1; normal rolls on Ex2–3.
+        const icePatchKnockdown = patchActive && ex === 0;
+        const enemyMiss = icePatchKnockdown || e === 1;
+        const permafrostSuppressesSix =
+            patchActive && ex > 0 && qtikTrinketId === 'permafrost_seal' && e === 6;
+        const effE = permafrostSuppressesSix ? 5 : e;
         const stunnedFoeId = ex === 0 ? stunTargetId : null;
-        const specialistInterrupted = actions.qtik === 'frost_stomp' && ex === 0;
         const hexPenalty = currentHexPenalty();
 
         // Bodyguard or a downed Q'tik forfeits Q'tik's personal attack (2 * level).
@@ -4312,11 +4407,10 @@ function resolveTurn({ state, actions, rolls }) {
 
         if (isAoE && !fleeing) {
             const stompTargets = [...live(s)].sort((a, b) => s.encounter.foes.indexOf(a) - s.encounter.foes.indexOf(b));
-            if (actions.qtik === 'frost_stomp' && overrunActive && stompTargets.length >= 4) {
+            if (patchActive && overrunActive && stompTargets.length >= 4) {
                 encounter.combatFeats.stampede = true;
             }
-            // Frost Stomp = 50%, Overrun = 60%, Both together = 75%.
-            const aoeFactor = actions.qtik === 'frost_stomp' && overrunActive ? 0.75 : overrunActive ? 0.6 : 0.5;
+            const aoeFactor = 0.6;
             let totalAttempted = 0;
             let totalApplied = 0;
             let bruteCoverApplied = false;
@@ -4331,18 +4425,18 @@ function resolveTurn({ state, actions, rolls }) {
                 if (isPrimary && p !== 1) {
                     attempted += vitalsBonus + exposedBonus + fireDamage;
                 }
-                // Living unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch or bypassed on the primary target by Visor.
+                // Living unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch.
                 const bruteCoverActive =
                     !patchActive &&
                     live(s).some(foe => foe.role === 'brute' && foe.id !== stunTargetId);
 
-                if (bruteCoverActive && primaryTarget.role !== 'brute' && !(isPrimary && actions.tansy === 'visor')) {
+                if (bruteCoverActive && primaryTarget.role !== 'brute') {
                     attempted = Math.floor(attempted * 0.5);
                     bruteCoverApplied = true;
                 }
 
                 attempted = Math.max(1, Number(attempted));
-                assert(Number.isFinite(attempted), `Frost Stomp damage is invalid against ${primaryTarget.id}`);
+                assert(Number.isFinite(attempted), `Overrun damage is invalid against ${primaryTarget.id}`);
                 totalAttempted += attempted;
 
                 let remaining = attempted;
@@ -4376,7 +4470,7 @@ function resolveTurn({ state, actions, rolls }) {
                 effects.push('Brute Guard halved AoE damage to backline foes');
             }
             damage = totalAttempted;
-            assert(Number.isFinite(totalApplied), 'Frost Stomp applied damage is not finite');
+            assert(Number.isFinite(totalApplied), 'Overrun applied damage is not finite');
         } else if (!fleeing) {
             const baseHit = Math.max(1, effectiveAttack - targetDefense + p + vitalsBonus);
             const physicalDamage = p === 1 ? 1 : baseHit;
@@ -4389,10 +4483,10 @@ function resolveTurn({ state, actions, rolls }) {
             encounter.combatFeats.deadToRights = true;
         }
 
-        // Tansy's Keystone Trinket fires once per turn on Exchange 1 (zero-RNG).
-        if (ex === 0 && !fleeing && tansyTrinketId) {
+        // Tansy's Executioner's Fang fires once per turn on Exchange 1 (zero-RNG).
+        if (ex === 0 && !fleeing && tansyTrinketId === 'keen_edge') {
             const procTarget = target.hp > 0 ? target : lowestHpFoe();
-            if (tansyTrinketId === 'keen_edge' && procTarget) {
+            if (procTarget) {
                 const procHits = dealDamage(s, procTarget, tansyTrinketPower, kills);
                 hits.push(...procHits);
                 damage += tansyTrinketPower;
@@ -4400,54 +4494,11 @@ function resolveTurn({ state, actions, rolls }) {
                     encounter.trinketFeats.collateralSpill = true;
                 }
                 effects.push(`Executioner’s Fang struck for ${tansyTrinketPower} bonus damage`);
-            } else if (tansyTrinketId === 'ember_burst' && live(s).length > 0) {
-                const burstDmg = Math.max(1, Math.round(tansyTrinketPower * 0.75));
-                const burstTargets = [...live(s)];
-                if (burstTargets.length >= 4) {
-                    encounter.trinketFeats.crowdControl = true;
-                }
-                for (const foe of burstTargets) {
-                    const applied = Math.min(foe.hp, burstDmg);
-                    foe.hp -= applied;
-                    hits.push({ id: foe.id, damage: applied, hp: foe.hp, overkillAfterHit: 0 });
-                    if (foe.hp === 0) kills.push({ id: foe.id, level: foe.level, role: foe.role });
-                }
-                damage += burstDmg * burstTargets.length;
-                effects.push(`Ember Burst hit all ${burstTargets.length} foe(s) for ${burstDmg} fire damage`);
-            } else if (tansyTrinketId === 'siphon_fang') {
-                const drainDmg = Math.max(1, Math.round(tansyTrinketPower * 0.5));
-                if (procTarget) {
-                    const procHits = dealDamage(s, procTarget, drainDmg, kills);
-                    hits.push(...procHits);
-                    damage += drainDmg;
-                }
-                const healReq = Math.max(1, Math.round(tansyTrinketPower * 0.25));
-                const healed = c.tansy.hp > 0 ? Math.min(crewStats.tansyMaxHp - c.tansy.hp, healReq) : 0;
-                if (healed > 0) {
-                    c.tansy.hp += healed;
-                    encounter.trinketFeats.bloodPrice = true;
-                }
-                effects.push(`Siphon Fang dealt ${procTarget ? drainDmg : 0} damage and healed Tansy for ${healed} HP`);
-            } else if (tansyTrinketId === 'sundering_charm') {
-                const chipDmg = Math.max(1, Math.round(tansyTrinketPower * 0.35));
-                const shredAmt = Math.max(2, Math.round(tansyTrinketPower * 0.3));
-                if (
-                    ['elite', 'boss'].includes(target.role) ||
-                    ['elite', 'boss'].includes(procTarget?.role)
-                ) {
-                    encounter.trinketFeats.crackShell = true;
-                }
-                if (procTarget) {
-                    const procHits = dealDamage(s, procTarget, chipDmg, kills);
-                    hits.push(...procHits);
-                    damage += chipDmg;
-                }
-                effects.push(`Sundering Charm dealt ${procTarget ? chipDmg : 0} damage and shredded ${shredAmt} DEF`);
             }
         }
 
         // Spiked Carapace reflects Q'tik's personal damage only (never summons).
-        if (targetedCarapace && actions.qtik !== 'frost_stomp' && hits.some(hit => hit.id === target.id)) {
+        if (targetedCarapace && hits.some(hit => hit.id === target.id)) {
             const reflected = Math.min(c.qtik.hp, qtikPersonalDamage);
             if (reflected > 0) {
                 c.qtik.hp -= reflected;
@@ -4488,14 +4539,23 @@ function resolveTurn({ state, actions, rolls }) {
         let shadowWarderSavedTansy = false;
         let bodyguardFullInterceptUsed = false;
 
-        if (enemyMiss) {
-            enemyMissesThisTurn += 1;
+        if (icePatchKnockdown) {
+            const knockedSpecialists = live(s).filter(
+                foe => ['archer', 'mender', 'hexer', 'buffer'].includes(foe.role)
+            ).length;
+            if (knockedSpecialists >= 3) {
+                encounter.combatFeats.cleanSweep = true;
+            }
+            effects.push('Ice Patch knocked down all foes on Exchange 1');
         }
 
         if (!enemyMiss) {
-            let frostStompInterrupts = 0;
+            if (permafrostSuppressesSix) {
+                effects.push('Permafrost Seal suppressed enemy roll-6 spike');
+            }
+
             const castingBuffer = live(s).find(
-                foe => foe.role === 'buffer' && foe.id !== stunnedFoeId && !specialistInterrupted && !visorDisrupts(foe, e, ex)
+                foe => foe.role === 'buffer' && foe.id !== stunnedFoeId && !visorDisrupts(foe, effE, ex)
             );
             if (castingBuffer) {
                 encounter.bufferId = castingBuffer.id;
@@ -4520,7 +4580,7 @@ function resolveTurn({ state, actions, rolls }) {
                     effects.push('Telegraphs multiplied Base Bleed');
                 }
 
-                const rollDamage = e === 6 ? 4 : e === 5 ? 2 : e >= 3 ? 1 : 0;
+                const rollDamage = effE === 6 ? 4 : effE === 5 ? 2 : effE >= 3 ? 1 : 0;
                 frontlineDamage = baseBleed + rollDamage + passiveBleedBonus(encounter);
                 enemyHitCount++;
                 if (unshielded) {
@@ -4549,18 +4609,13 @@ function resolveTurn({ state, actions, rolls }) {
                     effects.push(`${foe.id} lost its Ex1 response to Stun`);
                     continue;
                 }
-                if (specialistInterrupted && isSpecialist) {
-                    frostStompInterrupts += 1;
-                    effects.push(`${foe.id} was interrupted by Frost Stomp`);
-                    continue;
-                }
-                if (isSpecialist && visorDisrupts(foe, e, ex)) {
+                if (isSpecialist && visorDisrupts(foe, effE, ex)) {
                     effects.push(`Visor disrupted ${foe.id}'s ${foe.role} action`);
                     continue;
                 }
 
                 if (foe.role === 'archer') {
-                    const amount = (3 * tier + foe.level) * (e === 6 ? 2 : 1);
+                    const amount = (3 * tier + foe.level) * (effE === 6 ? 2 : 1);
                     if (bodyguardActive) {
                         if (c.level >= QTIK_AWAKENING_LEVEL && !bodyguardFullInterceptUsed) {
                             bodyguardFullInterceptUsed = true;
@@ -4602,25 +4657,21 @@ function resolveTurn({ state, actions, rolls }) {
                         effects.push(`Cleansing immunity blocked ${foe.id}'s Hex`);
                         continue;
                     }
-                    const stacks = (e === 6 ? 2 : 1) + telegraphExtraDebuffStacks;
+                    const stacks = (effE === 6 ? 2 : 1) + telegraphExtraDebuffStacks;
                     encounter.hexStacks[foe.id] = Number(encounter.hexStacks[foe.id] || 0) + stacks;
                     effects.push(`${foe.id} added ${stacks} hex stack(s)`);
                 }
             }
 
-            if (frostStompInterrupts >= 3) {
-                encounter.combatFeats.cleanSweep = true;
-            }
-
             if (frontliners.length > 0) {
-                const stacks = (e === 6 ? 2 : 1) + telegraphExtraDebuffStacks;
+                const stacks = (effE === 6 ? 2 : 1) + telegraphExtraDebuffStacks;
                 for (const foe of eliteBossFoes) {
                     if (foe.hp <= 0 || foe.id === stunnedFoeId || !foe.passive) continue;
                     if (encounter.debuffImmunityTurn === encounter.turn) {
                         effects.push(`Cleansing immunity blocked ${foe.id}'s passive stacks`);
                         continue;
                     }
-                    if (visorDisrupts(foe, e, ex)) {
+                    if (visorDisrupts(foe, effE, ex)) {
                         effects.push(`Visor disrupted ${foe.id}'s passive`);
                         continue;
                     }
@@ -4637,22 +4688,6 @@ function resolveTurn({ state, actions, rolls }) {
                     effects.push(`${foe.id} Aether-Drain restored ${healed} HP`);
                 }
             }
-        } else if (c.qtik.hp > 0 && qtikTrinketId === 'rime_pulse' && !qtikTrinketTriggered && live(s).length > 0) {
-            const pulseDmg = Math.max(2, Math.round(qtikTrinketStat * 1.4));
-            const pulseTargets = [...live(s)];
-            for (const foe of pulseTargets) {
-                const applied = Math.min(foe.hp, pulseDmg);
-                foe.hp -= applied;
-                hits.push({ id: foe.id, damage: applied, hp: foe.hp, overkillAfterHit: 0 });
-                if (foe.hp === 0) {
-                    kills.push({ id: foe.id, level: foe.level, role: foe.role });
-                    encounter.trinketFeats.reactiveKill = true;
-                }
-            }
-            if (patchActive) encounter.trinketFeats.flashFreeze = true;
-            damage += pulseDmg * pulseTargets.length;
-            qtikTrinketTriggered = true;
-            effects.push(`Rime Pulse chilled all ${pulseTargets.length} foe(s) for ${pulseDmg} damage`);
         }
 
         // Whenever one protagonist is down, all incoming damage lands on the survivor.
@@ -4664,12 +4699,23 @@ function resolveTurn({ state, actions, rolls }) {
             backlineDamage = 0;
         }
 
-        if (qtikTrinketId === 'bastion_seal' && !qtikTrinketTriggered && frontlineDamage > 0) {
-            const absorb = Math.min(frontlineDamage, Math.max(2, Math.round(qtikTrinketStat * 1.2)));
-            frontlineDamage -= absorb;
-            if (frontlineDamage === 0) encounter.trinketFeats.noDent = true;
-            qtikTrinketTriggered = true;
-            effects.push(`Bastion Seal absorbed ${absorb} frontline damage`);
+        // Tansy's Umbral Ward (1/turn): sacrifices 1 loose weasel to absorb damage aimed at Tansy.
+        if (
+            tansyTrinketId === 'umbral_ward' &&
+            !tansyTrinketTriggered &&
+            backlineDamage > 0 &&
+            c.tansy.hp > 0 &&
+            c.weasels.active > 0
+        ) {
+            const absorb = Math.min(backlineDamage, tansyTrinketPower);
+            backlineDamage -= absorb;
+            c.weasels.active -= 1;
+            weaselsDestroyed += 1;
+            tansyTrinketTriggered = true;
+            if (backlineDamage === 0) encounter.trinketFeats.noDent = true;
+            effects.push(
+                `Umbral Ward sacrificed 1 loose weasel to absorb ${absorb} damage aimed at Tansy`
+            );
         }
 
         if (frontlineDamage > 0 || backlineDamage > 0) encounter.crewTookDamage = true;
@@ -4754,7 +4800,8 @@ function resolveTurn({ state, actions, rolls }) {
             }
         }
 
-        if (actions.tansy === 'visor' && e === 1) {
+        // Deterministic Visor Exposed: triggers whenever Visor disrupts a target (or on enemy roll 1).
+        if (actions.tansy === 'visor' && (visorDisruptedThisExchange || e === 1)) {
             encounter.exposed = crewStats.luk;
             effects.push(`Target exposed for +${crewStats.luk} damage`);
         }
@@ -4766,10 +4813,6 @@ function resolveTurn({ state, actions, rolls }) {
             qtikHp: c.qtik.hp, tansyHp: c.tansy.hp,
             livingFoes: live(s).map(foe => ({ id: foe.id, hp: foe.hp }))
         });
-    }
-
-    if (enemyMissesThisTurn >= 3) {
-        encounter.combatFeats.slipperyFloor = true;
     }
 
     // Swarm Momentum replenishes missing loose weasels after a full 3-exchange turn.
@@ -5173,7 +5216,7 @@ function spawnNormalPack({ zone, bracket = 'mid', composition = 2, encounterId =
             lootSeed: null,
             questSeed: null,
             rewards: lockedRewards,
-            used: { stun: false, stunCount: 0, icePatch: false, surge: false },
+            used: { stun: false, stunCount: 0, icePatch: false, icePatchCount: 0, surge: false },
             hexStacks: {},
             exposed: 0
         },
@@ -5336,7 +5379,7 @@ function spawnEncounter(test) {
                 id, status: 'active', turn: 0, zone: test.zone, type: 'declared',
                 enemyTier: ZONES[test.zone].tier, foes,
                 packDropRoll: null, curiosityRoll: null, rumorRoll: null, lootSeed: null, questSeed: null,
-                rewards, used: { stun: false, stunCount: 0, icePatch: false, surge: false }, hexStacks: {}, exposed: 0
+                rewards, used: { stun: false, stunCount: 0, icePatch: false, icePatchCount: 0, surge: false }, hexStacks: {}, exposed: 0
             },
             rewards
         };
@@ -5404,7 +5447,7 @@ function spawnEncounter(test) {
                 enemyTier: enemyTier(level), foes: [foe],
                 packDropRoll: null, curiosityRoll: null, rumorRoll: null, lootSeed: null, questSeed: null,
                 rewards: encounterRewards,
-                used: { stun: false, stunCount: 0, icePatch: false, surge: false }, hexStacks: {}, exposed: 0,
+                used: { stun: false, stunCount: 0, icePatch: false, icePatchCount: 0, surge: false }, hexStacks: {}, exposed: 0,
                 spawnRolls: { encounterTypeRoll, passiveRoll, bracketRoll }
             },
             rewards: encounterRewards

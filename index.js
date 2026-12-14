@@ -8392,9 +8392,11 @@ function makeQuestSalvage(state, zone, slotRoll, row) {
         wristCuffs: 'Wrist Cuffs'
     };
 
-    const variantName = slot.variant
-        ? ` ${slot.variant[0].toUpperCase()}${slot.variant.slice(1)}`
-        : '';
+    const variantName = slot.variant === 'luck'
+        ? ' Finesse'
+        : slot.variant
+            ? ` ${slot.variant[0].toUpperCase()}${slot.variant.slice(1)}`
+            : '';
 
     const stat =
         row.salvageStat;
@@ -11217,7 +11219,13 @@ function resolveVendorAction(test) {
         headgear: 'Headgear', boots: 'Boots', neck: 'Necklace',
         ring1: 'Ring 1', ring2: 'Ring 2', amulet: 'Amulet', wristCuffs: 'Wrist Cuffs'
     };
-    const variantTitle = variant => (variant ? variant[0].toUpperCase() + variant.slice(1) : null);
+    const variantTitle = variant => (
+        variant === 'luck'
+            ? 'Finesse'
+            : variant
+                ? variant[0].toUpperCase() + variant.slice(1)
+                : null
+    );
 
     if (test.action === 'stock') {
         const state = test.state || {};

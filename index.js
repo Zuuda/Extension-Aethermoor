@@ -22,6 +22,13 @@ import {
     createWorldSeed,
     zoneDisplayName,
     zoneNumber,
+    ZONE_DIFFICULTIES,
+    zoneBaseLevel,
+    zoneGearBase,
+    zoneMobLevels,
+    zoneEliteLevels,
+    zoneBossLevel,
+    zoneTierFromBaseLevel,
     ZONES,
     TANSY_SLOTS,
     QTIK_SLOTS,
@@ -419,7 +426,7 @@ function resolveWorldAction(test) {
         'World action requires saved state'
     );
     assert(
-        ['select_onward', 'swerve_onward'].includes(test.action),
+        ['select_onward', 'swerve_onward', 'set_difficulty'].includes(test.action),
         `Unsupported world action: ${test.action}`
     );
 
@@ -439,6 +446,19 @@ function resolveWorldAction(test) {
         nextZone?.visited !== true,
         'The onward region has already been visited'
     );
+
+    if (test.action === 'set_difficulty') {
+        const diff = ZONE_DIFFICULTIES[test.difficulty];
+        assert(diff, `Unknown zone difficulty: ${test.difficulty}`);
+        currentZone.onwardDifficulty = diff.id;
+
+        return {
+            ok: true,
+            action: 'set_difficulty',
+            difficulty: diff.id,
+            state
+        };
+    }
 
     if (test.action === 'select_onward') {
         const option = (currentZone.onwardOptions || []).find(
@@ -567,7 +587,17 @@ function ensureWorldRecords(state) {
     const lastZone = state.zone + 1;
 
     for (let number = 1; number <= lastZone; number++) {
-        if (world.zones[number]) continue;
+        if (world.zones[number]) {
+            if (
+                world.zones[number].visited === true &&
+                !Number.isInteger(world.zones[number].baseLevel)
+            ) {
+                world.zones[number].baseLevel = Math.max(1, 5 * number - 4);
+                world.zones[number].difficulty ||= 'standard';
+                changed = true;
+            }
+            continue;
+        }
 
         const previous = world.zones[number - 1];
         const override = WORLD_ZONE_OVERRIDES[number] || {};
@@ -582,14 +612,20 @@ function ensureWorldRecords(state) {
         const locationId = `outpost-z${number}`;
         const established = override.settlementNameEstablished === true;
 
+        const visitedNow = number <= state.zone;
+        const initialBaseLevel = visitedNow ? Math.max(1, 5 * number - 4) : null;
+
         world.zones[number] = {
             id: `zone-${number}`,
             number,
             name: override.regionName || `Uncharted ${geography.label}`,
             levelRange: [5 * number - 4, 5 * number],
+            ...(initialBaseLevel !== null
+                ? { baseLevel: initialBaseLevel, difficulty: 'standard' }
+                : {}),
             primarySettlementId: settlementId,
             nameSource: established ? 'established' : 'pending_arrival',
-            visited: number <= state.zone,
+            visited: visitedNow,
             regionStart:
                 previous?.geography?.profile === profile
                     ? previous.regionStart
@@ -2574,7 +2610,11 @@ function validate(state) {
         for (const foe of expectedGear) {
             const gear = encounter.rewards.guaranteedGear.find(entry => entry.foeId === foe.id);
             assert(gear, `Missing guaranteed gear for ${foe.id}`);
-            const expectedRawStat = lootStatFromRarity(encounter.zone, foe.role === 'elite' ? 'uncommon' : 'epic');
+            const expectedRawStat = lootStatFromRarity(
+                encounter.zone,
+                foe.role === 'elite' ? 'uncommon' : 'epic',
+                zoneBaseLevel(state, encounter.zone)
+            );
             assert(gear.rawStat === expectedRawStat, `${foe.id} guaranteed gear stat is invalid`);
             assert(gear.pawnSilver === 2 * gear.rawStat, `${foe.id} guaranteed gear pawn value is invalid`);
         }
@@ -2602,7 +2642,11 @@ function validate(state) {
 
         const gear = encounter.rewards.guaranteedGear;
         assert(gear && Number.isInteger(gear.rawStat) && Number.isInteger(gear.pawnSilver), `${encounter.type} guaranteed gear metadata is required`);
-        const expectedRawStat = lootStatFromRarity(encounter.zone, encounter.type === 'elite' ? 'uncommon' : 'epic');
+        const expectedRawStat = lootStatFromRarity(
+            encounter.zone,
+            encounter.type === 'elite' ? 'uncommon' : 'epic',
+            zoneBaseLevel(state, encounter.zone)
+        );
         assert(gear.rawStat === expectedRawStat, `${encounter.type} guaranteed gear stat does not match zone`);
         assert(gear.pawnSilver === 2 * gear.rawStat, `${encounter.type} guaranteed gear pawn value does not match raw stat`);
     }
@@ -3420,47 +3464,6 @@ function finalizeEncounterRewards(state, slainIds) {
                 loot.push(trinket);
             }
         }
-    }
-}
-    } else if (encounter.type === 'elite' || encounter.type === 'boss') {
-        const foe = encounter.foes[0];
-        assert(new Set(slainIds).has(foe.id), 'Elite/Boss clear requires its slain foe');
-
-        xp = xpForKill(crew.level, foe);
-        silver = silverForKill(foe);
-
-        const guaranteedGear = encounter.rewards.guaranteedGear;
-        assert(guaranteedGear && Number.isInteger(guaranteedGear.rawStat), 'Elite/Boss guaranteed gear is missing');
-
-        const generated = rollLootFromState(state, encounter.type);
-        const item = {
-            ...generated.item,
-            acquiredFrom: encounter.type,
-            acquiredAtEncounter: encounter.id,
-            bound: false
-        };
-        assert(item.rawStat === guaranteedGear.rawStat, 'Generated Elite/Boss gear stat does not match locked reward');
-
-        state.inventory.bagReserves.push(item);
-        loot.push(item);
-
-        const dropsTrinket =
-            encounter.type === 'boss' ||
-            encounter.instanceId === `instance-z${encounter.zone}-known` ||
-            (Boolean(encounter.instanceId) && roll(state, 10) <= 3);
-
-        if (dropsTrinket) {
-            const trinket = rollTrinketFromState(
-                state,
-                encounter.zone,
-                encounter.type === 'boss' ? 'epic' : 'uncommon',
-                encounter.type === 'boss' ? 'boss' : 'instance_elite',
-                encounter.id
-            );
-            state.inventory.bagReserves.push(trinket);
-            loot.push(trinket);
-        }
-
     } else {
         throw new Error(`Unsupported encounter reward type: ${encounter.type}`);
     }
@@ -3753,8 +3756,10 @@ function materializeBossReinforcements(state) {
         'hexer',
         'buffer'
     ];
-    const zoneLevels =
-        ZONES[encounter.zone].levels;
+    const zoneLevels = zoneMobLevels(
+        encounter.zone,
+        zoneBaseLevel(state, encounter.zone)
+    );
 
     for (const boss of bosses) {
         const count = roll(state, 3);
@@ -5430,24 +5435,33 @@ function instancePackComposition(state, zone, roomId) {
     return packSizeOffsetForRoll(zone, sizeRoll10) + variant;
 }
 
-function spawnNormalPack({ zone, bracket = 'mid', composition = 2, encounterId = `normal-pack-z${zone}` }) {
+function spawnNormalPack({
+    zone,
+    bracket = 'mid',
+    composition = 2,
+    encounterId = `normal-pack-z${zone}`,
+    baseLevel = null
+}) {
     assert(Number.isInteger(zone) && ZONES[zone], `Unknown zone: ${zone}`);
-    assert(NORMAL_BRACKETS[zone]?.[bracket], `Invalid bracket for zone ${zone}: ${bracket}`);
+    const bracketIndex = { low: 0, mid: 1, high: 2 }[bracket];
+    assert(bracketIndex !== undefined, `Invalid bracket for zone ${zone}: ${bracket}`);
     assert(Number.isInteger(composition) && PACK_COMPOSITIONS[composition], 'Pack composition must identify a supported roster (1–18)');
 
-    const zoneData = ZONES[zone];
-    const bracketData = NORMAL_BRACKETS[zone][bracket];
+    const resolvedBase = Number.isInteger(baseLevel) && baseLevel >= 1
+        ? baseLevel
+        : Math.max(1, 5 * zone - 4);
+    const mobLevel = zoneMobLevels(zone, resolvedBase)[bracketIndex];
     const roles = PACK_COMPOSITIONS[composition];
     const foes = roles.map((role, index) => createFoe({
         id: `${encounterId}-${role}-${index + 1}`,
-        level: bracketData.level,
+        level: mobLevel,
         role
     }));
 
     const pureFodder = composition === 1;
     const lockedRewards = {
         kind: 'normal_pack',
-        listedPackXp: pureFodder ? bracketData.xpSwarm : bracketData.xpMixed,
+        listedPackXp: pureFodder ? 12 * mobLevel : 8 * mobLevel,
         autoSalvage: foes.reduce((total, foe) => total + silverForKill(foe), 0),
         foeCount: foes.length,
         resolved: false
@@ -5471,7 +5485,7 @@ function spawnNormalPack({ zone, bracket = 'mid', composition = 2, encounterId =
                         ? 'Four-Foe Tactical Pack'
                         : 'Mixed Tactical Squad',
 
-            enemyTier: zoneData.tier,
+            enemyTier: zoneTierFromBaseLevel(resolvedBase),
             foes,
             packDropRoll: null,
             curiosityRoll: null,
@@ -5570,11 +5584,18 @@ function spawnEncounter(test) {
         questTerminal = { questId: activeQuest.id, kind: lockedThreat.kind, zone: lockedThreat.zone };
     }
 
+    const baseLevel = zoneBaseLevel(state, test.zone);
+    const crewLevel = Number(state.crew?.level || 1);
+
     if (kind === 'elite_escort') {
         const specialistRoles = ['archer', 'mender', 'hexer', 'buffer'];
         const escortCount = test.zone <= 2 ? 1 : 2;
-        const zoneLevels = ZONES[test.zone].levels;
-        const builtFoes = [{ role: 'elite', level: ELITE_LEVELS[test.zone].mid }];
+        const zoneLevels = zoneMobLevels(test.zone, baseLevel);
+        const eliteLevel = Math.max(
+            zoneEliteLevels(test.zone, baseLevel).mid,
+            crewLevel
+        );
+        const builtFoes = [{ role: 'elite', level: eliteLevel }];
         const usedRoles = new Set();
 
         for (let i = 0; i < escortCount; i++) {
@@ -5631,7 +5652,11 @@ function spawnEncounter(test) {
             guaranteedGear: foes
                 .filter(foe => foe.role === 'elite' || foe.role === 'boss')
                 .map(foe => {
-                    const rawStat = lootStatFromRarity(test.zone, foe.role === 'elite' ? 'uncommon' : 'epic');
+                    const rawStat = lootStatFromRarity(
+                        test.zone,
+                        foe.role === 'elite' ? 'uncommon' : 'epic',
+                        baseLevel
+                    );
                     return { foeId: foe.id, source: foe.role, rawStat, pawnSilver: 2 * rawStat };
                 })
         };
@@ -5640,7 +5665,7 @@ function spawnEncounter(test) {
             ok: true,
             encounter: {
                 id, status: 'active', turn: 0, zone: test.zone, type: 'declared',
-                enemyTier: ZONES[test.zone].tier, foes,
+                enemyTier: zoneTierFromBaseLevel(baseLevel), foes,
                 packDropRoll: null, curiosityRoll: null, rumorRoll: null, lootSeed: null, questSeed: null,
                 rewards, used: { stun: false, stunCount: 0, icePatch: false, icePatchCount: 0, surge: false }, hexStacks: {}, exposed: 0
             },
@@ -5667,7 +5692,8 @@ function spawnEncounter(test) {
             zone: test.zone,
             bracket: bracketNames[bracketRoll - 1],
             composition: compositionRoll,
-            encounterId: test.encounterId || `normal-pack-z${test.zone}`
+            encounterId: test.encounterId || `normal-pack-z${test.zone}`,
+            baseLevel
         });
         spawned.encounter.composition = compositionRoll;
         spawned.encounter.packTactic = { id: tactic, label: tacticDef.label, description: tacticDef.description };
@@ -5680,7 +5706,9 @@ function spawnEncounter(test) {
         const passive = PASSIVES[passiveRoll];
         const bracketRoll = kind === 'elite' ? roll(state, 2) : null;
         const bracket = kind === 'elite' ? (bracketRoll === 1 ? 'mid' : 'high') : null;
-        const level = kind === 'elite' ? ELITE_LEVELS[test.zone][bracket] : BOSS_LEVELS[test.zone];
+        const level = kind === 'elite'
+            ? Math.max(zoneEliteLevels(test.zone, baseLevel)[bracket], crewLevel)
+            : Math.max(zoneBossLevel(test.zone, baseLevel), crewLevel + 1);
         const id = test.encounterId || `${kind}-z${test.zone}`;
 
         const foe = {
@@ -5689,7 +5717,11 @@ function spawnEncounter(test) {
             reinforcementsCalled: kind === 'boss' ? false : undefined
         };
 
-        const rawStat = lootStatFromRarity(test.zone, kind === 'elite' ? 'uncommon' : 'epic');
+        const rawStat = lootStatFromRarity(
+            test.zone,
+            kind === 'elite' ? 'uncommon' : 'epic',
+            baseLevel
+        );
         const encounterRewards = {
             kind,
             baseKillXp: mobStats(level, kind).xpBase,
@@ -6976,7 +7008,8 @@ function resolveInstanceChestOpen(test) {
             bound: false
         };
         state.inventory.bagReserves.push(gear);
-        const haul = (roll(state, 6) + 6) * instance.zone;
+        const econTier = Math.max(1, Math.round((zoneBaseLevel(state, instance.zone) + 4) / 5));
+        const haul = (roll(state, 6) + 6) * econTier;
         state.crew.purse = int(state.crew.purse, 'crew purse') + haul;
         loot = {
             kind: 'gear',
@@ -7182,6 +7215,16 @@ function applyArrivalLocation(state, locationId, outcome) {
             state.world.zones?.[destinationZone];
 
         if (nextZoneRecord && nextZoneRecord.visited !== true) {
+            const diffKey = previousZoneRecord?.onwardDifficulty || 'standard';
+            const diffDef = ZONE_DIFFICULTIES[diffKey] || ZONE_DIFFICULTIES.standard;
+            const snapBaseLevel = Math.max(
+                1,
+                Number(state.crew?.level || 1) + diffDef.offset
+            );
+
+            nextZoneRecord.difficulty = diffDef.id;
+            nextZoneRecord.baseLevel = snapBaseLevel;
+            nextZoneRecord.levelRange = [snapBaseLevel, snapBaseLevel + 4];
             nextZoneRecord.visited = true;
 
             const flavor = nextZoneRecord.flavor;
@@ -7433,12 +7476,13 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
     state.inventory.bagReserves ||= [];
     state.inventory.curios ||= [];
 
+    const econTier = Math.max(1, Math.round((zoneBaseLevel(state, zone) + 4) / 5));
     const lootRoll = roll(state, 10);
 
     // Instance vaults always pay real delve treasure (no single-potion duds).
     if (source === 'instance_chest') {
         if (lootRoll <= 3) {
-            const value = (roll(state, 6) + 9) * zone;
+            const value = (roll(state, 6) + 9) * econTier;
             const curio = {
                 id: `curio-${sourceId}`,
                 name: 'Unidentified Rare Curio',
@@ -7452,7 +7496,7 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
         }
 
         if (lootRoll <= 5) {
-            const silver = (roll(state, 6) + 5) * zone;
+            const silver = (roll(state, 6) + 5) * econTier;
             state.crew.purse = int(state.crew.purse, 'crew purse') + silver;
             return { roll: lootRoll, kind: 'silver', silver };
         }
@@ -7475,8 +7519,8 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
             ? 'Unidentified Rare Curio'
             : 'Unidentified Curio';
         const value = rare
-            ? (roll(state, 6) + 9) * zone
-            : (roll(state, 5) + 3) * zone;
+            ? (roll(state, 6) + 9) * econTier
+            : (roll(state, 5) + 3) * econTier;
 
         const curio = {
             id: `curio-${sourceId}`,
@@ -7533,9 +7577,8 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
             }
         };
     }
-
     if (lootRoll === 9) {
-        const silver = (roll(state, 4) + 2) * zone;
+        const silver = (roll(state, 4) + 2) * econTier;
         state.crew.purse = int(state.crew.purse, 'crew purse') + silver;
 
         return {
@@ -9657,7 +9700,8 @@ function resolveQuestSeed(test) {
         `New quest archetype ${archetype.id} lacks a complete V2 plan`
     );
 
-    const silverUnit = 10 * zone - 4;
+    const baseLevel = zoneBaseLevel(state, zone);
+    const silverUnit = 2 * baseLevel + 4;
     const finalQuestXp = scaledContractXp(state.crew.level, isSiteContract ? 0.20 : 0.18);
     const silverPayout = silverUnit * (isSiteContract ? 3 : 2);
     const repSteps = isSiteContract ? 2 : 1;
@@ -9669,7 +9713,7 @@ function resolveQuestSeed(test) {
         const salvageSlotRoll = roll(state, QUEST_SALVAGE_SLOTS.length);
         salvage = makeQuestSalvage(state, zone, salvageSlotRoll, {
             salvageRarity: 'uncommon',
-            salvageStat: lootStatFromRarity(zone, 'uncommon')
+            salvageStat: lootStatFromRarity(zone, 'uncommon', baseLevel)
         });
     }
 
@@ -11451,7 +11495,10 @@ function resolveVendorAction(test) {
 
     const zone = test.zone;
     const zoneInfo = ZONES[zone];
-    const stat = zoneInfo.base;
+    const stat = zoneGearBase(
+        zone,
+        test.state ? zoneBaseLevel(test.state, zone) : null
+    );
     const basePrice = stat * 8;
     const zoneSettlement = test.state?.world?.zones?.[zone]
         ? (currentZoneSettlement(test.state) || savedPrimarySettlement(test.state, zone))
@@ -11612,7 +11659,11 @@ function resolveVendorReforge(test) {
     const settlement = freeZoneSettlement(state);
     assert(settlement, 'Trinket reforging requires presence at a free settlement');
 
-    const targetStat = lootStatFromRarity(state.zone, 'uncommon');
+    const targetStat = lootStatFromRarity(
+        state.zone,
+        'uncommon',
+        zoneBaseLevel(state, state.zone)
+    );
     const discount = settlementRepDiscount(state, settlement);
     const cost = Math.floor(targetStat * 15 * (100 - discount.smithPct) / 100);
     const purseBefore = int(state.crew.purse, 'crew purse');
@@ -12864,7 +12915,7 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         `MSQ chapter ${nextChapter} lacks a complete V2 plan`
     );
 
-    const silverUnit = 10 * zone - 4;
+    const silverUnit = 2 * zoneBaseLevel(state, zone) + 4;
     const finalQuestXp = scaledContractXp(state.crew.level, isClimax ? 0.3 : 0.22);
     const silverPayout = silverUnit * (isClimax ? 6 : 4);
     const repSteps = isClimax ? 3 : 2;

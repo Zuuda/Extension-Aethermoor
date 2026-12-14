@@ -1879,15 +1879,20 @@ export function createAethermoorUi(api) {
             const roomId = instanceMatch[3] || null;
             const instance = state?.instances?.[instanceId];
             const siteLabel = instance?.label || instanceId;
-            const roomLabel = roomId
-                ? instance?.rooms?.[roomId]?.label || roomId
-                : null;
+            const targetRoom = roomId ? instance?.rooms?.[roomId] : null;
+            const moveLabel = !targetRoom || !targetRoom.visited
+                ? 'Move into unexplored passage'
+                : roomId === 'entrance'
+                    ? 'Return to entrance'
+                    : roomId === 'boss_chamber'
+                        ? 'Enter Boss Chamber'
+                        : 'Move to explored chamber';
 
             const label = action === 'enter'
                 ? `Enter ${siteLabel}`
                 : action === 'exit'
                     ? `Leave ${siteLabel}`
-                    : `Move to ${roomLabel}`;
+                    : moveLabel;
 
             return {
                 kind: 'instance',
@@ -3183,11 +3188,15 @@ export function createAethermoorUi(api) {
                         : (gearSlotLabel(item) || 'Gear');
                 const headerRight = `${rawStat > 0 ? `S${rawStat} · ` : ''}${item.bound ? 'Bound' : 'Unbound'}`;
 
+                const aetherNetEligible =
+                    item.classRestricted === true &&
+                    item.bound !== true &&
+                    item.tradeStreamEligible !== false;
                 const tooltipLines = [
                     formatGearLabel(item),
                     `${headerLeft} (${item.rarity || 'Common'}) · ${item.bound ? 'Bound' : 'Unbound'}`,
                     ...(item.trinket?.name ? [`★ ${item.trinket.name} — ${item.trinket.summary}`] : []),
-                    `Pawn Value: ${pawnValue}s${item.bound !== true && item.tradeStreamEligible !== false ? ' · Aether-Net eligible' : ''}`
+                    `Pawn Value: ${pawnValue}s${aetherNetEligible ? ' · Aether-Net eligible' : ''}`
                 ];
 
                 const makeEquipButton = (label, targetSlot, title = null) => {
@@ -3277,7 +3286,7 @@ export function createAethermoorUi(api) {
                         el('div', { className: 'aethermoor-bag-card-row' },
                             el('span', {
                                 className: 'aethermoor-bag-card-diff aethermoor-inventory-neutral',
-                                text: `Pawn ${pawnValue}s${item.bound !== true && item.tradeStreamEligible !== false ? ' · Aether-Net' : ''}`
+                                text: `Pawn ${pawnValue}s${aetherNetEligible ? ' · Aether-Net' : ''}`
                             })
                         )
                     );
@@ -3464,16 +3473,22 @@ export function createAethermoorUi(api) {
         const eligible = bag
             .map((item, index) => ({ item, index }))
             .filter(({ item }) =>
-                item && item.bound !== true && item.tradeStreamEligible !== false &&
+                item &&
+                item.classRestricted === true &&
+                item.bound !== true &&
+                item.tradeStreamEligible !== false &&
                 Number.isInteger(Number(item.tradeStat || item.rawStat)) &&
                 Number(item.tradeStat || item.rawStat) > 0
             );
 
         const readySection = makeAethermoorSection(
             `READY TO LIST · ${eligible.length}`,
-            eligible.length ? 'Unbound gear from Bag Reserves eligible for Aether-Net.' : 'No unbound gear ready to list.',
+            eligible.length
+                ? 'Off-class gear and skill tomes from Bag Reserves eligible for Aether-Net.'
+                : 'No off-class gear or skill tomes ready to list.',
             'world'
         );
+
         const atCap = listings.length >= 3;
 
         for (const { item, index } of eligible) {
@@ -4014,8 +4029,8 @@ export function createAethermoorUi(api) {
         const minY = Math.min(...ys);
         const maxY = Math.max(...ys);
 
-        const step = 42;
-        const pad = 24;
+        const step = 38;
+        const pad = 22;
         const svgWidth = Math.max(120, (maxX - minX) * step + pad * 2);
         const svgHeight = Math.max(72, (maxY - minY) * step + pad * 2);
         const svgEl = (tag, attrs = {}, text = null) => {
@@ -4079,7 +4094,6 @@ export function createAethermoorUi(api) {
             const unvisited = !entry.visited && !(isPreviewEnter && entry.id === room.id);
             const hasThreat = entry.threatStatus === 'unresolved';
             const hasChest = Boolean(entry.chest && !entry.chest.opened);
-            const isSide = Boolean(entry.feature);
             const cleared = entry.threatStatus === 'cleared';
             const unmetAll = (entry.requiresCleared || []).filter(
                 requiredId => instance.rooms[requiredId]?.threatStatus !== 'cleared'
@@ -4088,19 +4102,36 @@ export function createAethermoorUi(api) {
             const anyMet = anyReqs.length === 0 || anyReqs.some(
                 requiredId => instance.rooms[requiredId]?.threatStatus === 'cleared'
             );
-            const blockReason = unmetAll.length > 0
-                ? unmetAll.map(id => instance.rooms[id]?.label || id).join(', ')
+            const isSealed = unmetAll.length > 0 || !anyMet;
+            const sealHint = unmetAll.length > 0
+                ? (entry.id === 'boss_chamber'
+                    ? `Defeat ${unmetAll.length} remaining ${unmetAll.length === 1 ? 'Elite' : 'Elites'} to unseal`
+                    : `Clear ${unmetAll.length} required ${unmetAll.length === 1 ? 'threat' : 'threats'} first`)
                 : !anyMet
-                    ? anyReqs.map(id => instance.rooms[id]?.label || id).join(' or ')
+                    ? 'Clear an approach threat first'
                     : '';
             const path = !isCurrent && !blocked ? findInstancePath(instance, room.id, entry.id) : null;
             const canMoveHere = Boolean(path);
-            const fill = isCurrent ? '#2d1b4e' : isQueued ? '#2a2312' : unvisited ? '#12161c'
-                : hasThreat ? '#2b181c' : hasChest ? '#2a2312' : isSide ? '#132433' : '#181d23';
-            const stroke = isCurrent ? '#c084fc' : isQueued ? '#ffd166' : unvisited ? '#6e7f91'
-                : hasThreat ? '#ef4444' : hasChest ? '#ffd166' : isSide ? '#38bdf8' : cleared ? '#4ade80' : '#4da6ff';
-            const glyph = unvisited ? '?' : hasThreat ? '⚔' : hasChest ? '✦'
-                : isSide ? '✧' : isCurrent ? '●' : cleared ? '✓' : '·';
+
+            const fill = isCurrent ? '#2d1b4e'
+                : isQueued ? '#2a2312'
+                : unvisited ? (isSealed ? '#261a12' : '#12161c')
+                : hasThreat ? '#2b181c'
+                : hasChest ? '#2a2312'
+                : '#181d23';
+            const stroke = isCurrent ? '#c084fc'
+                : isQueued ? '#ffd166'
+                : unvisited ? (isSealed ? '#d99b26' : '#6e7f91')
+                : hasThreat ? '#ef4444'
+                : hasChest ? '#ffd166'
+                : cleared ? '#4ade80'
+                : '#4da6ff';
+            const glyph = unvisited ? (isSealed ? '⊗' : '?')
+                : hasThreat ? '⚔'
+                : hasChest ? '✦'
+                : isCurrent ? '●'
+                : cleared ? '✓'
+                : '·';
 
             const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
             if (canMoveHere) {
@@ -4125,16 +4156,27 @@ export function createAethermoorUi(api) {
             const tactic = entry.threat?.tactic && entry.threat.tactic !== 'none'
                 ? ` · ${packTacticDefinition(entry.threat.tactic).label}`
                 : '';
-            const statusText = unvisited ? 'Unvisited exit'
+            const nodeTitle = unvisited
+                ? (isSealed ? 'Sealed passage' : 'Unexplored passage')
+                : entry.id === 'entrance'
+                    ? 'Entrance'
+                    : entry.id === 'boss_chamber'
+                        ? 'Boss Chamber'
+                        : 'Chamber';
+            const statusText = unvisited
+                ? (isSealed ? 'Sealed' : 'Unexplored')
                 : hasThreat ? `Threat unresolved${tactic}`
                 : hasChest ? 'Unopened chest'
-                : isSide ? `${entry.feature === 'lore' ? 'Lore' : 'Scenic'} alcove`
-                : cleared ? 'Cleared' : 'Visited';
+                : cleared ? 'Cleared' : 'Explored';
             const moveHint = canMoveHere
                 ? (path.length > 2 ? '\nClick to retrace steps and move here' : '\nClick to move here')
-                : !isCurrent && blockReason
-                    ? `\nBlocked — clear ${blockReason} first`
-                    : !isCurrent && blocked ? '\nResolve or avoid the encounter first' : '';
+                : !isCurrent && sealHint
+                    ? `\n${sealHint}`
+                    : !isCurrent && blocked
+                        ? '\nResolve or avoid the encounter first'
+                        : !isCurrent && unvisited && room.threatStatus === 'unresolved'
+                            ? '\nClear this chamber’s threat first'
+                            : '';
 
             group.append(
                 svgEl('circle', {
@@ -4143,7 +4185,7 @@ export function createAethermoorUi(api) {
                     'stroke-dasharray': unvisited && !isQueued ? '3 2' : null
                 }),
                 labelEl,
-                svgEl('title', {}, `${entry.label}${isCurrent ? ' (Here)' : ''}\n${statusText}${moveHint}`)
+                svgEl('title', {}, `${nodeTitle}${isCurrent ? ' (Here)' : ''}\n${statusText}${moveHint}`)
             );
             svg.appendChild(group);
         }
@@ -4155,16 +4197,26 @@ export function createAethermoorUi(api) {
             el('div', {
                 className: 'aethermoor-vendor-detail',
                 style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
-                text: '● You · ⚔ Threat · ✦ Chest · ✓ Cleared · ? Unvisited · Click highlighted rooms to move'
+                text: '● You · ⚔ Threat · ✦ Chest · ✓ Cleared · ⊗ Sealed · ? Unexplored'
             })
         );
 
+        const visitedCount = allRooms.filter(r => r.visited || (isPreviewEnter && r.id === room.id)).length;
+        const bossRoom = instance.rooms?.boss_chamber;
+        const sealsLeft = bossRoom
+            ? (bossRoom.requiresCleared || []).filter(reqId => instance.rooms[reqId]?.threatStatus !== 'cleared').length
+            : 0;
+        const sealNote = bossRoom && bossRoom.threatStatus !== 'cleared'
+            ? (sealsLeft > 0 ? ` · Elites sealing Boss: ${sealsLeft}` : ' · Boss Chamber unsealed')
+            : '';
+
         const section = makeAethermoorSection(
             `SITE MAP · ${instance.label}`,
-            `Current room: ${room.label} · Status: ${instance.status}` +
+            `Explored: ${visitedCount}/${allRooms.length} chambers${sealNote} · Status: ${instance.status}` +
                 (blocked ? '\nResolve or avoid the encounter before moving.' : ''),
             'world'
         );
+
         section.appendChild(mapWrap);
 
         const row = el('div', { className: 'aethermoor-action-row' });
@@ -4195,11 +4247,12 @@ export function createAethermoorUi(api) {
                         await renderWorldTab(host);
                         showAethermoorLootPopup({
                             heading: 'System Log // Chest Opened',
-                            rightText: room.label || instance.label || 'Vault',
+                            rightText: instance.label || 'Vault',
                             accent: '#ffd166',
                             loot,
                             bonusTrinket
                         });
+
                     } catch (error) {
                         openChest.disabled = false;
                         toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');

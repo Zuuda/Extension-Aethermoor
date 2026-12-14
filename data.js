@@ -185,19 +185,9 @@ export const KEYSTONE_TRINKETS = {
             summary: 'Ex1: bonus single-target strike (spills overkill)'
         },
         {
-            id: 'ember_burst',
-            name: 'Ember Burst Charm',
-            summary: 'Ex1: AoE fire blast hitting all living foes'
-        },
-        {
-            id: 'siphon_fang',
-            name: 'Siphon Fang',
-            summary: 'Ex1: bonus strike + heals Tansy'
-        },
-        {
-            id: 'sundering_charm',
-            name: 'Sundering Charm',
-            summary: 'Ex1: light strike + shreds target DEF for the turn'
+            id: 'umbral_ward',
+            name: 'Umbral Ward',
+            summary: '1/turn: sacrifices 1 loose weasel to absorb damage aimed at Tansy'
         }
     ],
     qtik: [
@@ -207,14 +197,9 @@ export const KEYSTONE_TRINKETS = {
             summary: '1/turn: reflects DEF-scaled damage on first frontline hit'
         },
         {
-            id: 'bastion_seal',
-            name: 'Bastion Seal',
-            summary: '1/turn: absorbs flat damage from first frontline hit'
-        },
-        {
-            id: 'rime_pulse',
-            name: 'Rime Pulse',
-            summary: '1/turn: chills all living foes when an enemy misses'
+            id: 'permafrost_seal',
+            name: 'Permafrost Seal',
+            summary: '+1 Ice Patch/fight; Ice Patch suppresses enemy roll-6 spikes on Ex2–3'
         }
     ]
 };
@@ -241,9 +226,8 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('bring_your_friends', 'Bring Your Friends', 'Defeat a Zone Boss after letting it trigger Call Reinforcements.', 'You could have interrupted the horn. You wanted a bigger audience.', { hp: 15, atk: 2 }),
     achDef('hold_the_line', 'Hold the Line', 'Win an entire encounter with Q’tik using only Bodyguard.', 'Not a single swing thrown—just a walking wall letting Tansy do the talking.', { qtikHp: 10, def: 1 }),
     achDef('full_swarm', 'Full Swarm', 'Use Surge while missing 3+ loose Shadow-Weasels and win the fight.', 'Knocked the pack down, snapped them right back into the fray.', { atk: 1 }),
-    achDef('stampede', 'Stampede', 'Pair Frost Stomp and Overrun on the same turn and hit 4+ living foes.', 'Ice underfoot, shadows overhead, nowhere left to stand.', { atk: 1 }),
-    achDef('clean_sweep', 'Clean Sweep', 'Interrupt 3+ enemy specialists on Exchange 1 with a single Frost Stomp.', 'Three bright ideas stomped flat before anyone finished casting.', { hp: 10, atk: 1 }),
-    achDef('slippery_floor', 'Slippery Floor', 'Have enemies miss all 3 exchanges in a single turn.', 'Watching armed hostiles spend an entire round fighting gravity never gets old.', { def: 1, luk: 1 }),
+    achDef('stampede', 'Stampede', 'Pair Ice Patch and Overrun on the same turn and hit 4+ living foes.', 'Ice underfoot, shadows overhead, nowhere left to stand.', { atk: 1 }),
+    achDef('clean_sweep', 'Clean Sweep', 'Knock down 3+ enemy specialists on Exchange 1 with a single Ice Patch.', 'Three bright ideas sent skidding flat before anyone finished casting.', { hp: 10, atk: 1 }),
     achDef('dead_to_rights', 'Dead to Rights', 'Defeat a foe on an exchange boosted by Tansy’s Visor Exposed bonus.', 'Spotted the seam, called the shot, closed the book.', { atk: 1, luk: 1 }),
     achDef('blitz', 'Blitz', 'Clear an encounter in a single turn.', 'Over before the dust even had time to settle.', { atk: 1 }),
     achDef('clean_bill', 'Clean Bill of Health', 'Clear 3+ combined debuff stacks in one turn with a Cleansing Tonic.', 'Bitter enough to strip paint, effective enough to strip everything else.', { hp: 10 }),
@@ -341,15 +325,11 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     // Keystone Trinkets & Combat Synergies
     achDef('trinket_first', 'First Keystone', 'Equip your first Keystone Trinket.', 'A little Pre-Calamity engineering goes a long way when the dice turn sour.', { luk: 1 }, 'trinkets'),
     achDef('trinket_pair', 'Synchronized Pair', 'Equip a Keystone Trinket on both Tansy and Q’tik at the same time.', 'Necklace humming, amulet glowing—now you are fighting with both hands.', { hp: 10, luk: 1 }, 'trinkets'),
-    achDef('trinket_collector', 'Keystone Collector', 'Equip 4 distinct Keystone Trinkets over the campaign.', 'Four different charms field-tested. You are building a proper kit.', { hp: 10, luk: 1 }, 'trinkets'),
-    achDef('trinket_reliquary', 'Full Reliquary', 'Equip all 7 distinct Keystone Trinkets over the campaign.', 'Every charm in the deck worn and field-tested. Nothing left on the shelf.', { hp: 15, atk: 1, def: 1, luk: 1 }, 'trinkets'),
-    achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat a foe using Q’tik’s Thorns Ward or Rime Pulse.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
-    achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming frontline hit to 0 damage with Bastion Seal.', 'The shield-charm flared, the blow bounced off, and Q’tik did not even blink.', { qtikHp: 10, def: 1 }),
-    achDef('trinket_flash_freeze', 'Flash Freeze', 'Trigger Rime Pulse on the same turn Q’tik uses Ice Patch.', 'Slippery floor, frozen air, miserable enemies.', { hp: 5, def: 1 }),
-    achDef('trinket_collateral', 'Collateral Spill', 'Kill a foe on Exchange 1 via Executioner’s Fang overkill spill.', 'One clean strike, two problems solved.', { atk: 1 }),
-    achDef('trinket_crowd_control', 'Crowd Control', 'Hit 4 living foes at once with Ember Burst Charm.', 'Nothing clears a crowded room like an Imperial fire-charm.', { atk: 1 }),
-    achDef('trinket_blood_price', 'Blood Price', 'Heal a wounded Tansy with Siphon Fang and win the fight.', 'Borrowing a little vitality straight out of the opposition.', { tansyHp: 10, luk: 1 }),
-    achDef('trinket_crack_shell', 'Crack the Shell', 'Shred an Elite or Boss’s DEF with Sundering Charm and win the fight.', 'Even thick armor stops looking impressive once the charm bites in.', { atk: 1, luk: 1 })
+    achDef('trinket_reliquary', 'Full Reliquary', 'Equip all 4 distinct Keystone Trinkets over the campaign.', 'Every charm in the deck worn and field-tested. Nothing left on the shelf.', { hp: 15, atk: 1, def: 1, luk: 1 }, 'trinkets'),
+    achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat a foe using Q’tik’s Thorns Ward.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
+    achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming hit on Tansy to 0 damage with Umbral Ward.', 'One shadow-weasel took the hit mid-air and dissolved in a puff of smoke without a scratch on Tansy.', { tansyHp: 10, luk: 1 }),
+    achDef('trinket_flash_freeze', 'Flash Freeze', 'Use Ice Patch twice in a single encounter with Permafrost Seal and win.', 'Just when they found their footing, the floor froze right back under them.', { hp: 10, def: 1 }),
+    achDef('trinket_collateral', 'Collateral Spill', 'Kill a foe on Exchange 1 via Executioner’s Fang overkill spill.', 'One clean strike, two problems solved.', { atk: 1 })
 ];
 
 export const QUEST_ARCHETYPES = [

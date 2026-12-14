@@ -4078,7 +4078,7 @@ function combatNarrativeTurn(
                 notes.add(`${foeName(m[1])} intercepted with Guard`);
             } else if (effect.startsWith('Brute Guard halved AoE')) {
                 notes.add('Bruiser Guard blunted AoE on the backline');
-            } else if ((m = /^Visor disrupted (\S+)/.exec(effect))) {
+            } else if ((m = /^Visor disrupted (\S+?)(?:'s\b|\s|$)/.exec(effect))) {
                 notes.add(`Visor disrupted ${foeName(m[1])}`);
             } else if (effect.startsWith('Target exposed')) {
                 notes.add('Visor exposed a weak point');
@@ -4670,8 +4670,6 @@ function resolveTurn({ state, actions, rolls }) {
 
         let damage = 0;
         let hits = [];
-        const targetedCarapace =
-            activeTelegraphs.find(entry => entry.foe.id === target.id)?.effect?.reflectsQtikDamage === true;
 
         if (isAoE && !fleeing) {
             const stompTargets = [...live(s)].sort((a, b) => s.encounter.foes.indexOf(a) - s.encounter.foes.indexOf(b));
@@ -4690,9 +4688,11 @@ function resolveTurn({ state, actions, rolls }) {
                 const isPrimary = primaryTarget.id === target.id;
                 const baseAoE = Math.max(0, Math.floor((effectiveAttack - enemyDefense(primaryTarget, isPrimary)) * aoeFactor));
                 let attempted = p === 1 ? Math.max(1, Math.floor(baseAoE / 2)) : baseAoE + p;
-                if (isPrimary && p !== 1) {
-                    attempted += vitalsBonus + exposedBonus + fireDamage;
+                if (isPrimary) {
+                    attempted += fireDamage;
+                    if (p !== 1) attempted += vitalsBonus + exposedBonus;
                 }
+
                 // Living unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch.
                 const bruteCoverActive =
                     !patchActive &&
@@ -4766,7 +4766,12 @@ function resolveTurn({ state, actions, rolls }) {
         }
 
         // Spiked Carapace reflects Q'tik's personal damage only (never summons).
-        if (targetedCarapace && hits.some(hit => hit.id === target.id)) {
+        const hitCarapaceFoe = activeTelegraphs.some(
+            entry =>
+                entry.effect?.reflectsQtikDamage === true &&
+                hits.some(hit => hit.id === entry.foe.id && hit.damage > 0)
+        );
+        if (hitCarapaceFoe) {
             const reflected = Math.min(c.qtik.hp, qtikPersonalDamage);
             if (reflected > 0) {
                 c.qtik.hp -= reflected;
@@ -6433,7 +6438,11 @@ function resolveInstanceTheme(test) {
         'Reach this instance entrance before naming it'
     );
 
-    if (instance.presentation?.established === true) {
+    const sameSlotSwipe =
+        Number.isInteger(test.replySlot) &&
+        instance.presentation?.establishedAtSlot === test.replySlot;
+
+    if (instance.presentation?.established === true && !sameSlotSwipe) {
         return {
             ok: true,
             created: false,
@@ -6473,11 +6482,32 @@ function resolveInstanceTheme(test) {
 
     // Room names are intentionally unused (fog-of-war + lean JSON); ignore any legacy rooms key.
 
+    const nextName = names.name.trim();
+    const nextKind = names.kind.trim();
+    const nextAtmosphere = names.atmosphere.trim();
+
+    if (
+        sameSlotSwipe &&
+        instance.presentation.name === nextName &&
+        instance.presentation.kind === nextKind &&
+        instance.presentation.atmosphere === nextAtmosphere
+    ) {
+        return {
+            ok: true,
+            created: false,
+            action: 'theme',
+            instanceId: instance.id,
+            presentation: clone(instance.presentation),
+            state
+        };
+    }
+
     instance.presentation = {
         established: true,
-        name: names.name.trim(),
-        kind: names.kind.trim(),
-        atmosphere: names.atmosphere.trim()
+        name: nextName,
+        kind: nextKind,
+        atmosphere: nextAtmosphere,
+        ...(Number.isInteger(test.replySlot) ? { establishedAtSlot: test.replySlot } : {})
     };
 
     // Keep the entrance's saved place label consistent with the map.
@@ -7643,7 +7673,11 @@ function resolveCurioAction(test) {
             'Curio name must be at least 3 characters'
         );
 
-        if (curio.nameEstablished === true || curio.name === cleaned) {
+        const sameSlotSwipe =
+            Number.isInteger(test.replySlot) &&
+            curio.nameEstablishedAtSlot === test.replySlot;
+
+        if ((curio.nameEstablished === true && !sameSlotSwipe) || curio.name === cleaned) {
             return {
                 ok: true,
                 created: false,
@@ -7656,6 +7690,9 @@ function resolveCurioAction(test) {
 
         curio.name = cleaned;
         curio.nameEstablished = true;
+        if (Number.isInteger(test.replySlot)) {
+            curio.nameEstablishedAtSlot = test.replySlot;
+        }
 
         return {
             ok: true,
@@ -9632,31 +9669,13 @@ function resolveQuestSeed(test) {
             ? 'instance'
             : 'overland';
 
-    let allArchetypes = eligibleQuestArchetypes(state, zone, channel);
-    if (test.preferredContractType === 'site') {
-        const siteOnly = allArchetypes
-            .map(entry => ({
-                archetype: entry.archetype,
-                scenarios: entry.archetype.id === 'missing_person'
-                    ? entry.scenarios.filter(s => s.variantId === 'abducted')
-                    : ['local_bounty', 'dormant_hazard'].includes(entry.archetype.id)
-                        ? entry.scenarios
-                        : []
-            }))
-            .filter(entry => entry.scenarios.length > 0);
-        if (siteOnly.length > 0) allArchetypes = siteOnly;
-    } else if (test.preferredContractType === 'local') {
-        const localOnly = allArchetypes
-            .map(entry => ({
-                archetype: entry.archetype,
-                scenarios: entry.archetype.id === 'missing_person'
-                    ? entry.scenarios.filter(s => s.variantId !== 'abducted')
-                    : !['local_bounty', 'dormant_hazard'].includes(entry.archetype.id)
-                        ? entry.scenarios
-                        : []
-            }))
-            .filter(entry => entry.scenarios.length > 0);
-        if (localOnly.length > 0) allArchetypes = localOnly;
+    let allArchetypes;
+    if (test.forcedArchetypeId) {
+        const forced = QUEST_ARCHETYPES.find(entry => entry.id === test.forcedArchetypeId);
+        assert(forced, `Unknown forced quest archetype: ${test.forcedArchetypeId}`);
+        allArchetypes = [{ archetype: forced, scenarios: [...(forced.scenarios || [])] }];
+    } else {
+        allArchetypes = eligibleQuestArchetypes(state, zone, channel);
     }
     assert(allArchetypes.length > 0, `No authored quest offers are available for Zone ${zone}`);
 
@@ -11972,10 +11991,21 @@ function resolveSpineLog(test) {
     assert(cleaned.length >= 10, 'Spine log entry is too short to be meaningful');
 
     const key = `${state.zone}:${worldHash(cleaned)}`;
-    state.world.zones[state.zone].spineLogs ||= [];
+    const logs = (state.world.zones[state.zone].spineLogs ||= []);
+
+    if (Number.isInteger(test.replySlot)) {
+        const slotIndex = logs.findIndex(entry => entry.replySlot === test.replySlot);
+        if (slotIndex >= 0) {
+            if (logs[slotIndex].text === cleaned) {
+                return { ok: true, created: false, action: 'spine_log', state };
+            }
+            logs[slotIndex] = { id: key, text: cleaned, zone: state.zone, replySlot: test.replySlot };
+            return { ok: true, created: true, action: 'spine_log', log: cleaned, state };
+        }
+    }
 
     // A repeated render of the same reply must not duplicate the entry.
-    if (state.world.zones[state.zone].spineLogs.some(entry => entry.id === key)) {
+    if (logs.some(entry => entry.id === key)) {
         return {
             ok: true,
             created: false,
@@ -11984,13 +12014,13 @@ function resolveSpineLog(test) {
         };
     }
 
-    state.world.zones[state.zone].spineLogs.push({
+    logs.push({
         id: key,
         text: cleaned,
-        zone: state.zone
+        zone: state.zone,
+        ...(Number.isInteger(test.replySlot) ? { replySlot: test.replySlot } : {})
     });
-    state.world.zones[state.zone].spineLogs =
-        state.world.zones[state.zone].spineLogs.slice(-8);
+    state.world.zones[state.zone].spineLogs = logs.slice(-8);
 
     return {
         ok: true,
@@ -12415,8 +12445,11 @@ function resolveZoneSpine(test) {
     );
 
     const zoneRecord = state.world.zones[targetZone];
+    const sameSlotSwipe =
+        Number.isInteger(test.replySlot) &&
+        zoneRecord.spine?.establishedAtSlot === test.replySlot;
 
-    if (zoneRecord.spine?.established === true) {
+    if (zoneRecord.spine?.established === true && !sameSlotSwipe) {
         return {
             ok: true,
             created: false,
@@ -12470,17 +12503,39 @@ function resolveZoneSpine(test) {
         worldHash(`${state.world.seed}:arc-length:${targetZone}`) % 2
     );
 
+    const nextPublicTension = input.publicTension.trim();
+    const nextHiddenTruth = input.hiddenTruth.trim();
+    const nextBossConcept = input.bossConcept.trim();
+
+    if (
+        sameSlotSwipe &&
+        zoneRecord.spine.publicTension === nextPublicTension &&
+        zoneRecord.spine.hiddenTruth === nextHiddenTruth &&
+        zoneRecord.spine.bossConcept === nextBossConcept &&
+        JSON.stringify(zoneRecord.spine.keyFactions) === JSON.stringify(keyFactions)
+    ) {
+        return {
+            ok: true,
+            created: false,
+            action: 'apply',
+            zone: targetZone,
+            spine: clone(zoneRecord.spine),
+            state
+        };
+    }
+
     zoneRecord.spine = {
         established: true,
         locusId: blueprint.locus.id,
         populaceId: blueprint.populace.id,
         driverId: blueprint.driver.id,
         approachId: blueprint.approach.id,
-        publicTension: input.publicTension.trim(),
-        hiddenTruth: input.hiddenTruth.trim(),
+        publicTension: nextPublicTension,
+        hiddenTruth: nextHiddenTruth,
         keyFactions,
-        bossConcept: input.bossConcept.trim(),
-        chapterCount
+        bossConcept: nextBossConcept,
+        chapterCount,
+        ...(Number.isInteger(test.replySlot) ? { establishedAtSlot: test.replySlot } : {})
     };
 
     if (
@@ -12689,13 +12744,24 @@ function resolveGmQuestProposal(test) {
             inquiryId,
             zone: state.zone,
             settlementId: issuer.id,
-            preferredContractType: pending.questKind
+            forcedArchetypeId: pending.questKind === 'site' ? 'local_bounty' : 'field_job'
         });
 
         offered.quest.title = pending.title;
         offered.quest.labelEstablished = true;
         if (typeof pending.pitch === 'string' && pending.pitch.length >= 10) {
             offered.quest.pitch = pending.pitch;
+            if (offered.quest.currentGate) offered.quest.currentGate.objective = pending.pitch;
+            if (offered.quest.gatesData?.[0]) offered.quest.gatesData[0].objective = pending.pitch;
+        }
+        if (pending.questKind !== 'site') {
+            const decisiveDiscovery = offered.quest.discoveries?.find(
+                item => item.id === offered.quest.turnIn?.discoveryId
+            );
+            if (decisiveDiscovery) {
+                decisiveDiscovery.name = pending.title;
+                decisiveDiscovery.hidingPlace = 'where the objective of this contract is resolved';
+            }
         }
 
         offered.state.gmQuestProposals.pending = null;
@@ -12725,8 +12791,11 @@ function resolveGmQuestProposal(test) {
         state.gmQuestProposals.suppressedZones[state.zone] !== true,
         'GM quest proposals are suppressed for this zone'
     );
+    const sameSlotSwipe =
+        Number.isInteger(test.replySlot) &&
+        state.gmQuestProposals.pending?.replySlot === test.replySlot;
     assert(
-        !state.gmQuestProposals.pending,
+        !state.gmQuestProposals.pending || sameSlotSwipe,
         'A GM proposal is already awaiting the player\'s decision'
     );
 
@@ -12745,18 +12814,35 @@ function resolveGmQuestProposal(test) {
         'GM quest proposal needs a pitch (10+ characters)'
     );
 
+    if (
+        sameSlotSwipe &&
+        state.gmQuestProposals.pending.title === title &&
+        state.gmQuestProposals.pending.pitch === pitch &&
+        state.gmQuestProposals.pending.questKind === kind
+    ) {
+        return {
+            ok: true,
+            created: false,
+            action: 'propose',
+            proposal: clone(state.gmQuestProposals.pending),
+            state
+        };
+    }
+
     const proposal = {
         id: `${state.zone}-${worldHash(`${title}:${pitch}`).toString(36)}`,
         zone: state.zone,
         questKind: kind,
         title,
         pitch,
-        createdAtStep: test.proposalStepId || null
+        createdAtStep: test.proposalStepId || null,
+        ...(Number.isInteger(test.replySlot) ? { replySlot: test.replySlot } : {})
     };
     state.gmQuestProposals.pending = proposal;
 
     return {
         ok: true,
+        created: true,
         action: 'propose',
         proposal: clone(proposal),
         state
@@ -14126,13 +14212,9 @@ function resolveSocialWorkOpportunity(test) {
      * for a particular NPC. An unpublished success remains pending,
      * so subsequent replies cannot pile up hidden offers.
      */
-    // When a zone has an active Spine/MSQ, the MSQ handles the arrival hook
-    // and town sidequests stay at a steady rare rate (1-in-12).
-    const hasZoneSpine =
-        state.world?.zones?.[state.zone]?.spine?.established === true;
-    const chance = hasZoneSpine
-        ? 12
-        : counter.offers < 2 ? 2 : 20;
+    // The Zone Spine/MSQ handles the regional arrival hook; ordinary
+    // town sidequests stay at a steady rare rate (1-in-12).
+    const chance = 12;
     const value = roll(state, chance);
     const hasWork = value === 1;
     const contact = {
@@ -14854,7 +14936,11 @@ function resolveQuestLabel(test) {
 
     assert(quest, `Unknown quest for label update: ${test.questId}`);
 
-    if (quest.labelEstablished === true) {
+    const sameSlotSwipe =
+        Number.isInteger(test.replySlot) &&
+        quest.labelEstablishedAtSlot === test.replySlot;
+
+    if (quest.labelEstablished === true && !sameSlotSwipe) {
         return {
             ok: true,
             created: false,
@@ -14889,6 +14975,20 @@ function resolveQuestLabel(test) {
         'Quest label requires at least a valid title or objective'
     );
 
+    if (
+        sameSlotSwipe &&
+        (!nextTitle || nextTitle === quest.title) &&
+        (!nextObjective || nextObjective === quest.currentGate?.objective)
+    ) {
+        return {
+            ok: true,
+            created: false,
+            action: 'quest_label',
+            questId: quest.id,
+            state
+        };
+    }
+
     if (nextTitle) quest.title = nextTitle;
     if (nextObjective) {
         if (quest.currentGate) quest.currentGate.objective = nextObjective;
@@ -14899,6 +14999,9 @@ function resolveQuestLabel(test) {
     }
 
     quest.labelEstablished = true;
+    if (Number.isInteger(test.replySlot)) {
+        quest.labelEstablishedAtSlot = test.replySlot;
+    }
 
     return {
         ok: true,
@@ -15668,6 +15771,9 @@ function appendAethermoorHandoff(queue, entry, revision) {
         ...(entry.aftermathPacket ? { aftermathPacket: entry.aftermathPacket } : {}),
         ...(entry.subtype ? { subtype: entry.subtype } : {}),
         ...(entry.encounterId ? { encounterId: entry.encounterId } : {}),
+        ...(Array.isArray(entry.offerQuestIds) && entry.offerQuestIds.length > 0
+            ? { offerQuestIds: [...entry.offerQuestIds] }
+            : {}),
         ...(Array.isArray(entry.achievements)
             ? { achievements: clone(entry.achievements) }
             : {})
@@ -15872,6 +15978,8 @@ async function runStoredMechanic(args) {
                 (oneCase.kind === 'curio' && oneCase.action === 'rename') ||
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
+                oneCase.kind === 'spine_log' ||
+                oneCase.kind === 'gm_proposal' ||
                 oneCase.kind === 'msq' ||
                 oneCase.kind === 'quest_event' ||
                 oneCase.kind === 'quest_label' ||
@@ -16321,6 +16429,13 @@ async function runStoredMechanic(args) {
                                                                         ? 'ENCOUNTER AVOIDED'
                                                                         : null;
 
+        const deferredOfferQuestIds = [];
+        const travelOfferQuestId =
+            batch && oneCase?.kind === 'travel' && caseResult.created && caseResult.questOffer?.id
+                ? caseResult.questOffer.id
+                : null;
+        if (travelOfferQuestId) deferredOfferQuestIds.push(travelOfferQuestId);
+
         if (discoveryPacket) {
             appendAethermoorHandoff(
                 handoffQueue,
@@ -16328,6 +16443,7 @@ async function runStoredMechanic(args) {
                     type: 'discovery',
                     ...(isMoveDiscovery ? { subtype: 'move' } : {}),
                     ...(discoveryStepTitle ? { stepTitle: discoveryStepTitle } : {}),
+                    ...(travelOfferQuestId ? { offerQuestIds: [travelOfferQuestId] } : {}),
                     packet: discoveryPacket
                 },
                 revision
@@ -16423,6 +16539,10 @@ async function runStoredMechanic(args) {
             );
         }
 
+        const combatOfferQuestId =
+            completedFightReceipt?.packDrop?.questId || null;
+        if (combatOfferQuestId) deferredOfferQuestIds.push(combatOfferQuestId);
+
         if (narrationPacket) {
             appendAethermoorHandoff(
                 handoffQueue,
@@ -16430,6 +16550,7 @@ async function runStoredMechanic(args) {
                     type: 'combat',
                     encounterId: nextState.encounter?.id,
                     ...(fightLocation ? { location: fightLocation } : {}),
+                    ...(combatOfferQuestId ? { offerQuestIds: [combatOfferQuestId] } : {}),
                     ...(completedFightParts
                         ? {
                             battlePacket: completedFightParts.battlePacket,
@@ -16445,17 +16566,25 @@ async function runStoredMechanic(args) {
         }
 
         const rumorPackets = arrivedRumors.packets;
-        for (const packet of rumorPackets) {
+        const rumorOfferQuestIds = arrivedRumors.resolutions
+            .map(entry => entry.questId)
+            .filter(Boolean);
+        deferredOfferQuestIds.push(...rumorOfferQuestIds);
+
+        rumorPackets.forEach((packet, index) => {
             appendAethermoorHandoff(
                 handoffQueue,
                 {
                     type: 'rumor_arrival',
                     stepTitle: 'RUMOR ARRIVAL',
+                    ...(index === 0 && rumorOfferQuestIds.length > 0
+                        ? { offerQuestIds: rumorOfferQuestIds }
+                        : {}),
                     packet
                 },
                 revision
             );
-        }
+        });
 
         if (unlockedAchievements.length > 0) {
             if (!completedFightReceipt) {
@@ -16533,12 +16662,13 @@ async function runStoredMechanic(args) {
             metadata[AETHERMOOR_METADATA_KEY] = previous;
             throw error;
         }
-
+        
         if (oneCase?.deferNotifications !== true) {
             aethermoorUi.scheduleAethermoorContractNotifications(
                 savedState,
                 nextState,
-                metadata
+                metadata,
+                { skipOfferedQuestIds: deferredOfferQuestIds }
             );
         }
 
@@ -17679,9 +17809,21 @@ async function processAethermoorAssistantEvents(data) {
      * diagnostic source when an actual exposure is suspected.
      */
 
-    await burnDealtNamesFromReply(message.text);
-    const events = extractAethermoorQuestEvents(message.text);
-    if (events.length === 0) return;
+    const rawEvents = extractAethermoorQuestEvents(message.text);
+    if (rawEvents.length === 0) {
+        await burnDealtNamesFromReply(message.text);
+        return;
+    }
+
+    // Process quest_label first (before burning names or handoff consumption)
+    // so offered contract popups always display the GM-authored title.
+    const events = [
+        ...rawEvents.filter(e => e.event === 'quest_label'),
+        ...rawEvents.filter(e => e.event !== 'quest_label')
+    ];
+    const replyMeta = assistantReplyMetaForMessage(message);
+    const replySlot = replyMeta?.replySlot ?? null;
+    const slotArg = replySlot !== null ? { replySlot } : {};
 
     let expenseIndex = 0;
 
@@ -17742,7 +17884,7 @@ async function processAethermoorAssistantEvents(data) {
                     );
                 }
 
-                        } else if (event.event === 'gm_proposal') {
+            } else if (event.event === 'gm_proposal') {
                 const proposalId = socialWorkIdForAssistantMessage(message);
                 result = await runStoredMechanic({
                     cases: [{
@@ -17752,6 +17894,7 @@ async function processAethermoorAssistantEvents(data) {
                         questKind: event.questKind,
                         title: event.title,
                         pitch: event.pitch,
+                        ...slotArg,
                         ...(proposalId
                             ? { proposalStepId: proposalId }
                             : {})
@@ -17763,53 +17906,52 @@ async function processAethermoorAssistantEvents(data) {
                         'Aethermoor'
                     );
                 }
-     
-        } else if (event.event === 'subplot') {
-            result = await runStoredMechanic({
-                cases: [{
-                    name: 'assistant_subplot_update',
-                    kind: 'subplot',
-                    id: event.id,
-                    status: event.status,
-                    text: event.text
-                }]
-            });
-        } else if (event.event === 'cast') {
-            result = await runStoredMechanic({
-                cases: [{
-                    name: 'assistant_cast_pin',
-                    kind: 'cast',
-                    npcName: event.name,
-                    role: event.role,
-                    text: event.text
-                }]
-            });
-
-        } else if (event.event === 'spine_log') {
-            result = await runStoredMechanic({
-                cases: [{
-                    name: 'assistant_spine_log',
-                    kind: 'spine_log',
-                    log: event.log
-                }]
-            });
-
+            } else if (event.event === 'subplot') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_subplot_update',
+                        kind: 'subplot',
+                        id: event.id,
+                        status: event.status,
+                        text: event.text
+                    }]
+                });
+            } else if (event.event === 'cast') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_cast_pin',
+                        kind: 'cast',
+                        npcName: event.name,
+                        role: event.role,
+                        text: event.text
+                    }]
+                });
+            } else if (event.event === 'spine_log') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_spine_log',
+                        kind: 'spine_log',
+                        log: event.log,
+                        ...slotArg
+                    }]
+                });
             } else if (event.event === 'supplies') {
-            result = await runStoredMechanic({
-                cases: [{
-                    name: 'assistant_supplies_update',
-                    kind: 'supplies',
-                    supplies: event.supplies
-                }]
-            });
-        } else if (event.event === 'curio_name') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_supplies_update',
+                        kind: 'supplies',
+                        supplies: event.supplies
+                    }]
+                });
+            } else if (event.event === 'curio_name') {
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_curio_name',
                         kind: 'curio',
                         action: 'rename',
                         curioId: event.curioId,
-                        name: event.name
+                        name: event.name,
+                        ...slotArg
                     }]
                 });
             } else if (event.event === 'quest_label') {
@@ -17818,7 +17960,8 @@ async function processAethermoorAssistantEvents(data) {
                         name: 'assistant_quest_label',
                         kind: 'quest_label',
                         questId: event.questId,
-                        label: event.label
+                        label: event.label,
+                        ...slotArg
                     }]
                 });
             } else if (event.event === 'instance_theme') {
@@ -17828,7 +17971,8 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'instance',
                         action: 'theme',
                         instanceId: event.instanceId,
-                        names: event.names
+                        names: event.names,
+                        ...slotArg
                     }]
                 });
             } else if (event.event === 'stock_names') {
@@ -17848,11 +17992,11 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'zone_spine',
                         action: 'apply',
                         zone: event.zone,
-                        spine: event.spine
+                        spine: event.spine,
+                        ...slotArg
                     }]
                 });
             } else if (event.event === 'delivered') {
-                const replyMeta = assistantReplyMetaForMessage(message);
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_herb_handover',
@@ -17863,7 +18007,6 @@ async function processAethermoorAssistantEvents(data) {
                     }]
                 });
             } else {
-                const replyMeta = assistantReplyMetaForMessage(message);
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_quest_event',
@@ -17898,7 +18041,10 @@ async function processAethermoorAssistantEvents(data) {
             );
         }
     }
+
+    await burnDealtNamesFromReply(message.text);
 }
+
 function findLastUserMessage(chat) {
     for (let index = chat.length - 1; index >= 0; index--) {
         if (chat[index]?.is_user) return index;
@@ -18470,6 +18616,7 @@ globalThis.aethermoorMechanicsInterceptor =
             );
 
         let msqOfferedThisTurn = false;
+        let msqOfferedQuestId = null;
         const msqCheckState = preCheckStored?.state;
         const msqUserIndex = findLastUserMessage(chat);
         const msqUserText = chat[msqUserIndex]?.mes;
@@ -18478,26 +18625,28 @@ globalThis.aethermoorMechanicsInterceptor =
                 ? `msq-${chat.slice(0, msqUserIndex).filter(item => item?.is_system !== true).length}-${worldHash(msqUserText).toString(36)}`
                 : null;
 
-         if (
+        if (
             (!isSwipeOfLastTurn || movedThisTurn) &&
             msqCheckState?.world?.zones?.[msqCheckState.zone]?.spine?.established === true &&
             !msqCheckState.currentJourney &&
             !msqCheckState.activeInstanceId &&
             !['active', 'spotted'].includes(msqCheckState.encounter?.status)
         ) {
-
             try {
                 const msqOut = await runStoredMechanic({
                     cases: [{
                         name: 'check_zone_msq_progression',
                         kind: 'msq',
                         action: 'check',
+                        deferNotifications: true,
                         ...(msqCheckId ? { checkId: msqCheckId } : {})
                     }]
                 });
 
-                if (msqOut?.results?.[0]?.result?.quest) {
+                const offeredMsq = msqOut?.results?.[0]?.result?.quest || null;
+                if (offeredMsq) {
                     msqOfferedThisTurn = true;
+                    msqOfferedQuestId = offeredMsq.id;
                 }
             } catch (error) {
                 reportAethermoorError(error, 'MSQ progression check failed');
@@ -18514,12 +18663,22 @@ globalThis.aethermoorMechanicsInterceptor =
                 entry.locationId === currentState.currentLocationId &&
                 entry.zone === currentState.zone
             );
+        const currentSpineReady =
+            currentState?.world?.zones?.[currentState.zone]?.spine?.established === true;
+        const hasPendingStockNames = Boolean(
+            currentState &&
+            stockNamingEntries(currentState, currentState.zone).some(
+                entry => typeof currentState.cosmeticStockNames?.[currentState.zone]?.[entry.key] !== 'string'
+            )
+        );
 
         if (
             !isSwipeOfLastTurn &&
             !movedThisTurn &&
             !msqOfferedThisTurn &&
             currentSettlement &&
+            currentSpineReady &&
+            !hasPendingStockNames &&
             !currentState.currentJourney &&
             !currentState.activeInstanceId &&
             !['active', 'spotted'].includes(
@@ -18683,12 +18842,21 @@ globalThis.aethermoorMechanicsInterceptor =
                         contextState.currentLocationId
                   );
 
+            const swipeReplySlot =
+                isSwipeOrRegen && Number.isInteger(turnPosition)
+                    ? turnPosition + 1
+                    : null;
+
             if (
                 instance &&
                 contextState.zone === instance.zone &&
                 contextState.currentLocationId === instance.entranceId
             ) {
-                if (instance.presentation?.established === true) {
+                const themeEstablishedEarlier =
+                    instance.presentation?.established === true &&
+                    !(swipeReplySlot !== null && instance.presentation.establishedAtSlot === swipeReplySlot);
+
+                if (themeEstablishedEarlier) {
                     entries.push({
                         id: `instance-identity-${instance.id}`,
                         type: 'instance_identity',
@@ -18813,8 +18981,15 @@ globalThis.aethermoorMechanicsInterceptor =
                     });
                 }
 
+                const swipeReplySlot =
+                    isSwipeOrRegen && Number.isInteger(turnPosition)
+                        ? turnPosition + 1
+                        : null;
+                const currentZoneSpine =
+                    contextState.world?.zones?.[contextState.zone]?.spine;
                 const currentSpineEstablished =
-                    contextState.world?.zones?.[contextState.zone]?.spine?.established === true;
+                    currentZoneSpine?.established === true &&
+                    !(swipeReplySlot !== null && currentZoneSpine.establishedAtSlot === swipeReplySlot);
 
                 const namingEntries =
                     stockNamingEntries(contextState, contextState.zone);
@@ -18894,19 +19069,24 @@ globalThis.aethermoorMechanicsInterceptor =
                 }
             }
 
+            const swipeReplySlot =
+                isSwipeOrRegen && Number.isInteger(turnPosition)
+                    ? turnPosition + 1
+                    : null;
             const currentZoneRecord =
                 contextState.world?.zones?.[contextState.zone];
             const currentSpine = currentZoneRecord?.spine;
+            const spineEstablishedEarlier =
+                currentSpine?.established === true &&
+                !(swipeReplySlot !== null && currentSpine.establishedAtSlot === swipeReplySlot);
 
-        if (currentSpine?.established === true) {
-            entries.push({
-                id: `zone-spine-ambient-${contextState.zone}`,
-                type: 'zone_spine_context',
-                packet: zoneSpineAmbientPacket(contextState, currentZoneRecord)
-            });
-        }
-
-            else if (
+            if (spineEstablishedEarlier) {
+                entries.push({
+                    id: `zone-spine-ambient-${contextState.zone}`,
+                    type: 'zone_spine_context',
+                    packet: zoneSpineAmbientPacket(contextState, currentZoneRecord)
+                });
+            } else if (
                 !entries.some(
                     entry =>
                         entry.type === 'cosmetic_naming' ||
@@ -18950,14 +19130,22 @@ globalThis.aethermoorMechanicsInterceptor =
             : null;
 
         if (prewarmZone) {
+            const swipeReplySlot =
+                isSwipeOrRegen && Number.isInteger(turnPosition)
+                    ? turnPosition + 1
+                    : null;
             const nextZoneRecord = contextState.world?.zones?.[prewarmZone];
-            if (nextZoneRecord?.spine?.established !== true) {
+            const nextSpineEstablishedEarlier =
+                nextZoneRecord?.spine?.established === true &&
+                !(swipeReplySlot !== null && nextZoneRecord.spine.establishedAtSlot === swipeReplySlot);
+            if (!nextSpineEstablishedEarlier) {
                 entries.push({
                     id: `zone-spine-request-${prewarmZone}`,
                     type: 'zone_spine_request',
                     packet: zoneSpineRequestPacket(contextState, prewarmZone)
                 });
             } else {
+
                 const nextNamingEntries =
                     stockNamingEntries(contextState, prewarmZone);
                 const nextSavedNames =
@@ -19026,6 +19214,12 @@ globalThis.aethermoorMechanicsInterceptor =
             pendingWorkReveals: keptEntries
                 .map(entry => entry.pendingWorkReveal)
                 .filter(Boolean),
+            deferredOfferQuestIds: [
+                ...keptEntries.flatMap(entry =>
+                    Array.isArray(entry.offerQuestIds) ? entry.offerQuestIds : []
+                ),
+                ...(msqOfferedQuestId ? [msqOfferedQuestId] : [])
+            ],
             deferredCompletionNotice
         };
 
@@ -19171,11 +19365,20 @@ async function consumeAethermoorHandoff(injected) {
                 injected.metadata
             );
         }
-
         if (injected.deferredCompletionNotice) {
             aethermoorUi.scheduleAethermoorContractNotifications(
                 injected.deferredCompletionNotice.before,
                 injected.deferredCompletionNotice.after,
+                injected.metadata
+            );
+        }
+
+        if (
+            Array.isArray(injected.deferredOfferQuestIds) &&
+            injected.deferredOfferQuestIds.length > 0
+        ) {
+            aethermoorUi.scheduleOfferedQuestPopups(
+                injected.deferredOfferQuestIds,
                 injected.metadata
             );
         }

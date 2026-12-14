@@ -18044,7 +18044,7 @@ async function processAethermoorAssistantEvents(data) {
             } else if (event.event === 'delivered') {
                 result = await runStoredMechanic({
                     cases: [{
-                        name: 'assistant_herb_handover',
+                        name: 'assistant_quest_delivery',
                         kind: 'quest_delivery',
                         questId: event.questId,
                         deferCompletion: true,
@@ -18052,6 +18052,7 @@ async function processAethermoorAssistantEvents(data) {
                     }]
                 });
             } else {
+
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_quest_event',

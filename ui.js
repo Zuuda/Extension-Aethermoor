@@ -2207,7 +2207,7 @@ export function createAethermoorUi(api) {
             tansyMaxHp: ['hp', 'Tansy MaxHP'],
             qtikMaxHp: ['hp', 'Q’tik MaxHP'],
             frontlineDef: ['def', 'Frontline DEF'],
-            crewLuk: ['luk', 'Crew LUK']
+            crewLuk: ['luk', 'Crew FIN']
         };
 
         for (const entry of stock.catalog) {
@@ -2662,7 +2662,7 @@ export function createAethermoorUi(api) {
     function inventorySlotDiff(gear, item, compareSlot) {
         const candidateBonus = gearBonus(item.owner, compareSlot, { stat: item.rawStat, variant: item.variant });
         const wornBonus = gearBonus(item.owner, compareSlot, gear[item.owner]?.[compareSlot] || null);
-        const diffs = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['luk', 'LUK']]
+        const diffs = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['luk', 'FIN']]
             .map(([key, label]) => ({ diff: Number(candidateBonus[key] || 0) - Number(wornBonus[key] || 0), label }))
             .filter(entry => entry.diff !== 0);
 
@@ -2988,8 +2988,8 @@ export function createAethermoorUi(api) {
                 tooltip: `FRONTLINE DEFENSE (${stats.def})\n• Base (Lv ${level}): +${level}\n• Q'tik Bulwark Gear: +${gearDef}\n• Achievements: +${ach.def}\n\nEFFECTS:\n• Reduces enemy frontline Base Bleed: max(1, round((Lead Enemy ATK − Effective DEF) / 10))\n• Bodyguard Stance: Adds +${bodyguardDef} DEF (max(2, floor(DEF / 3))) and reduces Base Bleed by 1.`
             },
             {
-                label: 'Crew LUK', value: String(stats.luk), sub: `Trinket: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} · Flee: +${fleeBonus}`, accent: '#ffd166',
-                tooltip: `CREW LUCK (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + LUK / (LUK + 10 + 2 × Lv ${level})).\n• Visor Exposed: When an enemy rolls 1 while Tansy uses Visor, the next hit deals +${stats.luk} bonus damage.\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(LUK / 5), max +3; need 6+ to flee).`
+                label: 'Crew FIN', value: String(stats.luk), sub: `Trinket: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} · Flee: +${fleeBonus}`, accent: '#ffd166',
+                tooltip: `CREW FINESSE (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + FIN / (FIN + 10 + 2 × Lv ${level})).\n• Visor Exposed: When an enemy rolls 1 while Tansy uses Visor, the next hit deals +${stats.luk} bonus damage.\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(FIN / 5), max +3; need 6+ to flee).`
             },
             {
                 label: "Q'tik HP", value: `${crew.qtik.hp}/${stats.qtikMaxHp}`, sub: `Regen: +${stats.regen}/exch`, accent: '#38bdf8',
@@ -3021,8 +3021,8 @@ export function createAethermoorUi(api) {
                 const slotHint = owner === 'tansy'
                     ? (slot === 'weapon' ? 'Grants +2 ATK per Stat'
                         : slot === 'gloves' ? 'Grants +1 ATK per Stat'
-                        : slot === 'chest' || slot === 'trousers' ? 'Grants +5 Tansy MaxHP per Stat and +1 LUK'
-                        : 'Modular: Vitality (+5 HP/Stat) or Luck (+1 LUK/Stat)')
+                        : slot === 'chest' || slot === 'trousers' ? 'Grants +5 Tansy MaxHP per Stat and +1 FIN'
+                        : 'Modular: Vitality (+5 HP/Stat) or Finesse (+1 FIN/Stat)')
                     : 'Modular: Vitality (+15 HP/Stat) or Bulwark (+2 DEF/Stat)';
 
                 return el('div', {
@@ -3039,17 +3039,32 @@ export function createAethermoorUi(api) {
             const rarityKey = String(raw.rarity || 'common').toLowerCase();
             const rarityColor = raw.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#ffffff';
             const bonus = gearBonus(owner, slot, { ...raw, stat });
-            const parts = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'MaxHP'], ['luk', 'LUK']]
+            const parts = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'MaxHP'], ['luk', 'FIN']]
                 .filter(([k]) => Number(bonus[k]) > 0)
                 .map(([k, lbl]) => `+${bonus[k]} ${lbl}`);
 
-            const trinketTip = raw.trinket?.name ? `\nKeystone: ★ ${raw.trinket.name} — ${raw.trinket.summary}` : '';
+            let trinketTip = '';
+            if (raw.trinket?.name) {
+                let dynamicDetails = raw.trinket.summary;
+                if (raw.trinket.id === 'umbral_ward' || raw.trinket.id === 'keen_edge' || raw.trinket.id === 'thorns_ward') {
+                    const budget = trinketBudget(raw, stats.luk, level);
+                    if (raw.trinket.id === 'umbral_ward') dynamicDetails = `1/turn: sacrifices 1 loose weasel to absorb up to ${budget} damage aimed at Tansy`;
+                    if (raw.trinket.id === 'keen_edge') dynamicDetails = `Ex1: bonus single-target strike for ${budget} damage (spills overkill)`;
+                    if (raw.trinket.id === 'thorns_ward') {
+                        const thornsDmg = Math.max(2, Math.round(stat * 1.5 + stats.def * 0.5));
+                        dynamicDetails = `1/turn: reflects ${thornsDmg} damage on first frontline hit`;
+                    }
+                }
+                trinketTip = `\nKeystone: ★ ${raw.trinket.name} — ${dynamicDetails}`;
+            }
+
             return el('div', {
                 className: 'aethermoor-doll-slot',
                 dataset: { empty: 'false', owner, slot },
                 style: { borderLeft: `3px solid ${rarityColor}` },
                 title: `${formatGearLabel({ ...raw, stat })}\nSlot: ${slotLabel} (${raw.rarity || 'Common'})\nBonus: ${parts.join(', ') || 'None'}${trinketTip}\nPawn Value: ${raw.sellValue ?? stat * 2}s`
             },
+
                 el('div', { className: 'aethermoor-doll-slot-header' },
                     el('span', { text: slotLabel }),
                     el('span', { style: { color: '#9caab8' }, text: `S${stat}` })

@@ -2358,10 +2358,13 @@ export function createAethermoorUi(api) {
                     text: 'Bring any owned Keystone Trinket up to this region’s Uncommon stat floor (binds trinket).'
                 })
             );
-
             for (const entry of ownedTrinkets) {
                 const { item } = entry;
-                const currentStat = Number(item.stat ?? item.rawStat ?? 0);
+                const currentStat = Number(
+                    entry.location === 'worn'
+                        ? (item.stat ?? item.rawStat ?? 0)
+                        : (item.rawStat ?? item.stat ?? 0)
+                );
                 const rarity = String(item.rarity || 'uncommon').toLowerCase();
                 const ownerLabel = item.owner === 'qtik' ? "Q'tik" : 'Tansy';
                 const alreadyAtFloor = currentStat >= reforgeTargetStat;
@@ -4310,7 +4313,6 @@ export function createAethermoorUi(api) {
                     return;
                 }
                 copyAethermoorCommand(instanceCommand(instance.id, 'exit'));
-                renderWorldTab(host);
             }
         );
 

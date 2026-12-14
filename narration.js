@@ -705,6 +705,22 @@ export function chestLootNarrationLines(cache) {
     return [];
 }
 
+function formatInstanceExitsSummary(knownExits = []) {
+    const exits = Array.isArray(knownExits) ? knownExits : [];
+    if (exits.length === 0) return 'none';
+
+    const sealed = exits.filter(e => e.blocked).length;
+    const unexplored = exits.filter(e => !e.blocked && e.visited !== true).length;
+    const explored = exits.filter(e => !e.blocked && e.visited === true).length;
+
+    const parts = [];
+    if (unexplored > 0) parts.push(`${unexplored} unexplored ${unexplored === 1 ? 'passage' : 'passages'}`);
+    if (sealed > 0) parts.push(`${sealed} sealed ${sealed === 1 ? 'passage' : 'passages'} (blocked until required threats are cleared)`);
+    if (explored > 0) parts.push(`${explored} previously explored ${explored === 1 ? 'passage' : 'passages'}`);
+
+    return parts.join(', ') || 'none';
+}
+
 export function instanceChestNarrationPacket(result) {
     const trinketLines = result.loot?.trinket
         ? [
@@ -717,7 +733,7 @@ export function instanceChestNarrationPacket(result) {
 
     return [
         '**INSTANCE CHEST OPENED**',
-        `Location: ${result.instanceLabel} — ${result.roomLabel}.`,
+        `Location: ${result.instanceLabel}.`,
         ...chestLootNarrationLines(result.loot),
         ...trinketLines,
         ...(result.status === 'exhausted'
@@ -737,29 +753,33 @@ export function instanceNarrationPacket(result) {
             quickExit
                 ? (result.status === 'exhausted'
                     ? 'Exited cleared instance to its overland entrance.'
-                    : 'Retraced cleared rooms and exited instance to its overland entrance.')
+                    : 'Retraced cleared chambers and exited instance to its overland entrance.')
                 : 'Exited instance through its entrance.',
-            'Constraint: No travel segment or encounter rolled; visited rooms and threats remain saved.'
+            'Constraint: No travel segment or encounter rolled; visited chambers and threats remain saved.'
         ].join('\n');
     }
 
+    const moveLine = result.action === 'enter'
+        ? `Instance entered: ${result.instanceLabel || 'the site'} (entrance${result.firstVisit ? ', first visit' : ', revisit'}).`
+        : result.roomId === 'entrance'
+            ? 'Instance move: returned to the entrance.'
+            : result.roomId === 'boss_chamber'
+                ? `Instance move: entered the deepest Boss Chamber (${result.firstVisit ? 'first visit' : 'revisit'}).`
+                : `Instance move: pushed into ${result.firstVisit ? 'an unexplored chamber' : 'a previously explored chamber'}.`;
+
     const lines = [
-        `Instance ${result.action === 'enter' ? 'entered' : 'room move'}: ${result.roomLabel} (${result.firstVisit ? 'first visit' : 'revisit'}).`,
+        moveLine,
         ...(Array.isArray(result.passedThrough) && result.passedThrough.length > 0
-            ? [`Passed through cleared rooms: ${result.passedThrough.join(' → ')}.`]
+            ? [`Passed through ${result.passedThrough.length} cleared ${result.passedThrough.length === 1 ? 'chamber' : 'chambers'}.`]
             : [])
     ];
 
     if (result.encounter) {
-        lines.push('Hostile site occupants are present in this room.');
+        lines.push('Hostile site occupants are present in this chamber.');
     } else if (result.roomThreatStatus === 'cleared') {
         lines.push('Threat: cleared.');
-    } else if (result.roomFeature === 'lore' && result.firstVisit) {
-        lines.push('Feature: quiet dead-end with a scrap of local or Pre-Calamity lore (narrative only; no loot, XP, or quest).');
-    } else if (result.roomFeature === 'scenic' && result.firstVisit) {
-        lines.push('Feature: quiet scenic or liminal dead-end pocket (narrative only; no loot, XP, or quest).');
     } else {
-        lines.push('Threat: none.');
+        lines.push('Threat: none (quiet junction or vault).');
     }
 
     if (result.chest) {
@@ -775,13 +795,7 @@ export function instanceNarrationPacket(result) {
     }
 
     lines.push(
-        `Exits: ${
-            result.knownExits.map(exit =>
-                exit.blocked
-                    ? `${exit.label} (blocked until room cleared)`
-                    : exit.label
-            ).join(', ') || 'none'
-        }.`,
+        `Exits: ${formatInstanceExitsSummary(result.knownExits)}.`,
         ...(result.status === 'exhausted' ? ['Instance status: exhausted.'] : []),
         'Constraint: Do not add extra encounters, loot, quests, bosses, or rewards.'
     );
@@ -997,16 +1011,10 @@ export function travelNarrationPacket(result, state = null) {
 
     if (result.autoEnteredInstance) {
         const site = result.autoEnteredInstance;
-        const exits = (site.knownExits || []).map(exit =>
-            exit.blocked
-                ? `${exit.label} (blocked until this room is cleared)`
-                : exit.label
-        ).join(', ') || 'none';
-
         lines.push(
-            `Upon reaching the site, the crew stepped directly inside ${site.label} (${site.roomLabel}).`,
+            `Upon reaching the site, the crew stepped directly inside ${site.label} (entrance).`,
             'The entrance area has no combat threat. Describe the architecture, atmosphere, and threshold naturally without adding extra loot, quests, or encounters.',
-            `Visible passages deeper inside: ${exits}.`
+            `Visible passages deeper inside: ${formatInstanceExitsSummary(site.knownExits)}.`
         );
     }
 
@@ -1416,7 +1424,7 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
                     (dungeonRecord.discovered === true
                         ? ' is already discovered and pinned on the regional map — travel there and delve.'
                         : ' is NOT yet discovered. Weave the crew\'s search for it into this chapter\'s approach; the engine seeds diegetic clue tiles in the region that point toward it.'),
-                '- The Boss Chamber stays sealed until every wing Elite is defeated. Portray the wings and their guardians as escalating stages of the regional crisis, dressed from the spine\'s forces and tension.'
+                '- The Boss Chamber stays sealed until every dungeon Elite is defeated. Portray the labyrinth\'s guardians as escalating threats tied to the regional crisis, dressed from the spine\'s forces and tension.'
             ]
             : [];
 
@@ -2382,10 +2390,9 @@ export function crewLocationStatusLine(state) {
 
     if (state.activeInstanceId) {
         const inst = state.instances?.[state.activeInstanceId];
-        const room = inst?.rooms?.[inst.currentRoomId];
         const instLabel = inst?.label || 'an instance';
-        const roomLabel = room?.label ? ` — ${room.label}` : '';
-        return `**Location:** Inside ${instLabel}${roomLabel} (${regionName}). Do not leave the site or return to ${hubLabel} in prose without an engine move.`;
+        const suffix = inst?.currentRoomId === 'boss_chamber' ? ' (Boss Chamber)' : '';
+        return `**Location:** Inside ${instLabel}${suffix} (${regionName}). Do not leave the site or return to ${hubLabel} in prose without an engine move.`;
     }
 
     if (state.currentJourney) {
@@ -2750,7 +2757,6 @@ export function instanceThemeRequestPacket(contextState, instance) {
     const archetype =
         INSTANCE_ARCHETYPES[instance.archetypeId] ||
         INSTANCE_ARCHETYPES.pre_calamity_ruin;
-    const roles = archetype.roomRoles;
 
     return [
         'PRIVATE INSTANCE IDENTITY REQUEST.',
@@ -2763,42 +2769,14 @@ export function instanceThemeRequestPacket(contextState, instance) {
             : []),
         instance.kind === 'hidden'
             ? `This is a rare, off-the-map hidden ${archetype.label.toLowerCase()}. ` +
-                'Choose a short locally fitting name, kind of place, ' +
-                'and one sentence of atmosphere, optionally weaving ' +
-                'in a brief narrative scrap of local or Pre-Calamity lore.'
-            : `This is a finite fixed site (${archetype.label}). Choose a short ` +
-                'locally fitting name, a kind of place, ' +
-                'and one sentence of atmosphere.',
-        'Also provide short, diegetic room names (2–4 words, ' +
-            'no numbers like "Chamber 1") for these room IDs:',
-        ...Object.values(instance.rooms || {}).map(room => {
-            const role =
-                room.id === 'entrance'
-                    ? roles.entrance
-                    : room.id === 'inner_chamber' ||
-                      room.id === 'boss_chamber' ||
-                      room.id.endsWith('_elite')
-                        ? roles.inner_chamber
-                        : room.id === 'vault_chamber' ||
-                          room.id.endsWith('_chest')
-                            ? roles.vault_chamber
-                            : roles.chamber;
-            return `- ${room.id}: ${role}`;
-        }),
-        'In this reply, place exactly this form ' +
-            'inside <plan>, replacing the JSON values:',
+                'Choose a short locally fitting name, kind of place, and one sentence of atmosphere.'
+            : `This is a finite fixed site (${archetype.label}). Choose a short locally fitting name, a kind of place, and one sentence of atmosphere.',
+        'In this reply, place exactly this form inside <plan>, replacing the JSON values:',
         `<AETHERMOOR:INSTANCE_THEME instance=${
             instance.id
-        }>{"name":"Local site name","kind":"kind of place","atmosphere":"Short atmospheric description","rooms":{${
-            Object.keys(instance.rooms || {})
-                .map(id => `"${id}":"Room name"`)
-                .join(',')
-        }}}</AETHERMOOR:INSTANCE_THEME>`,
-        'You are naming presentation only. Do not ' +
-            'add rooms, exits, enemies, puzzles, ' +
-            'loot, bosses, or rewards.',
-        'Describe the arrival or current room ' +
-            'naturally; do not discuss this request.'
+        }>{"name":"Local site name","kind":"kind of place","atmosphere":"Short atmospheric description"}</AETHERMOOR:INSTANCE_THEME>`,
+        'You are naming site presentation only. Do not add rooms, exits, enemies, puzzles, loot, bosses, or rewards.',
+        'Describe the arrival or current chamber naturally; do not discuss this request.'
     ].join('\n');
 }
 
@@ -2844,7 +2822,7 @@ export function dungeonDiscoveryPacket(discovery) {
         `The crew has uncovered the entrance to this region's main dungeon (engine instance: ${discovery.instanceId}, presented name: ${discovery.entranceLabel}).`,
         'Narrate the reveal diegetically, following however the crew searched or the clue directed them. Do NOT enter the dungeon, spawn enemies, or grant loot in this reply.',
         'The entrance is now pinned on the regional map; entering is the player\'s decision (World tab / regional map).',
-        `Inside: ${discovery.wingCount} sealed wings, each guarded by an Elite, and a Boss chamber that unlocks once every wing is cleared (${discovery.bossUnlock}).`
+        `Inside: a sprawling labyrinth guarded by ${discovery.wingCount} Elites; defeating all of them unseals the Boss Chamber (${discovery.bossUnlock}).`
     ].join('\n');
 }
 

@@ -953,9 +953,11 @@ function lootItemName(material, loot) {
         return `${material} ${loot.restriction}`;
     }
 
-    const variantName = loot.variant
-        ? ` ${loot.variant[0].toUpperCase()}${loot.variant.slice(1)}`
-        : '';
+    const variantName = loot.variant === 'luck'
+        ? ' Finesse'
+        : loot.variant
+            ? ` ${loot.variant[0].toUpperCase()}${loot.variant.slice(1)}`
+            : '';
 
     const slotNames = {
         weapon: 'Focus',

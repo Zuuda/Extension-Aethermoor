@@ -11,6 +11,8 @@ import {
     derived,
     nextXp,
     zoneDisplayName,
+    ZONE_DIFFICULTIES,
+    zoneBaseLevel,
     enemyTier,
     TANSY_SLOTS,
     QTIK_SLOTS,
@@ -2296,7 +2298,12 @@ export function createAethermoorUi(api) {
             }
         }
 
-        const reforgeTargetStat = lootStatFromRarity(state.zone, 'uncommon');
+        const reforgeTargetStat = lootStatFromRarity(
+            state.zone,
+            'uncommon',
+            zoneBaseLevel(state, state.zone)
+        );
+
         const reforgeCost = Math.floor(reforgeTargetStat * 15 * (100 - discount.smithPct) / 100);
         const ownedTrinkets = [];
         for (const [owner, slot] of [['tansy', 'neck'], ['qtik', 'amulet']]) {
@@ -4733,8 +4740,11 @@ export function createAethermoorUi(api) {
             const nextS = nextZ ? world.settlements?.[nextZ.primarySettlementId] : null;
             if (borderOpt && nextZ && nextS && !movementBlocked && !state.currentJourney) {
                 const targetName = borderOpt.regionName || borderOpt.settlementName || borderOpt.flavorLabel;
+                const activeDiffKey = world.zones?.[state.zone]?.onwardDifficulty || 'standard';
+                const activeDiff = ZONE_DIFFICULTIES[activeDiffKey] || ZONE_DIFFICULTIES.standard;
+                const diffSuffix = nextZ.visited === true ? '' : ` · ${activeDiff.label}`;
                 const crossBtn = makeAethermoorAction(
-                    `Cross ${borderOpt.direction} Border → ${targetName} (z${nextZ.number})`,
+                    `Cross ${borderOpt.direction} Border → ${targetName} (z${nextZ.number}${diffSuffix})`,
                     'quest',
                     async () => {
                         crossBtn.disabled = true;
@@ -4990,14 +5000,56 @@ export function createAethermoorUi(api) {
                     ));
                 }
 
+                const activeDiffKey = currentZone.onwardDifficulty || 'standard';
+                const diffRow = el('div', { className: 'aethermoor-action-row' });
+                for (const diff of Object.values(ZONE_DIFFICULTIES)) {
+                    const isPicked = diff.id === activeDiffKey;
+                    const diffBtn = el('button', {
+                        type: 'button',
+                        className: 'aethermoor-trade-option',
+                        style: { marginTop: '0', textAlign: 'center', flex: '1 1 0' },
+                        attrs: { 'aria-pressed': String(isPicked) },
+                        disabled: !canChangeRoads,
+                        title: `Snapshots the next region to crew level ${diff.offset >= 0 ? `+${diff.offset}` : diff.offset} on arrival (${diff.note}).`,
+                        onClick: async e => {
+                            if (isPicked) return;
+                            e.currentTarget.disabled = true;
+                            await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                {
+                                    name: 'set_onward_difficulty',
+                                    kind: 'world',
+                                    action: 'set_difficulty',
+                                    difficulty: diff.id
+                                },
+                                `Next region difficulty set to ${diff.label} (${diff.note}).`
+                            );
+                        }
+                    },
+                        el('div', { className: 'aethermoor-vendor-name', text: diff.label }),
+                        el('div', { className: 'aethermoor-vendor-detail', text: diff.note })
+                    );
+                    diffRow.appendChild(diffBtn);
+                }
+                onward.append(
+                    el('div', {
+                        className: 'aethermoor-ui-heading',
+                        style: { marginTop: '4px' },
+                        text: 'NEXT REGION DIFFICULTY (MECHANICAL ONLY)'
+                    }),
+                    diffRow
+                );
+
                 const activeOption = onwardOptions.find(entry => entry.id === activeId) || onwardOptions[0];
                 const activeTargetLabel =
                     activeOption.settlementName ||
                     activeOption.regionName ||
                     activeOption.flavorLabel;
+                const activeDiff = ZONE_DIFFICULTIES[activeDiffKey] || ZONE_DIFFICULTIES.standard;
                 addTravelAction(
                     onward,
-                    `Travel ${activeOption.direction} · ${activeTargetLabel} (z${nextZone.number})`,
+                    `Travel ${activeOption.direction} · ${activeTargetLabel} (z${nextZone.number} · ${activeDiff.label})`,
                     nextSettlement.locationId
                 );
 

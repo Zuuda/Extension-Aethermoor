@@ -64,6 +64,55 @@ export function zoneNumber(key) {
             : null;
 }
 
+export const ZONE_DIFFICULTIES = {
+    relaxed:  { id: 'relaxed',  label: 'Relaxed',  offset: -1, note: '−1 Lv vs crew' },
+    standard: { id: 'standard', label: 'Standard', offset: 0,  note: 'Matches crew Lv' },
+    hard:     { id: 'hard',     label: 'Hard',     offset: 3,  note: '+3 Lv punch-up & higher gear' }
+};
+
+export function zoneBaseLevel(state, zone = state?.zone) {
+    const saved = state?.world?.zones?.[zone]?.baseLevel;
+    if (Number.isInteger(saved) && saved >= 1) return saved;
+    const z = Number.isInteger(zone) && zone >= 1 ? zone : 1;
+    return Math.max(1, 5 * z - 4);
+}
+
+export function zoneGearBase(zone, baseLevel = null) {
+    if (Number.isInteger(baseLevel) && baseLevel >= 1) {
+        return Math.floor((baseLevel + 3) / 2);
+    }
+    return ZONES[zone].base;
+}
+
+export function zoneMobLevels(zone, baseLevel = null) {
+    const b = Number.isInteger(baseLevel) && baseLevel >= 1
+        ? baseLevel
+        : Math.max(1, 5 * zone - 4);
+    return [b + 1, b + 2, b + 3];
+}
+
+export function zoneEliteLevels(zone, baseLevel = null) {
+    const b = Number.isInteger(baseLevel) && baseLevel >= 1
+        ? baseLevel
+        : Math.max(1, 5 * zone - 4);
+    return {
+        mid: Math.max(4, b + 2),
+        high: b + 4
+    };
+}
+
+export function zoneBossLevel(zone, baseLevel = null) {
+    const b = Number.isInteger(baseLevel) && baseLevel >= 1
+        ? baseLevel
+        : Math.max(1, 5 * zone - 4);
+    return b + 4;
+}
+
+export function zoneTierFromBaseLevel(baseLevel) {
+    const b = Number.isInteger(baseLevel) && baseLevel >= 1 ? baseLevel : 1;
+    return 1 + Math.floor((b + 3) / 10);
+}
+
 export const ZONES = new Proxy({}, {
     get(_target, key) {
         const zone = zoneNumber(key);
@@ -268,7 +317,7 @@ export function rollTrinketFromState(
 
     const rarityInfo = LOOT_RARITY_INFO[rarity];
     assert(rarityInfo, `Unsupported trinket rarity: ${rarity}`);
-    const rawStat = lootStatFromRarity(zone, rarity);
+    const rawStat = lootStatFromRarity(zone, rarity, zoneBaseLevel(state, zone));
 
     const bestOwnedStat = new Map();
     const recordOwned = item => {
@@ -915,10 +964,11 @@ function lootRarityFromRoll(rollValue) {
     return 'rare';
 }
 
-export function lootStatFromRarity(zone, rarity) {
-    const base = ZONES[zone].base;
+export function lootStatFromRarity(zone, rarity, baseLevel = null) {
+    const base = zoneGearBase(zone, baseLevel);
 
     if (rarity === 'common') return base;
+
     if (rarity === 'uncommon') {
         return Math.max(base + 1, Math.round(base * 1.25));
     }
@@ -1019,7 +1069,8 @@ export function rollLootFromState(
             zone,
             source,
             slotRoll,
-            rarityRoll
+            rarityRoll,
+            baseLevel: zoneBaseLevel(state, zone)
         }, state),
         rolls: { slotRoll, rarityRoll }
     };
@@ -1068,7 +1119,8 @@ export function resolveLootSeed(test, state = null) {
     }
 
     const rarityInfo = LOOT_RARITY_INFO[rarity];
-    const rawStat = lootStatFromRarity(test.zone, rarity);
+    const resolvedBaseLevel = test.baseLevel ?? (state ? zoneBaseLevel(state, test.zone) : null);
+    const rawStat = lootStatFromRarity(test.zone, rarity, resolvedBaseLevel);
     const fallbackName = lootItemName(
         ZONE_LOOT_MATERIALS[test.zone],
         loot

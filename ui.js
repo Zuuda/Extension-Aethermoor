@@ -4287,14 +4287,21 @@ export function createAethermoorUi(api) {
                             loot,
                             bonusTrinket
                         });
-
                     } catch (error) {
                         openChest.disabled = false;
-                        toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+                        toastr.error(
+                            error instanceof Error ? error.message : String(error),
+                            'Aethermoor'
+                        );
                     }
                 }
             );
+
+            openChest.style.borderColor = '#ffd166';
+            openChest.style.color = '#ffd166';
+            openChest.title = 'An unopened chest is present in this chamber.';
             openChest.disabled = blocked || room.threatStatus === 'unresolved';
+
             row.appendChild(openChest);
         }
 

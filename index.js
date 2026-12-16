@@ -8073,11 +8073,49 @@ function resolveTravelStep(test) {
         assert(path, 'Explore an adjacent stretch first to reach that area');
 
         const targetNode = regionMap.nodes[test.destinationId];
+        const originNode = regionMap.nodes[regionOriginId];
+
         const alreadyExplored = Boolean(targetNode.explored);
+
         const passedThrough = path
             .slice(1, -1)
             .map(id => regionNodeDisplayLabel(state, regionMap, id));
-        const destinationLabel = regionNodeDisplayLabel(state, regionMap, targetNode.id);
+
+        const destinationLabel = regionNodeDisplayLabel(
+            state,
+            regionMap,
+            targetNode.id
+        );
+
+        /*
+         * Terrain belongs to the saved map. Keep a compact snapshot
+         * on the movement receipt so swipes retain the same geography
+         * independently of later site naming or subsequent movement.
+         */
+        const terrainForNode = node => {
+            if (!node) return null;
+            if (node.kind === 'settlement') return 'the settlement';
+            if (node.kind === 'border') return 'the regional border road';
+            return REGION_TERRAINS[node.terrainId]?.label || null;
+        };
+
+        const originTerrain = terrainForNode(originNode);
+        const destinationTerrain = terrainForNode(targetNode);
+
+        const terrainRoute = [];
+
+        if (regionMap.layoutRevision >= 3) {
+            for (const id of path) {
+                const label = terrainForNode(regionMap.nodes[id]);
+
+                if (
+                    label &&
+                    terrainRoute.at(-1) !== label
+                ) {
+                    terrainRoute.push(label);
+                }
+            }
+        }
 
         state.currentJourney = null;
         state.trailSign = null;
@@ -8134,6 +8172,13 @@ function resolveTravelStep(test) {
             destinationLabel,
             ...(passedThrough.length > 0 ? { passedThrough } : {}),
             ...(borderRoad ? { borderRoad } : {}),
+            ...(regionMap.layoutRevision >= 3
+                ? {
+                    originTerrain,
+                    destinationTerrain,
+                    terrainRoute
+                }
+                : {}),
             travelRoll: null,
             event: alreadyExplored ? 'region_retrace' : 'region_arrival',
             movement: {

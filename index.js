@@ -70,12 +70,14 @@ import {
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
     ZONE_LOOT_MATERIALS,
+    CREW_LOOT_SLOTS,
     lootStatFromRarity,
     lootBonus,
     rollLootFromState,
     combatFoeLabel,
     narrativeFoeLabel
 } from './core.js';
+
 import {
     escapeSystemLogHtml,
     GEAR_SLOT_LABELS,
@@ -1327,21 +1329,55 @@ function pickRumorTargetNode(state, zone = state.zone) {
 
     const unexplored = eligible.filter(node => !node.explored);
 
-    if (regionMap.version === 2 && unexplored.length > 0) {
-        const poiTags = new Set(['hidden_instance', 'quest_hook', 'hidden_cache']);
-        const seededPois = unexplored.filter(
-            node => !node.seededConsumed && poiTags.has(node.seededEvent)
+    if (regionMap.version === 2) {
+        /*
+         * A rumor may reveal an existing point of interest or consume
+         * a genuinely quiet tile. Never turn a seeded NPC encounter,
+         * landmark, trail sign, combat encounter or future outdoor
+         * Elite into a rumor dud.
+         *
+         * Existing quest destinations are also protected. A rumor
+         * must not compete with an already established objective.
+         */
+        const questDestinations = new Set(
+            [
+                ...(state.quests?.offered || []),
+                ...(state.quests?.accepted || [])
+            ]
+                .filter(q => ['offered', 'in_progress'].includes(q?.status))
+                .map(q => q.destinationId)
+                .filter(Boolean)
         );
-        const quietNodes = unexplored.filter(
-            node => !node.seededConsumed && !poiTags.has(node.seededEvent)
+
+        const available = unexplored.filter(node =>
+            !node.seededConsumed &&
+            !questDestinations.has(node.id)
         );
-        // 75% point to a real unexplored seeded POI; 25% point to a quiet stretch (rumor dud).
+
+        const poiTags = new Set([
+            'hidden_instance',
+            'quest_hook',
+            'hidden_cache'
+        ]);
+        const quietTags = new Set([
+            'quiet_travel',
+            'passing_vignette'
+        ]);
+
+        const seededPois = available.filter(
+            node => poiTags.has(node.seededEvent)
+        );
+        const quietNodes = available.filter(
+            node => quietTags.has(node.seededEvent)
+        );
+
+        if (!seededPois.length && !quietNodes.length) return null;
+
         const wantsPoi = roll(state, 4) <= 3;
-        const pool = wantsPoi && seededPois.length > 0
-            ? seededPois
-            : quietNodes.length > 0
-                ? quietNodes
-                : unexplored;
+        const pool = wantsPoi
+            ? (seededPois.length ? seededPois : quietNodes)
+            : (quietNodes.length ? quietNodes : seededPois);
+
         return pool[roll(state, pool.length) - 1];
     }
 
@@ -3279,45 +3315,17 @@ function resolveClearedPackDrop(state) {
     const value = roll(state, 10);
     encounter.packDropRoll = value;
 
-    if (value <= 8) {
+    /*
+     * Ordinary packs no longer generate unsolicited contracts.
+     * The former breadcrumb roll returns ordinary salvage instead;
+     * do not double equipment income or generate a delayed offer after
+     * the crew has already moved beyond the combat scene.
+     *
+     * 1–8, 10: automatic salvage only (90%).
+     * 9: additional wild equipment (10%).
+     */
+    if (value !== 9) {
         return { roll: value, result: 'auto_salvage_only' };
-    }
-
-    if (value === 10) {
-        const issuer = questIssuerSettlement(state);
-
-        encounter.questSeed = {
-            source: 'pack_drop',
-            fromInstance: Boolean(encounter.instanceId),
-            roll: value,
-            result: 'system_quest_drop'
-        };
-        encounter.questSeedConsumed = false;
-
-        const offered = resolveQuestSeed({
-            state,
-            zone: encounter.zone,
-            settlementId: issuer.id
-        });
-
-        state.rngState = offered.state.rngState;
-        state.quests = offered.state.quests;
-        state.activeQuest = offered.state.activeQuest;
-        state.places = offered.state.places;
-        state.leads = offered.state.leads;
-        state.routeEdges = offered.state.routeEdges;
-        state.lastQuestArchetypeBySettlement =
-            offered.state.lastQuestArchetypeBySettlement;
-        state.lastQuestProblemLensId =
-            offered.state.lastQuestProblemLensId;
-        encounter.questSeedConsumed = true;
-
-        return {
-            roll: value,
-            result: 'system_quest_drop',
-            questId: offered.quest.id,
-            quest: clone(offered.quest)
-        };
     }
 
     encounter.lootSeed = {
@@ -5850,6 +5858,18 @@ function openZoneRumors(state, zone = state.zone) {
 function pickZoneRumor(state, channel = 'overland') {
     const open = openZoneRumors(state, state.zone);
     if (open.length >= 2) return null;
+
+    /*
+     * A finite regional map cannot produce unlimited off-map rumors.
+     * Probe on an isolated RNG holder: availability checks must not
+     * advance the live campaign RNG or change the selected destination.
+     * pickRumorTargetNode() only reads world/journal/lead records.
+     */
+    const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    if (regionMap?.version === 2) {
+        const probe = { ...state };
+        if (!pickRumorTargetNode(probe, state.zone)) return null;
+    }
 
     const usedIds = new Set(open.map(lead => lead.templateId).filter(Boolean));
     const fresh = ZONE_RUMOR_TEMPLATES.filter(entry => !usedIds.has(entry.id));
@@ -8649,24 +8669,13 @@ function canonicalMixedPackXp(zone, crewLevel) {
     return bruteXp + 2 * specialistXp;
 }
 
-const QUEST_SALVAGE_SLOTS = [
-    { owner: 'tansy', slot: 'weapon',     variant: null },
-    { owner: 'tansy', slot: 'gloves',     variant: null },
-    { owner: 'tansy', slot: 'chest',      variant: null },
-    { owner: 'tansy', slot: 'trousers',   variant: null },
-    { owner: 'tansy', slot: 'ring1',      variant: 'vitality' },
-    { owner: 'tansy', slot: 'ring1',      variant: 'luck' },
-    { owner: 'tansy', slot: 'neck',       variant: 'vitality' },
-    { owner: 'tansy', slot: 'headgear',   variant: 'luck' },
-    { owner: 'tansy', slot: 'boots',      variant: 'vitality' },
-    { owner: 'qtik',  slot: 'ring1',      variant: 'bulwark' },
-    { owner: 'qtik',  slot: 'ring1',      variant: 'vitality' },
-    { owner: 'qtik',  slot: 'amulet',     variant: 'bulwark' },
-    { owner: 'qtik',  slot: 'amulet',     variant: 'vitality' },
-    { owner: 'qtik',  slot: 'wristCuffs', variant: 'bulwark' },
-    { owner: 'qtik',  slot: 'wristCuffs', variant: 'vitality' }
-];
-
+/*
+ * Quest salvage guarantees crew-compatible equipment. Share the
+ * ordinary wearable pool with combat and chest rewards so new gear
+ * categories cannot silently disappear from one acquisition path.
+ * Existing quest rewards are saved objects and are never rerolled.
+ */
+const QUEST_SALVAGE_SLOTS = CREW_LOOT_SLOTS;
 const QUEST_OFFER_RANKS_BY_REPUTATION = {
     Unknown: ['F', 'E'],
     'Slightly Known': ['F', 'E', 'D'],
@@ -8827,24 +8836,54 @@ function eligibleQuestScenarios(_state, archetype, _zone, _rank, channel = 'over
 }
 
 /*
- * Zone-loop trim: with dungeons delivering the combat content, overland
- * quest hooks no longer spawn generic pack-clearing contracts. The
- * overland channel keeps only archetypes that genuinely need a
- * destination out in the wilds; social/settlement and pack-drop channels
- * are untouched for now.
+/*
+ * Optional overland contracts should offer either an actual person
+ * worth interacting with or a mechanically resolved Site adventure.
+ * Generic hands-on errands and sealed treasure obstacles remain valid
+ * MSQ ingredients but no longer consume random sidequest opportunities.
+ *
+ * The MSQ selects its authored archetype independently through
+ * eligibleQuestScenarios(); do not remove the underlying catalog rows.
+ * GM proposals may still explicitly request a field_job or local_bounty.
  */
 const OVERLAND_CHANNEL_ARCHETYPES = new Set([
     'missing_person',
-    'sealed_cache',
-    'field_job',
-    'courier_recovery'
+    'courier_recovery',
+    'local_bounty'
 ]);
 
-function pickQuestProblemLens(state) {
+/*
+ * A sidequest earns its place through an interesting interaction,
+ * competing interests, investigation or meaningful tactical content.
+ * The MSQ retains its broader environmental and technical vocabulary.
+ *
+ * Weight selection consumes one RNG roll. Do not repeat the most
+ * recently used lens when another compatible option exists.
+ */
+function pickQuestProblemLens(state, { sidequest = false } = {}) {
     const lastId = state.lastQuestProblemLensId || null;
-    const pool = QUEST_PROBLEM_LENSES.filter(entry => entry.id !== lastId);
-    const usable = pool.length > 0 ? pool : QUEST_PROBLEM_LENSES;
-    const chosen = usable[roll(state, usable.length) - 1];
+
+    const sidequestWeights = {
+        social_leverage: 4,
+        dirty_twist: 4,
+        field_deduction: 2,
+        stealth_timing: 1
+    };
+
+    const compatible = QUEST_PROBLEM_LENSES.filter(entry =>
+        !sidequest || Number(sidequestWeights[entry.id] || 0) > 0
+    );
+
+    assert(compatible.length > 0, 'No compatible quest problem lenses');
+
+    const fresh = compatible.filter(entry => entry.id !== lastId);
+    const pool = fresh.length > 0 ? fresh : compatible;
+
+    const weighted = pool.flatMap(entry =>
+        Array(sidequest ? sidequestWeights[entry.id] : 1).fill(entry)
+    );
+
+    const chosen = weighted[roll(state, weighted.length) - 1];
     state.lastQuestProblemLensId = chosen.id;
     return clone(chosen);
 }
@@ -9245,12 +9284,35 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
             .map(q => q.destinationId)
     );
 
+    // A quest cannot silently overwrite a promised rumor destination.
+    const reservedRumorIds = new Set(
+        Object.values(state.leads || {})
+            .filter(lead =>
+                lead?.kind === 'rumor' &&
+                lead.status === 'known' &&
+                lead.targetType === 'place'
+            )
+            .map(lead => lead.targetId)
+    );
+
+    for (const contact of Object.values(
+        state.socialOpportunities?.contacts || {}
+    )) {
+        if (contact?.pendingRumor?.placeId) {
+            reservedRumorIds.add(contact.pendingRumor.placeId);
+        }
+    }
+
     const allWildNodes = Object.values(regionMap.nodes).filter(
-        node => node.kind === 'wild' && node.id !== reservedDungeonId
+        node =>
+            node.kind === 'wild' &&
+            node.id !== reservedDungeonId &&
+            !reservedRumorIds.has(node.id)
     );
     const awayWildNodes = allWildNodes.filter(
         node => node.id !== state.currentLocationId
     );
+
     const wildNodes = awayWildNodes.length > 0 ? awayWildNodes : allWildNodes;
     const withoutInstance = wildNodes.filter(node => !node.instanceId);
     const basePool = needsInstanceSlot
@@ -9771,7 +9833,9 @@ function resolveQuestSeed(test) {
             ? 'Site Contract'
             : 'Local Contract';
 
-    const problemLens = !isSiteContract ? pickQuestProblemLens(state) : null;
+    const problemLens = !isSiteContract && !test.forcedArchetypeId
+        ? pickQuestProblemLens(state, { sidequest: true })
+        : null;
 
     const quest = {
         id: `quest-${triggerPrefix}-${archetypeRoll}-${archetype.id}`,
@@ -14235,16 +14299,20 @@ function resolveSocialWorkOpportunity(test) {
     );
 
     /*
-     * One settlement opportunity check per saved user reply. The
-     * interceptor supplies that reply's stable ID; this is not a roll
-     * for a particular NPC. An unpublished success remains pending,
-     * so subsequent replies cannot pile up hidden offers.
+     * Settlements provide social RP and occasional information.
+     * They no longer roll unsolicited contracts behind conversations.
+     * Organic GM proposals and the regional MSQ remain independent.
+     *
+     * Preserve the check_work/reveal_work protocol for rumors and
+     * previously saved pending contracts. New checks create no quests.
+     * Stable contact IDs prevent swipes from rerolling opportunities.
      */
-    // The Zone Spine/MSQ handles the regional arrival hook; ordinary
-    // town sidequests stay at a steady rare rate (1-in-12).
-    const chance = 12;
+    const chance = 5;
     const value = roll(state, chance);
-    const hasWork = value === 1;
+    const picked = value === 1
+        ? pickZoneRumor(state, 'settlement')
+        : null;
+
     const contact = {
         id: test.socialId,
         settlementId: settlement.id,
@@ -14252,14 +14320,8 @@ function resolveSocialWorkOpportunity(test) {
         zone: state.zone,
         roll: value,
         sides: chance,
-        result: hasWork ? 'offer' : 'no_work',
-        questSeed: hasWork
-            ? {
-                source: 'social',
-                roll: value,
-                result: 'genuine_unclaimed_quest_or_dungeon_hook'
-            }
-            : null,
+        result: 'no_work',
+        questSeed: null,
         questSeedConsumed: false,
         questId: null
     };
@@ -14267,98 +14329,48 @@ function resolveSocialWorkOpportunity(test) {
     contacts[contactKey] = contact;
     counter.checks++;
 
-    if (!hasWork) {
-        const picked = roll(state, 4) === 1 ? pickZoneRumor(state, 'settlement') : null;
+    if (picked) {
+        const { template, delivery } = picked;
+        const leadId = `rumor-${settlement.id}-${contact.id}`;
+        const { placeId, placeLabel } = createRumorLeadTarget(
+            state,
+            template,
+            contact.id
+        );
 
-        if (picked) {
-            const { template, delivery } = picked;
-            const leadId = `rumor-${settlement.id}-${contact.id}`;
-            const { placeId, placeLabel } = createRumorLeadTarget(state, template, contact.id);
+        contact.result = 'rumor';
+        contact.pendingRumor = {
+            id: leadId,
+            templateId: template.id,
+            delivery,
+            placeId,
+            placeLabel,
+            claim: template.claim,
+            zone: state.zone
+        };
 
-            contact.result = 'rumor';
-            contact.pendingRumor = {
-                id: leadId,
-                templateId: template.id,
-                delivery,
-                placeId,
-                placeLabel,
-                claim: template.claim,
-                zone: state.zone
-            };
-
-            counter.pendingSocialId = contact.id;
-
-            return {
-                ok: true,
-                created: true,
-                action: 'check_work',
-                socialId: contact.id,
-                outcome: 'rumor',
-                rumor: clone(contact.pendingRumor),
-                questId: null,
-                state
-            };
-        }
+        counter.pendingSocialId = contact.id;
 
         return {
             ok: true,
             created: true,
             action: 'check_work',
             socialId: contact.id,
-            outcome: contact.result,
+            outcome: 'rumor',
+            rumor: clone(contact.pendingRumor),
             questId: null,
             state
         };
     }
 
-    const offered = resolveQuestSeed({
-        state,
-        socialId: contact.id,
-        zone: contact.zone,
-        settlementId: settlement.id
-    });
-
-    assert(
-        offered.created && offered.quest,
-        'Social trigger did not produce its locked offer'
-    );
-    const savedContact =
-        offered.state.socialOpportunities.contacts[contactKey];
-
-    assert(
-        savedContact,
-        'Generated social offer lost its settlement-scoped contact'
-    );
-
-    /*
-     * The quest is locked, but the contact has not disclosed it yet.
-     * Do not expose it in the journal before the next conversational
-     * beat. Preserve the previous selected quest, if any.
-     */
-    if (offered.state.activeQuest?.id === offered.quest.id) {
-        offered.state.activeQuest = null;
-    }
-
-    removeQuestFromJournal(offered.state, offered.quest.id);
-    savedContact.questId = offered.quest.id;
-    savedContact.pendingQuest = offered.quest;
-
-    const savedCounter =
-        offered.state.socialOpportunities.settlements[settlement.id];
-
-    savedCounter.offers++;
-    savedCounter.pendingSocialId = contact.id;
-
     return {
-
         ok: true,
         created: true,
         action: 'check_work',
         socialId: contact.id,
-        outcome: 'offer',
-        questId: offered.quest.id,
-        quest: offered.quest,
-        state: offered.state
+        outcome: 'no_work',
+        questId: null,
+        state
     };
 }
 

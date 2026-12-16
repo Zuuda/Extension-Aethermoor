@@ -921,37 +921,46 @@ const OFF_CLASS_LOOT = [
 ];
 
 /*
- * These are separate source tables. Keep their order aligned with
- * the original SillyTavern random-option lists.
+ * ONE AUTHORITATIVE ORDINARY EQUIPMENT POOL
+ *
+ * Every wearable non-Keystone category and all valid tuning variants
+ * must be obtainable through ordinary randomized equipment rewards.
+ * This also keeps the all-Rare and all-Epic achievements attainable.
+ *
+ * Rings use ring1 as their acquisition identity. equipBagItem() lets
+ * either ring occupy either finger; duplicating ring2 here would
+ * artificially double the probability of rolling rings.
+ *
+ * Ordinary necklaces and amulets remain valid Blacksmith purchases
+ * and legacy inventory items, but never roll as treasure. Their slots
+ * are served by the independent Keystone Trinket reward system.
+ *
+ * Quest salvage imports only the wearable rows. Combat and treasure
+ * additionally permit off-class merchandise for the Aether-Net.
+ * Rarity belongs to the reward source, not the equipment pool.
  */
-const WILD_ELITE_LOOT_SLOTS = [
+export const CREW_LOOT_SLOTS = [
     usable('tansy', 'weapon'),
     usable('tansy', 'gloves'),
     usable('tansy', 'chest'),
     usable('tansy', 'trousers'),
     usable('tansy', 'ring1', 'vitality'),
     usable('tansy', 'ring1', 'luck'),
-    usable('tansy', 'neck', 'vitality'),
+    usable('tansy', 'headgear', 'vitality'),
+    usable('tansy', 'headgear', 'luck'),
+    usable('tansy', 'boots', 'vitality'),
     usable('tansy', 'boots', 'luck'),
     usable('qtik', 'ring1', 'bulwark'),
     usable('qtik', 'ring1', 'vitality'),
-    usable('qtik', 'amulet', 'bulwark'),
-    usable('qtik', 'wristCuffs', 'vitality'),
+    usable('qtik', 'wristCuffs', 'bulwark'),
+    usable('qtik', 'wristCuffs', 'vitality')
+];
+
+const RANDOM_LOOT_SLOTS = [
+    ...CREW_LOOT_SLOTS,
     ...OFF_CLASS_LOOT
 ];
 
-const BOSS_LOOT_SLOTS = [
-    usable('tansy', 'weapon'),
-    usable('tansy', 'gloves'),
-    usable('tansy', 'chest'),
-    usable('tansy', 'trousers'),
-    usable('tansy', 'ring1', 'vitality'),
-    usable('tansy', 'neck', 'luck'),
-    usable('qtik', 'ring1', 'bulwark'),
-    usable('qtik', 'amulet', 'vitality'),
-    usable('qtik', 'wristCuffs', 'bulwark'),
-    ...OFF_CLASS_LOOT
-];
 
 function lootRarityFromRoll(rollValue) {
     assert(
@@ -1036,9 +1045,11 @@ function lootItemName(material, loot) {
         gloves: 'Bracers',
         chest: 'Chest',
         trousers: 'Trousers',
-        ring1: 'Ring',
-        neck: 'Necklace',
+        headgear: 'Headgear',
         boots: 'Boots',
+        ring1: 'Ring',
+        ring2: 'Ring',
+        neck: 'Necklace',
         amulet: 'Amulet',
         wristCuffs: 'Wrist Cuffs'
     };
@@ -1053,11 +1064,7 @@ export function rollLootFromState(
 ) {
     assert(ZONES[zone], `Unknown loot zone: ${zone}`);
 
-    const slots = source === 'boss'
-        ? BOSS_LOOT_SLOTS
-        : WILD_ELITE_LOOT_SLOTS;
-
-    const slotRoll = roll(state, slots.length);
+    const slotRoll = roll(state, RANDOM_LOOT_SLOTS.length);
     const rarityRoll = source === 'wild'
         ? roll(state, 6)
         : source === 'elite'
@@ -1084,19 +1091,14 @@ export function resolveLootSeed(test, state = null) {
         `Unsupported loot source: ${test.source}`
     );
 
-    const slots = test.source === 'boss'
-        ? BOSS_LOOT_SLOTS
-        : WILD_ELITE_LOOT_SLOTS;
-
     assert(
         Number.isInteger(test.slotRoll) &&
         test.slotRoll >= 1 &&
-        test.slotRoll <= slots.length,
-        `slotRoll must be 1-${slots.length} for ${test.source}`
+        test.slotRoll <= RANDOM_LOOT_SLOTS.length,
+        `slotRoll must be 1-${RANDOM_LOOT_SLOTS.length} for ${test.source}`
     );
 
-    const loot = slots[test.slotRoll - 1];
-
+    const loot = RANDOM_LOOT_SLOTS[test.slotRoll - 1];
     let rarity;
     if (test.source === 'wild') {
         rarity = lootRarityFromRoll(test.rarityRoll);

@@ -563,9 +563,9 @@ export const QUEST_ARCHETYPES = [
 export const QUEST_PROBLEM_LENSES = [
     {
         id: 'social_leverage',
-        label: 'Rival Claim / Social Leverage',
+        label: 'Competing Interests / Prior Claim',
         guidance:
-            'Another capable party is already involved at the site — a rival Immortal duo, a prickly local claimant, a guild factor, or an evasive witness who controls access or got there first. Bargaining, bluffing, reading their angle, trading info, or outmaneuvering them resolves it without bloodshed.'
+            'Another person or group has an established interest in the objective or its circumstances. Give them a concrete reason for their position, something they actually want, and something they would be reluctant to surrender. Their interests need not be malicious or unreasonable. Preserve their agency: courtesy, a plausible explanation, or the crew claiming a System quest does not automatically settle a disagreement. Let negotiation, evidence, compromise, compensation, an alternative arrangement, or a convincing change in circumstances matter. Do not manufacture an additional obstacle once a satisfactory resolution has been reached. Never invent a mechanical payment or reward.'
     },
     {
         id: 'stealth_timing',
@@ -593,9 +593,9 @@ export const QUEST_PROBLEM_LENSES = [
     },
     {
         id: 'dirty_twist',
-        label: 'Unexpected Complication',
+        label: 'Incomplete Story / Conflicting Interests',
         guidance:
-            'On arrival, the surface story is incomplete or skewed — a hidden motive, a second party with a fair grievance, or an awkward truth about the target. Let the crew decide how to untangle or settle it; the System still pays once resolved.'
+            'The original account is incomplete, biased, or missing an important perspective. Establish another affected person or group with understandable interests of their own. The appealing solution for one party may inconvenience another. This need not imply a conspiracy, villain, or betrayal. Make the circumstances discoverable through ordinary interaction and allow the crew to decide whether and how to help. Respect established ownership, motives, and consequences rather than having everyone immediately defer to the protagonists. Preserve the engine-authored target and completion conditions. Do not declare completion if the crew chooses to walk away.'
     }
 ];
 

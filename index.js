@@ -9321,20 +9321,55 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
 
     if (basePool.length === 0) return null;
 
-    const protectedSeeds = new Set(['hidden_instance', 'hidden_cache', 'quest_hook', 'dungeon_clue']);
+    /*
+     * Quest placement should enrich the regional map, not erase its
+     * discoveries. Prefer quiet unexplored terrain, then previously
+     * explored ground before displacing another seeded event.
+     *
+     * Hidden delves, caches, contracts and dungeon clues remain
+     * protected even under content pressure. The existing abstract
+     * destination fallback remains available for legacy/crowded maps.
+     */
+    const protectedSeeds = new Set([
+        'hidden_instance',
+        'hidden_cache',
+        'quest_hook',
+        'dungeon_clue',
+        'outdoor_elite'
+    ]);
+
     const isProtected = node =>
-        !node.explored && !node.seededConsumed && protectedSeeds.has(node.seededEvent);
+        !node.seededConsumed &&
+        protectedSeeds.has(node.seededEvent);
+
     const isQuietSeed = node =>
-        ['quiet_travel', 'passing_vignette', null, undefined].includes(node.seededEvent);
+        ['quiet_travel', 'passing_vignette', null, undefined]
+            .includes(node.seededEvent);
 
-    const freeFromQuests = basePool.filter(node => !activeQuestDestinations.has(node.id));
-    const safeFree = freeFromQuests.filter(node => !isProtected(node));
-    const tier1Quiet = safeFree.filter(node => !node.explored && isQuietSeed(node));
-    const tier1 = tier1Quiet.length > 0 ? tier1Quiet : safeFree.filter(node => !node.explored);
-    const tier2 = safeFree.filter(node => node.explored);
-    const tier3 = freeFromQuests.length > 0 ? freeFromQuests : basePool.filter(node => !node.explored);
-    const pool = tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : tier3.length > 0 ? tier3 : basePool;
+    const available = basePool.filter(node =>
+        !activeQuestDestinations.has(node.id) &&
+        !isProtected(node) &&
+        !node.instanceId
+    );
 
+    const quiet = available.filter(node =>
+        !node.explored && isQuietSeed(node)
+    );
+    const revisits = available.filter(node => node.explored);
+    const ordinary = available.filter(node =>
+        !node.explored &&
+        node.seededEvent === 'wild_encounter'
+    );
+
+    const pool = quiet.length > 0
+        ? quiet
+        : revisits.length > 0
+            ? revisits
+            : ordinary.length > 0
+                ? ordinary
+                : available;
+
+    if (pool.length === 0) return null;
     return pool[roll(state, pool.length) - 1];
 }
 
@@ -12050,6 +12085,7 @@ function resolveSubplotAction(test) {
     const isNewThisSlot =
         Number.isInteger(test.replySlot) &&
         (!existing || existing.createdAtSlot === test.replySlot);
+
     state.world.subplots[test.id] = {
         id: test.id,
         status: 'active',
@@ -12057,7 +12093,18 @@ function resolveSubplotAction(test) {
         startedAtZone: existing?.startedAtZone ?? state.zone,
         ...(isNewThisSlot ? { createdAtSlot: test.replySlot } : {})
     };
+
+    // resolveBatch() must receive the mutated clone or the subplot
+    // disappears before the serialized campaign save can commit it.
+    return {
+        ok: true,
+        created: true,
+        action: 'subplot',
+        subplot: clone(state.world.subplots[test.id]),
+        state
+    };
 }
+
 /*
  * Quest aftermaths append a free-form outcome paragraph to the current
  * zone's spine, keeping regional plot continuity across context slides.

@@ -7,6 +7,9 @@ import {
     WORLD_FLAVORS,
     WORLD_ZONE_OVERRIDES,
     ONWARD_DIRECTIONS,
+    REGION_LAYOUTS,
+    REGION_TERRAINS,
+    REGION_GEOGRAPHY_PROFILES,
     KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
     QUEST_ARCHETYPES,
@@ -900,286 +903,545 @@ const REGION_DIRECTION_VECTORS = {
     West:      { dx: -1, dy: 0  }
 };
 
-const REGION_FLANK_DIRECTIONS = [
-    { name: 'South',     dx: 0,  dy: 1  },
-    { name: 'Southwest', dx: -1, dy: 1  },
-    { name: 'Southeast', dx: 1,  dy: 1  },
-    { name: 'West',      dx: -1, dy: 0  },
-    { name: 'East',      dx: 1,  dy: 0  },
-    { name: 'Northwest', dx: -1, dy: -1 },
-    { name: 'Northeast', dx: 1,  dy: -1 },
-    { name: 'North',     dx: 0,  dy: -1 }
+/*
+ * Regional topography is deterministic world generation.
+ * No combat, treasure, encounter or social RNG is consumed here.
+ *
+ * The layout revision is independent from the regional event schema.
+ * Existing saved maps retain their exact topology, node identities,
+ * discoveries, entrances, quest destinations and exploration progress.
+ */
+const REGION_LAYOUT_REVISION = 3;
+
+const REGION_CARDINAL_STEPS = [
+    { dx: 0, dy: -1 },
+    { dx: 1, dy: 0 },
+    { dx: 0, dy: 1 },
+    { dx: -1, dy: 0 }
 ];
 
-const REGION_POCKET_LABELS = [
-    'Off-Road Hollow',
-    'Back-Country Spur',
-    'Overgrown Rise',
-    'Side Clearing',
-    'Quiet Ridge',
-    'Sheltered Pocket',
-    'Sunken Track',
-    'Windbreak Slope',
-    'Old Cutback',
-    'Broken Flats'
-];
+function regionalMapDistances(nodes, startId) {
+    const distances = { [startId]: 0 };
+    const queue = [startId];
 
-function canAutoUpgradeRegionalMap(state, zone, settlement, existingMap) {
-    if (!existingMap?.nodes || existingMap.version === 2) return false;
-    if (state.zone !== zone) return false;
-    if (state.currentLocationId !== settlement.locationId) return false;
-    if (state.currentJourney || state.activeInstanceId) return false;
+    for (let index = 0; index < queue.length; index++) {
+        const id = queue[index];
 
-    const existingIds = new Set(Object.keys(existingMap.nodes));
-    for (const node of Object.values(existingMap.nodes)) {
-        if (node.kind !== 'settlement' && node.explored === true) return false;
+        for (const nextId of nodes[id]?.exits || []) {
+            if (distances[nextId] !== undefined) continue;
+            distances[nextId] = distances[id] + 1;
+            queue.push(nextId);
+        }
     }
 
-    const activeQuests = [
-        ...(state.quests?.offered || []),
-        ...(state.quests?.accepted || [])
+    return distances;
+}
+
+function buildRegionalTopography({
+    seed,
+    zone,
+    profile,
+    settlement,
+    options
+}) {
+    const config =
+        REGION_GEOGRAPHY_PROFILES[profile] ||
+        REGION_GEOGRAPHY_PROFILES.valley;
+
+    const hash = salt => worldHash(`${seed}:${salt}`);
+
+    const topology = config.layouts[
+        hash('layout-family') % config.layouts.length
     ];
-    if (activeQuests.some(q => existingIds.has(q?.destinationId))) return false;
 
-    const hasAnchoredSite = Object.values(state.instances || {}).some(
-        inst =>
-            inst?.zone === zone &&
-            (inst.kind === 'hidden' || inst.kind === 'quest') &&
-            existingIds.has(inst.entranceId)
+    const layout = REGION_LAYOUTS[topology];
+    assert(layout?.masks?.length, `Missing regional layout: ${topology}`);
+
+    const maskIndex = hash('layout-mask') % layout.masks.length;
+    const mask = layout.masks[maskIndex];
+
+    const flipX = hash('flip-x') % 2 === 0 ? 1 : -1;
+    const flipY = hash('flip-y') % 2 === 0 ? 1 : -1;
+    const transpose = hash('transpose') % 2 === 0;
+
+    const coordKey = (x, y) => `${x},${y}`;
+    const points = [];
+    const occupied = new Map();
+
+    function addPoint(x, y) {
+        const key = coordKey(x, y);
+        assert(!occupied.has(key), `Duplicate regional coordinate: ${key}`);
+
+        const point = { x, y };
+        occupied.set(key, point);
+        points.push(point);
+        return point;
+    }
+
+    for (let row = 0; row < mask.length; row++) {
+        for (let column = 0; column < mask[row].length; column++) {
+            if (mask[row][column] !== '#') continue;
+
+            const x = transpose ? row : column;
+            const y = transpose ? column : row;
+
+            addPoint(x * flipX, y * flipY);
+        }
+    }
+
+    const targetInterior = 23 + hash('target-interior') % 5;
+
+    /*
+     * Layout masks are deliberately small. Grow additional locations
+     * near their edges. Reserve narrower branches for corridors and
+     * denser pockets for clustered geography.
+     */
+    assert(
+        points.length >= 20 && points.length <= 27,
+        `Unexpected regional mask size: ${points.length}`
     );
-    if (hasAnchoredSite) return false;
 
-    const hasOpenRumor = Object.values(state.leads || {}).some(
-        lead => lead?.kind === 'rumor' && lead.status === 'known' && existingIds.has(lead.targetId)
+    const initialXs = points.map(point => point.x);
+    const initialYs = points.map(point => point.y);
+
+    const bounds = {
+        minX: Math.min(...initialXs) - 1,
+        maxX: Math.max(...initialXs) + 1,
+        minY: Math.min(...initialYs) - 1,
+        maxY: Math.max(...initialYs) + 1
+    };
+
+    const neighborPoints = (x, y) =>
+        REGION_CARDINAL_STEPS
+            .map(dir =>
+                occupied.get(coordKey(x + dir.dx, y + dir.dy))
+            )
+            .filter(Boolean);
+
+    while (points.length < targetInterior) {
+        const candidates = new Map();
+
+        for (const point of points) {
+            for (const dir of REGION_CARDINAL_STEPS) {
+                const x = point.x + dir.dx;
+                const y = point.y + dir.dy;
+                const key = coordKey(x, y);
+
+                if (
+                    occupied.has(key) ||
+                    candidates.has(key) ||
+                    x < bounds.minX || x > bounds.maxX ||
+                    y < bounds.minY || y > bounds.maxY
+                ) {
+                    continue;
+                }
+
+                const neighbors = neighborPoints(x, y).length;
+
+                candidates.set(key, { x, y, neighbors });
+            }
+        }
+
+        const all = [...candidates.values()];
+        assert(all.length > 0, 'Regional layout cannot grow further');
+
+        const preferred = all.filter(candidate =>
+            topology === 'corridor'
+                ? candidate.neighbors === 1
+                : topology === 'clustered'
+                    ? candidate.neighbors >= 2
+                    : candidate.neighbors <= 2
+        );
+
+        const pool = preferred.length > 0 ? preferred : all;
+        const chosen = pool[
+            hash(`growth:${points.length}`) % pool.length
+        ];
+
+        addPoint(chosen.x, chosen.y);
+    }
+
+    /*
+     * Settlement placement varies independently from the orientation.
+     * Corridors favor an approach near one end. Broad regions can be
+     * central or offset. The settlement always has multiple exits so
+     * a new campaign can immediately choose where to explore.
+     */
+    const xs = points.map(point => point.x);
+    const ys = points.map(point => point.y);
+    const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
+
+    const distanceFromCenter = point =>
+        Math.abs(point.x - centerX) +
+        Math.abs(point.y - centerY);
+
+    const settlementMode =
+        topology === 'corridor'
+            ? 'edge'
+            : hash('settlement-mode') % 3 === 0
+                ? 'offset'
+                : 'central';
+
+    const degreeCandidates = points.filter(point =>
+        neighborPoints(point.x, point.y).length >= 2
     );
-    if (hasOpenRumor) return false;
 
-    return true;
+    const settlementCandidates =
+        degreeCandidates.length > 0 ? degreeCandidates : points;
+
+    const sortedSettlements = [...settlementCandidates].sort((a, b) => {
+        const da = distanceFromCenter(a);
+        const db = distanceFromCenter(b);
+
+        const difference = settlementMode === 'central'
+            ? da - db
+            : settlementMode === 'edge'
+                ? db - da
+                : Math.abs(da - 2.5) - Math.abs(db - 2.5);
+
+        return difference ||
+            hash(`town:${a.x}:${a.y}`) -
+            hash(`town:${b.x}:${b.y}`);
+    });
+
+    const townPoint = sortedSettlements[
+        hash('settlement-pick') % Math.min(3, sortedSettlements.length)
+    ];
+
+    const nodes = {};
+    let seq = 1;
+
+    for (const point of points) {
+        point.id = point === townPoint
+            ? settlement.locationId
+            : `region-z${zone}-n${seq++}`;
+
+        const isTown = point === townPoint;
+
+        nodes[point.id] = {
+            id: point.id,
+            x: point.x - townPoint.x,
+            y: point.y - townPoint.y,
+            kind: isTown ? 'settlement' : 'wild',
+            label: isTown ? settlement.label : 'Unexplored ground',
+            exits: [],
+            explored: isTown,
+            instanceId: null,
+            onwardOptionId: null,
+            seededEvent: null,
+            seededConsumed: false,
+            featureNote: null
+        };
+    }
+
+    function linkNodes(aId, bId) {
+        if (!nodes[aId].exits.includes(bId)) {
+            nodes[aId].exits.push(bId);
+        }
+
+        if (!nodes[bId].exits.includes(aId)) {
+            nodes[bId].exits.push(aId);
+        }
+    }
+
+    /*
+     * Orthogonal links cannot cross one another. Every original mask
+     * is connected and all extra growth adjoins existing ground.
+     */
+    for (const point of points) {
+        for (const neighbor of neighborPoints(point.x, point.y)) {
+            linkNodes(point.id, neighbor.id);
+        }
+    }
+
+    const interiorDistances = regionalMapDistances(
+        nodes,
+        settlement.locationId
+    );
+
+    assert(
+        Object.keys(interiorDistances).length === points.length,
+        `Disconnected regional layout: ${topology}/${maskIndex}`
+    );
+
+    /*
+     * Attach three independent Border leaves at the appropriate
+     * geographical extremities. Their stable onwardOptionId continues
+     * to drive Crossroads selection and interregional travel.
+     *
+     * A diagonal destination can use either exposed cardinal side of
+     * the corresponding corner. Border links remain orthogonal.
+     */
+    const usedBorderParents = new Set();
+
+    for (const [branchIndex, option] of options.entries()) {
+        const vector =
+            REGION_DIRECTION_VECTORS[option.direction] ||
+            REGION_DIRECTION_VECTORS.East;
+
+        const preferredDirections = REGION_CARDINAL_STEPS.filter(dir =>
+            dir.dx * vector.dx + dir.dy * vector.dy > 0
+        );
+
+        const candidates = [];
+
+        for (const point of points) {
+            if (point === townPoint) continue;
+
+            for (const dir of preferredDirections) {
+                const x = point.x + dir.dx;
+                const y = point.y + dir.dy;
+
+                if (occupied.has(coordKey(x, y))) continue;
+
+                const projection =
+                    (x - centerX) * vector.dx +
+                    (y - centerY) * vector.dy;
+
+                const perpendicular = Math.abs(
+                    (x - centerX) * vector.dy -
+                    (y - centerY) * vector.dx
+                );
+
+                const score =
+                    projection * 10 -
+                    perpendicular * 2 +
+                    (interiorDistances[point.id] || 0) -
+                    (usedBorderParents.has(point.id) ? 30 : 0) +
+                    (hash(`border:${branchIndex}:${x}:${y}`) % 100) / 100;
+
+                candidates.push({ point, x, y, score });
+            }
+        }
+
+        candidates.sort((a, b) => b.score - a.score);
+        const chosen = candidates[0];
+
+        assert(
+            chosen,
+            `Cannot attach ${option.direction} regional border`
+        );
+
+        const id = `region-z${zone}-n${seq++}`;
+
+        nodes[id] = {
+            id,
+            x: chosen.x - townPoint.x,
+            y: chosen.y - townPoint.y,
+            kind: 'border',
+            label: `${option.direction} Border`,
+            exits: [],
+            explored: false,
+            instanceId: null,
+            onwardOptionId: option.id,
+            seededEvent: 'passing_vignette',
+            seededConsumed: false,
+            featureNote: null
+        };
+
+        occupied.set(coordKey(chosen.x, chosen.y), { id });
+        usedBorderParents.add(chosen.point.id);
+        linkNodes(chosen.point.id, id);
+    }
+
+    /*
+     * Assign coherent terrain regions through graph-distance clusters.
+     * Each terrain starts at a distinct, well-separated anchor. Every
+     * wild tile adopts the nearest anchor's terrain, producing forests,
+     * shorelines and ridges that extend across neighboring locations.
+     */
+    const wild = Object.values(nodes).filter(
+        node => node.kind === 'wild'
+    );
+
+    const terrainPool = [...config.terrains];
+
+    for (let i = terrainPool.length - 1; i > 0; i--) {
+        const j = hash(`terrain-shuffle:${i}`) % (i + 1);
+        [terrainPool[i], terrainPool[j]] =
+            [terrainPool[j], terrainPool[i]];
+    }
+
+    const terrainCount = Math.min(
+        terrainPool.length,
+        3 + hash('terrain-count') % 3
+    );
+
+    const anchors = [];
+
+    for (let index = 0; index < terrainCount; index++) {
+        const available = wild.filter(
+            node => !anchors.some(anchor => anchor.id === node.id)
+        );
+
+        let selected;
+
+        if (index === 0) {
+            selected = available[
+                hash('terrain-first') % available.length
+            ];
+        } else {
+            const distanceToNearest = node =>
+                Math.min(...anchors.map(anchor =>
+                    anchor.distances[node.id] ?? Infinity
+                ));
+
+            available.sort((a, b) =>
+                distanceToNearest(b) - distanceToNearest(a) ||
+                hash(`terrain-anchor:${index}:${a.id}`) -
+                hash(`terrain-anchor:${index}:${b.id}`)
+            );
+
+            selected = available[
+                hash(`terrain-spread:${index}`) %
+                Math.min(2, available.length)
+            ];
+        }
+
+        anchors.push({
+            id: selected.id,
+            terrainId: terrainPool[index],
+            distances: regionalMapDistances(nodes, selected.id)
+        });
+    }
+
+    const nameCounts = new Map();
+
+    for (const node of wild) {
+        const nearest = [...anchors].sort((a, b) =>
+            a.distances[node.id] - b.distances[node.id] ||
+            hash(`terrain-tie:${a.id}`) -
+            hash(`terrain-tie:${b.id}`)
+        )[0];
+
+        node.terrainId = nearest.terrainId;
+
+        const terrain = REGION_TERRAINS[node.terrainId];
+        assert(terrain, `Unknown terrain: ${node.terrainId}`);
+
+        const name = terrain.names[
+            hash(`terrain-name:${node.id}`) % terrain.names.length
+        ];
+
+        const count = (nameCounts.get(name) || 0) + 1;
+        nameCounts.set(name, count);
+
+        node.label = count > 1 ? `${name} ${count}` : name;
+    }
+
+    /*
+     * Validate the complete graph before installing it into saved
+     * world state. A malformed mask must never strand an expedition.
+     */
+    const allNodes = Object.values(nodes);
+    const reachable = regionalMapDistances(nodes, settlement.locationId);
+
+    assert(
+        allNodes.length >= 26 && allNodes.length <= 30,
+        `Regional node budget violated: ${allNodes.length}`
+    );
+
+    assert(
+        Object.keys(reachable).length === allNodes.length,
+        'Regional map contains unreachable locations'
+    );
+
+    assert(
+        allNodes.filter(node => node.kind === 'border').length === 3,
+        'Regional map must contain three onward borders'
+    );
+
+    for (const node of allNodes) {
+        assert(node.exits.length > 0, `Isolated regional node: ${node.id}`);
+
+        for (const exitId of node.exits) {
+            const other = nodes[exitId];
+
+            assert(
+                other && other.exits.includes(node.id),
+                `Regional link is not reciprocal: ${node.id}/${exitId}`
+            );
+
+            assert(
+                Math.abs(node.x - other.x) +
+                Math.abs(node.y - other.y) === 1,
+                `Invalid regional road geometry: ${node.id}/${exitId}`
+            );
+        }
+    }
+
+    return {
+        nodes,
+        topology,
+        maskIndex,
+        settlementMode
+    };
 }
 
 /*
- * Builds a deterministic 26–30 node pre-seeded regional overland graph
- * using worldHash (zero combat RNG consumed). The settlement sits near
- * the center (0,0), 3 onward roads stretch 4–5 hops to Border exits,
- * 3 flank wilderness spurs extend into unoccupied compass sectors, and
- * orthogonal side branches + 1–2 backroad cross-links fill out the region.
+ * Existing maps are permanent campaign records. Never rebuild a map
+ * merely because a newer layout generator is available.
  *
- * Ordinary wild nodes receive lightweight seededEvent tags from a bounded
- * zone deck; encounters, caches, quests, and sites still materialize only
- * on first entry so combat/loot RNG and crew-level scaling stay intact.
+ * Preserve event schema version 2 for dungeon, quest, rumor and travel
+ * compatibility. Layout revision tracks presentation independently.
  */
 function ensureRegionalMap(state, zone = state.zone) {
     const zoneRecord = state.world?.zones?.[zone];
     if (!zoneRecord) return false;
 
     ensureOnwardOptions(state, zone);
+
     const settlement = savedPrimarySettlement(state, zone);
     const existingMap = zoneRecord.regionMap;
 
     if (existingMap?.nodes && Object.keys(existingMap.nodes).length > 0) {
-        if (!canAutoUpgradeRegionalMap(state, zone, settlement, existingMap)) {
-            return false;
-        }
+        return false;
     }
 
-    const options = Array.isArray(zoneRecord.onwardOptions) ? zoneRecord.onwardOptions : [];
-    const seed = `${state.world.seed}:region-map-v2:${zone}`;
+    const options = Array.isArray(zoneRecord.onwardOptions)
+        ? zoneRecord.onwardOptions
+        : [];
 
-    const nodes = {};
-    const usedCoords = new Set();
-    const coordKey = (x, y) => `${x},${y}`;
-    const inBounds = (x, y) => Math.abs(x) <= 5 && Math.abs(y) <= 4;
+    assert(
+        options.length === 3,
+        'Regional generation requires three onward options'
+    );
 
-    function addNode(node) {
-        nodes[node.id] = node;
-        usedCoords.add(coordKey(node.x, node.y));
-        state.places ||= {};
+    const profile = zoneRecord.geography?.profile || 'valley';
+    const seed = `${state.world.seed}:region-map-v3:${zone}`;
+
+    const {
+        nodes,
+        topology,
+        maskIndex,
+        settlementMode
+    } = buildRegionalTopography({
+        seed,
+        zone,
+        profile,
+        settlement,
+        options
+    });
+
+    state.places ||= {};
+
+    for (const node of Object.values(nodes)) {
+        const isSettlement = node.kind === 'settlement';
+
         state.places[node.id] ||= {
             id: node.id,
             label: node.label,
             zone,
-            kind: node.kind === 'settlement'
+            kind: isSettlement
                 ? 'settlement'
                 : node.kind === 'border'
                     ? 'region_border'
                     : 'region_wild',
-            ...(node.kind === 'settlement' ? { settlementId: settlement.id } : {}),
+            ...(isSettlement ? { settlementId: settlement.id } : {}),
+            ...(node.terrainId ? { terrainId: node.terrainId } : {}),
             visited: Boolean(node.explored)
         };
-    }
-
-    function linkNodes(aId, bId) {
-        if (!nodes[aId].exits.includes(bId)) nodes[aId].exits.push(bId);
-        if (!nodes[bId].exits.includes(aId)) nodes[bId].exits.push(aId);
-    }
-
-    addNode({
-        id: settlement.locationId,
-        x: 0,
-        y: 0,
-        kind: 'settlement',
-        label: settlement.label,
-        exits: [],
-        explored: true,
-        instanceId: null,
-        onwardOptionId: null,
-        seededEvent: null,
-        seededConsumed: false,
-        featureNote: null
-    });
-
-    let seq = 1;
-    const usedOnwardDirs = new Set();
-
-    // 1. Three Onward Border roads (4 hops, or 5 hops if cardinal East/West fits bounds).
-    options.forEach((option, branchIdx) => {
-        usedOnwardDirs.add(option.direction);
-        const vec = REGION_DIRECTION_VECTORS[option.direction] || { dx: 1, dy: 0 };
-        const maxSteps = vec.dy === 0 ? 5 : 4;
-        const length = Math.min(maxSteps, 4 + (worldHash(`${seed}:branch-len:${branchIdx}`) % 2));
-        let prevId = settlement.locationId;
-        let cx = 0;
-        let cy = 0;
-
-        for (let step = 1; step <= length; step++) {
-            cx += vec.dx;
-            cy += vec.dy;
-            if (!inBounds(cx, cy) || usedCoords.has(coordKey(cx, cy))) break;
-
-            const isBorder = step === length;
-            const nodeId = `region-z${zone}-n${seq++}`;
-            const label = isBorder
-                ? `${option.direction} Border`
-                : step === 1
-                    ? `${option.direction} Road`
-                    : step === length - 1
-                        ? `Outer ${option.direction} Road`
-                        : `${option.direction} Stretch`;
-
-            addNode({
-                id: nodeId,
-                x: cx,
-                y: cy,
-                kind: isBorder ? 'border' : 'wild',
-                label,
-                exits: [],
-                explored: false,
-                instanceId: null,
-                onwardOptionId: isBorder ? option.id : null,
-                seededEvent: isBorder ? 'passing_vignette' : null,
-                seededConsumed: false,
-                featureNote: null
-            });
-            linkNodes(prevId, nodeId);
-            prevId = nodeId;
-        }
-    });
-
-    // 2. Three multi-hop wilderness spurs into unused flanks (south/west/etc.) so town sits inside the map.
-    const freeFlanks = REGION_FLANK_DIRECTIONS.filter(dir => !usedOnwardDirs.has(dir.name));
-    const flankSpurs = freeFlanks.slice(0, 3);
-    flankSpurs.forEach((vec, spurIdx) => {
-        const length = 2 + (worldHash(`${seed}:flank-len:${spurIdx}`) % 2); // 2 or 3 hops
-        let prevId = settlement.locationId;
-        let cx = 0;
-        let cy = 0;
-
-        for (let step = 1; step <= length; step++) {
-            cx += vec.dx;
-            cy += vec.dy;
-            if (!inBounds(cx, cy) || usedCoords.has(coordKey(cx, cy))) break;
-
-            const nodeId = `region-z${zone}-n${seq++}`;
-            const label = step === 1
-                ? `${vec.name} Trail`
-                : `${vec.name} Wilds`;
-
-            addNode({
-                id: nodeId,
-                x: cx,
-                y: cy,
-                kind: 'wild',
-                label,
-                exits: [],
-                explored: false,
-                instanceId: null,
-                onwardOptionId: null,
-                seededEvent: null,
-                seededConsumed: false,
-                featureNote: null
-            });
-            linkNodes(prevId, nodeId);
-            prevId = nodeId;
-        }
-    });
-
-    // 3. Sprout orthogonal wilderness branches until total nodes reach 26–30.
-    const targetTotal = 26 + (worldHash(`${seed}:target-total`) % 5);
-    const orthoDirs = [
-        { dx: 0, dy: 1 },
-        { dx: -1, dy: 0 },
-        { dx: 1, dy: 0 },
-        { dx: 0, dy: -1 }
-    ];
-
-    for (let attempt = 0; attempt < 160 && Object.keys(nodes).length < targetTotal; attempt++) {
-        const candidates = Object.values(nodes).filter(
-            node => node.kind !== 'border' && node.exits.length <= 3
-        );
-        if (candidates.length === 0) break;
-
-        const lowDegree = candidates.filter(node => node.kind === 'wild' && node.exits.length <= 2);
-        const pool = lowDegree.length > 0 && (attempt % 3 !== 0) ? lowDegree : candidates;
-        const parent = pool[worldHash(`${seed}:spur-parent:${attempt}`) % pool.length];
-
-        const dirShift = worldHash(`${seed}:spur-dir:${attempt}`) % orthoDirs.length;
-        for (let d = 0; d < orthoDirs.length; d++) {
-            const dir = orthoDirs[(dirShift + d) % orthoDirs.length];
-            const nx = parent.x + dir.dx;
-            const ny = parent.y + dir.dy;
-            if (!inBounds(nx, ny) || usedCoords.has(coordKey(nx, ny))) continue;
-
-            const nodeId = `region-z${zone}-n${seq++}`;
-            const label = REGION_POCKET_LABELS[
-                (seq + worldHash(`${seed}:spur-lbl:${attempt}`)) %
-                REGION_POCKET_LABELS.length
-            ];
-            addNode({
-                id: nodeId,
-                x: nx,
-                y: ny,
-                kind: 'wild',
-                label,
-                exits: [],
-                explored: false,
-                instanceId: null,
-                onwardOptionId: null,
-                seededEvent: null,
-                seededConsumed: false,
-                featureNote: null
-            });
-            linkNodes(parent.id, nodeId);
-            break;
-        }
-    }
-
-    // 4. Add 1–2 orthogonal backroad cross-links (Manhattan distance 1, guaranteed zero crossings).
-    const crossCandidates = [];
-    const wildList = Object.values(nodes).filter(n => n.kind === 'wild');
-    for (let i = 0; i < wildList.length; i++) {
-        for (let j = i + 1; j < wildList.length; j++) {
-            const a = wildList[i];
-            const b = wildList[j];
-            if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) === 1 && !a.exits.includes(b.id)) {
-                crossCandidates.push([a.id, b.id]);
-            }
-        }
-    }
-    const maxCrossLinks = Math.min(2, crossCandidates.length);
-    for (let c = 0; c < maxCrossLinks; c++) {
-        const pickIdx = worldHash(`${seed}:cross:${c}`) % crossCandidates.length;
-        const [aId, bId] = crossCandidates.splice(pickIdx, 1)[0];
-        linkNodes(aId, bId);
     }
 
     // 5. Compute hop distances from town for spatial pacing.
@@ -1257,6 +1519,11 @@ function ensureRegionalMap(state, zone = state.zone) {
 
     zoneRecord.regionMap = {
         version: 2,
+        layoutRevision: REGION_LAYOUT_REVISION,
+        topology,
+        maskIndex,
+        terrainProfile: profile,
+        settlementMode,
         zone,
         hubId: settlement.locationId,
         knownInstanceNodeId,
@@ -1265,7 +1532,6 @@ function ensureRegionalMap(state, zone = state.zone) {
 
     return true;
 }
-
 
 /*
  * Shortest safe path on a zone's regional overland map.

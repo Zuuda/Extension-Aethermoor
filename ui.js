@@ -3,8 +3,11 @@ import { getContext } from '../../../extensions.js';
 import {
     WORLD_GEOGRAPHY,
     WORLD_FLAVORS,
+    REGION_LAYOUTS,
+    REGION_TERRAINS,
     AETHERMOOR_ACHIEVEMENTS
 } from './data.js';
+
 import {
     assert,
     clone,
@@ -4565,6 +4568,37 @@ export function createAethermoorUi(api) {
                 cy: pad + (node.y - minY) * step + (svgHeight - ((maxY - minY) * step + pad * 2)) / 2
             });
 
+            /*
+             * Terrain is a geographical background layer.
+             * Sites, rumors, quests, fog and movement remain independent.
+             * Old maps have no terrain IDs and retain their original look.
+             */
+            const terrainIds = new Set();
+
+            for (const node of allNodes) {
+                const terrain = REGION_TERRAINS[node.terrainId];
+                if (!terrain) continue;
+
+                terrainIds.add(node.terrainId);
+
+                const { cx, cy } = toPx(node);
+                const cell = svgEl('rect', {
+                    x: cx - 17,
+                    y: cy - 17,
+                    width: 34,
+                    height: 34,
+                    rx: 5,
+                    fill: terrain.color,
+                    'fill-opacity': node.explored ? 0.19 : 0.105,
+                    stroke: terrain.color,
+                    'stroke-opacity': node.explored ? 0.42 : 0.22,
+                    'stroke-width': 0.8,
+                    'pointer-events': 'none'
+                });
+
+                svg.appendChild(cell);
+            }
+
             const drawnEdges = new Set();
             for (const node of allNodes) {
                 for (const exitId of node.exits || []) {
@@ -4641,6 +4675,23 @@ export function createAethermoorUi(api) {
                     : isBorder ? '#ffd166'
                     : node.explored ? '#4da6ff' : '#4a5568';
 
+                const terrain = REGION_TERRAINS[node.terrainId] || null;
+
+                const showTerrainGlyph = Boolean(
+                    terrain &&
+                    !isCurrent &&
+                    !isSettlement &&
+                    !isBorder &&
+                    !isMsqNode &&
+                    !isExhaustedMsq &&
+                    !isQuestInstance &&
+                    !isExhaustedQuestInstance &&
+                    !openInstance &&
+                    !exhaustedInstance &&
+                    !quest &&
+                    !rumor
+                );
+
                 const glyph = isCurrent ? '●'
                     : isSettlement ? '⌂'
                     : (isMsqNode || isExhaustedMsq) ? '❖'
@@ -4649,6 +4700,7 @@ export function createAethermoorUi(api) {
                     : quest ? '★'
                     : rumor ? '!'
                     : isBorder ? '»'
+                    : showTerrainGlyph ? terrain.glyph
                     : node.explored ? '·' : '?';
 
                 const group = svgEl('g', canMoveHere ? { class: 'aethermoor-map-node-clickable' } : {});
@@ -4666,15 +4718,25 @@ export function createAethermoorUi(api) {
                 }
 
                 const labelEl = svgEl('text', {
-                    x: cx, y: cy + 3.5, 'text-anchor': 'middle', fill: stroke,
-                    'font-size': 10, 'font-family': 'Consolas, monospace', 'font-weight': '700'
+                    x: cx,
+                    y: cy + 3.5,
+                    'text-anchor': 'middle',
+                    fill: showTerrainGlyph && !isQueued
+                        ? terrain.color
+                        : stroke,
+                    'font-size': showTerrainGlyph ? 12 : 10,
+                    'font-family': '"Segoe UI Symbol", "Noto Sans Symbols", sans-serif',
+                    'font-weight': '700'
                 }, glyph);
+
                 labelEl.style.pointerEvents = 'none';
 
                 const hasTrailSignHere = isCurrent && Boolean(state.trailSign);
                 const displayLabel = regionNodeDisplayLabel(state, regionMap, node.id);
+
                 const detailLines = [
                     `${displayLabel}${isCurrent ? ' (Here)' : ''}`,
+                    ...(terrain ? [`Terrain: ${terrain.label}`] : []),
                     node.explored ? 'Explored' : 'Unexplored (fog)',
                     ...(hasTrailSignHere ? [`Trail Sign Spotted: ${state.trailSign.sign}`] : []),
                     ...(instance ? [`Site: ${instance.label} (${instance.status})`] : []),
@@ -4709,24 +4771,97 @@ export function createAethermoorUi(api) {
                 );
                 svg.appendChild(group);
             }
+            const currentTerrain =
+                REGION_TERRAINS[currentRegionNode?.terrainId] || null;
+
+            const regionalLayout =
+                REGION_LAYOUTS[regionMap.topology] || null;
+
+            const locationText = state.currentJourney
+                ? `On the road toward ${state.currentJourney.destinationLabel} ` +
+                    `(${state.currentJourney.completedSegments}/${state.currentJourney.totalSegments} segments).`
+                : currentRegionNode
+                    ? `Current location: ${regionNodeDisplayLabel(state, regionMap, currentRegionNode.id)}` +
+                        (currentTerrain ? ` · ${currentTerrain.label}` : '')
+                    : 'Return to a regional road to use fast-retrace movement.';
+
             const mapSection = makeAethermoorSection(
                 `REGIONAL MAP · ${zoneDisplayName(state, state.zone)} (${exploredCount}/${interiorNodes.length})`,
-                state.currentJourney
-                    ? `On the road toward ${state.currentJourney.destinationLabel} (${state.currentJourney.completedSegments}/${state.currentJourney.totalSegments} segments).`
-                    : currentRegionNode
-                        ? `Current location: ${regionNodeDisplayLabel(state, regionMap, currentRegionNode.id)}`
-                        : 'Return to a regional road to use fast-retrace movement.',
+                regionalLayout
+                    ? `${regionalLayout.label}\n${locationText}`
+                    : locationText,
                 'world'
             );
 
+            const terrainLegend = terrainIds.size > 0
+                ? el('div', {
+                    style: {
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'center',
+                        gap: '3px 12px',
+                        marginTop: '8px',
+                        paddingTop: '6px',
+                        borderTop: '1px solid #2b3542',
+                        fontSize: '10px'
+                    }
+                },
+                    [...terrainIds].map(id => {
+                        const terrain = REGION_TERRAINS[id];
+
+                        return el('span', {
+                            style: {
+                                color: terrain.color,
+                                whiteSpace: 'nowrap'
+                            }
+                        },
+                            el('b', {
+                                style: {
+                                    fontFamily: '"Segoe UI Symbol", sans-serif',
+                                    fontSize: '12px',
+                                    marginRight: '4px'
+                                },
+                                text: terrain.glyph
+                            }),
+                            terrain.label
+                        );
+                    })
+                )
+                : null;
+
             mapSection.appendChild(el('div', {
-                style: { padding: '6px', background: '#101419', border: '1px solid #1f2730', borderRadius: '2px' }
+                style: {
+                    padding: '6px',
+                    background: '#101419',
+                    border: '1px solid #1f2730',
+                    borderRadius: '2px'
+                }
             },
                 svg,
+                terrainLegend,
                 el('div', {
                     className: 'aethermoor-vendor-detail',
-                    style: { fontSize: '10px', textAlign: 'center', marginTop: '4px' },
-                    text: '● You · ⌂ Town · ◆ Site · ! Rumor · » Border · ? Unexplored · Click highlighted nodes to move'
+                    style: {
+                        fontSize: '10px',
+                        textAlign: 'center',
+                        marginTop: '6px',
+                        lineHeight: '1.6'
+                    },
+                    text:
+                        '● You · ⌂ Town · ◆ Delve · ✦ Contract Site · ' +
+                        '❖ Main Story · ★ Quest · ! Rumor · » Border'
+                }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: {
+                        fontSize: '10px',
+                        textAlign: 'center',
+                        color: '#8395aa',
+                        marginTop: '3px'
+                    },
+                    text: terrainIds.size > 0
+                        ? 'Dashed = unexplored · Solid = explored · Click highlighted locations to move'
+                        : '? Unexplored · Click highlighted locations to move'
                 })
             ));
 

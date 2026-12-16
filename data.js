@@ -177,6 +177,313 @@ export const WORLD_ZONE_OVERRIDES = {
 
 export const ONWARD_DIRECTIONS = ['East', 'North', 'Northeast', 'West', 'Northwest'];
 
+/*
+ * Regional map layout masks.
+ *
+ * # = guaranteed traversable interior location.
+ * . = unused space available for procedural edge growth.
+ *
+ * Each mask contains 23 orthogonally connected interior locations.
+ * The generator adds 0–4 locations and three independent Border
+ * leaves, preserving the existing 26–30 location regional budget.
+ *
+ * These are geographical starting shapes. The world seed determines
+ * orientation, additional branches, settlement position, border
+ * attachment, terrain distribution and event placement.
+ */
+export const REGION_LAYOUTS = {
+    radial: {
+        label: 'Open countryside',
+        masks: [
+            [
+                '....#....',
+                '.##.#.##.',
+                '..#####..',
+                '..#...#..',
+                '.#######.',
+                '.#..#..#.'
+            ],
+            [
+                '...#.#...',
+                '.###.###.',
+                '...###...',
+                '.#######.',
+                '...#.#...',
+                '..##.#...'
+            ]
+        ]
+    },
+
+    corridor: {
+        label: 'Winding passage',
+        masks: [
+            [
+                '##.....##',
+                '.###.###.',
+                '...###...',
+                '....#....',
+                '..###....',
+                '.##.###..',
+                '......#..'
+            ],
+            [
+                '.###.....',
+                '.#.###...',
+                '...#.###.',
+                '.###...#.',
+                '.#...###.',
+                '.#####...'
+            ]
+        ]
+    },
+
+    clustered: {
+        label: 'Connected pockets',
+        masks: [
+            [
+                '###...###',
+                '###...###',
+                '..#####..',
+                '....#....',
+                '...###...',
+                '...##....'
+            ],
+            [
+                '##.......',
+                '###...###',
+                '.#....###',
+                '.######..',
+                '....#....',
+                '...###...',
+                '...#.....'
+            ]
+        ]
+    }
+};
+
+/*
+ * Broad terrain identities are player-visible geographical facts.
+ * They carry no hidden mechanical information about discoveries,
+ * quest placement, enemies, treasure or instance entrances.
+ *
+ * Glyphs are deliberately monochrome symbols for SVG rendering.
+ * Colors identify terrain independently from the existing quest,
+ * rumor, encounter and exploration-state colors.
+ */
+export const REGION_TERRAINS = {
+    meadow: {
+        label: 'Open grassland',
+        glyph: '·',
+        color: '#91b96b',
+        names: ['Open Meadow', 'Grassland', 'Windblown Field', 'Long Grass']
+    },
+
+    forest: {
+        label: 'Woodland',
+        glyph: '♠',
+        color: '#4eaa73',
+        names: ['Wooded Trail', 'Forest Hollow', 'Old Woodland', 'Sheltered Grove']
+    },
+
+    farmland: {
+        label: 'Cultivated ground',
+        glyph: '≡',
+        color: '#c9b46a',
+        names: ['Field Boundary', 'Cultivated Terrace', 'Pasture Track', 'Orchard Road']
+    },
+
+    river: {
+        label: 'Riverbank and shallows',
+        glyph: '≈',
+        color: '#4ba9dd',
+        names: ['Riverbank', 'Gravel Ford', 'Shallow Crossing', 'Riverside Track']
+    },
+
+    marsh: {
+        label: 'Marshland',
+        glyph: '≋',
+        color: '#6cae9b',
+        names: ['Reed Bed', 'Marsh Crossing', 'Sodden Track', 'Waterlogged Hollow']
+    },
+
+    swamp: {
+        label: 'Deep swamp',
+        glyph: '≋',
+        color: '#82964e',
+        names: ['Blackwater Pool', 'Drowned Woodland', 'Peat Basin', 'Sunken Causeway']
+    },
+
+    hills: {
+        label: 'Rolling hills',
+        glyph: '∩',
+        color: '#b5a16e',
+        names: ['Rolling Hills', 'Grassy Ridge', 'Hilltop', 'Sheltered Slope']
+    },
+
+    cliff: {
+        label: 'Rocky escarpment',
+        glyph: '▲',
+        color: '#ac957f',
+        names: ['Rocky Escarpment', 'Broken Ridge', 'Cliffside Trail', 'Stone Shelf']
+    },
+
+    mountain: {
+        label: 'Mountain terrain',
+        glyph: '▲',
+        color: '#aab4c5',
+        names: ['Mountain Pass', 'Exposed Ridge', 'Craggy Ascent', 'High Saddle']
+    },
+
+    snow: {
+        label: 'Snowfields',
+        glyph: '✳',
+        color: '#c5e5ff',
+        names: ['Snowfield', 'Frozen Pass', 'Snowbound Ridge', 'Windscoured Ice']
+    },
+
+    cavern: {
+        label: 'Subterranean caverns',
+        glyph: '◇',
+        color: '#a38bc5',
+        names: ['Cavern Shelf', 'Stone Gallery', 'Subterranean Crossing', 'Karst Hollow']
+    },
+
+    underground_river: {
+        label: 'Subterranean waterway',
+        glyph: '≈',
+        color: '#648fd5',
+        names: ['Underground River', 'Flooded Gallery', 'Cavern Shore', 'Dripping Causeway']
+    },
+
+    coast: {
+        label: 'Shoreline',
+        glyph: '≈',
+        color: '#5ebed2',
+        names: ['Tidal Shore', 'Shingle Beach', 'Coastal Inlet', 'Saltwater Flats']
+    },
+
+    island: {
+        label: 'Island terrain',
+        glyph: '◒',
+        color: '#7ebd86',
+        names: ['Island Landing', 'Island Interior', 'Sheltered Cove', 'Island Ridge']
+    },
+
+    ocean: {
+        label: 'Open water',
+        glyph: '≈',
+        color: '#477fce',
+        names: ['Open Crossing', 'Sea Passage', 'Deepwater Route', 'Offshore Channel']
+    },
+
+    reef: {
+        label: 'Reef and shallows',
+        glyph: '≋',
+        color: '#47b8b5',
+        names: ['Reef Passage', 'Coral Shelf', 'Shallow Lagoon', 'Submerged Ridge']
+    },
+
+    deepwater: {
+        label: 'Submerged territory',
+        glyph: '≋',
+        color: '#637ad0',
+        names: ['Submerged Passage', 'Deepwater Basin', 'Undersea Ridge', 'Seabed Crossing']
+    },
+
+    imperial: {
+        label: 'Exposed Imperial infrastructure',
+        glyph: '▦',
+        color: '#c29865',
+        names: ['Imperial Causeway', 'Old Conduit Road', 'Broken Terrace', 'Weathered Foundation']
+    },
+
+    urban: {
+        label: 'Built-up district',
+        glyph: '▥',
+        color: '#bb9e81',
+        names: ['Outer District', 'Terraced Walkway', 'Connecting Arcade', 'Elevated Thoroughfare']
+    }
+};
+
+/*
+ * Geography determines possible topographies and terrain palettes.
+ * Repeated layout IDs weight selection without another RNG system.
+ *
+ * Terrain lists deliberately describe traversable environments.
+ * Deep water, caverns and sea routes are legitimate travel geography
+ * in Aethermoor and do not introduce additional movement restrictions.
+ */
+export const REGION_GEOGRAPHY_PROFILES = {
+    valley: {
+        layouts: ['radial', 'radial', 'clustered'],
+        terrains: ['meadow', 'forest', 'river', 'farmland', 'hills']
+    },
+    marsh_edge: {
+        layouts: ['radial', 'clustered', 'corridor'],
+        terrains: ['marsh', 'forest', 'river', 'meadow']
+    },
+    marsh: {
+        layouts: ['clustered', 'corridor', 'clustered'],
+        terrains: ['swamp', 'marsh', 'river', 'forest']
+    },
+    karst: {
+        layouts: ['corridor', 'clustered', 'corridor'],
+        terrains: ['cavern', 'underground_river', 'cliff', 'imperial']
+    },
+    hills: {
+        layouts: ['radial', 'corridor', 'radial'],
+        terrains: ['hills', 'meadow', 'forest', 'cliff']
+    },
+    rising_hills: {
+        layouts: ['corridor', 'radial', 'clustered'],
+        terrains: ['hills', 'cliff', 'forest', 'mountain']
+    },
+    mountain: {
+        layouts: ['corridor', 'corridor', 'clustered'],
+        terrains: ['mountain', 'cliff', 'hills', 'forest']
+    },
+    snowline: {
+        layouts: ['corridor', 'clustered', 'corridor'],
+        terrains: ['mountain', 'snow', 'cliff', 'forest']
+    },
+    high_mountain: {
+        layouts: ['corridor', 'corridor', 'clustered'],
+        terrains: ['snow', 'mountain', 'cliff']
+    },
+    descending_mountain: {
+        layouts: ['corridor', 'radial', 'clustered'],
+        terrains: ['mountain', 'hills', 'forest', 'river']
+    },
+    coastal_uplands: {
+        layouts: ['radial', 'corridor', 'clustered'],
+        terrains: ['hills', 'cliff', 'coast', 'meadow']
+    },
+    coast: {
+        layouts: ['corridor', 'clustered', 'radial'],
+        terrains: ['coast', 'hills', 'forest', 'river']
+    },
+    ocean: {
+        layouts: ['clustered', 'corridor'],
+        terrains: ['ocean', 'island', 'reef']
+    },
+    floating_city: {
+        layouts: ['clustered', 'radial'],
+        terrains: ['urban', 'ocean', 'imperial', 'island']
+    },
+    underwater: {
+        layouts: ['clustered', 'corridor'],
+        terrains: ['deepwater', 'reef', 'imperial']
+    },
+    archipelago: {
+        layouts: ['clustered', 'clustered', 'corridor'],
+        terrains: ['island', 'ocean', 'reef', 'coast']
+    },
+    far_coast: {
+        layouts: ['radial', 'clustered', 'corridor'],
+        terrains: ['coast', 'forest', 'hills', 'meadow']
+    }
+};
+
 export const KEYSTONE_TRINKETS = {
     tansy: [
         {

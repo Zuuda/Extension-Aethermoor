@@ -1,12 +1,14 @@
 // This is the start of narration.js
 import {
     INSTANCE_ARCHETYPES,
+    REGION_TERRAINS,
     ZONE_SPINE_AXES,
     ZONE_SPINE_LOCI,
     ZONE_SPINE_POPULACES,
     ZONE_SPINE_DRIVERS,
     ZONE_SPINE_APPROACHES
 } from './data.js';
+
 import {
     worldChoice,
     nextXp,
@@ -895,6 +897,7 @@ function socialSeedNarrationLines(social) {
 export function travelNarrationPacket(result, state = null) {
     const effectiveState = state || result.state || null;
     const regionLabel = zoneDisplayName(effectiveState, result.zone);
+
     const lines = [
         result.regionMove
             ? `Overland movement resolved in ${regionLabel} (arrived at ${result.destinationLabel || 'new ground'}).`
@@ -905,6 +908,25 @@ export function travelNarrationPacket(result, state = null) {
         lines.push(
             `The crew passed across already-explored ground (${result.passedThrough.join(' → ')}) ` +
             'before reaching this destination (summarize the familiar stretch briefly in passing).'
+        );
+    }
+
+    if (
+        result.regionMove &&
+        Array.isArray(result.terrainRoute) &&
+        result.terrainRoute.length > 0
+    ) {
+        const terrainLine = result.terrainRoute.length > 1
+            ? `Saved terrain along the route: ${result.terrainRoute.join(' → ')}.`
+            : `Current terrain: ${result.destinationTerrain || result.terrainRoute[0]}.`;
+
+        lines.push(
+            terrainLine,
+            'Use the saved terrain to ground the surroundings, footing, vegetation, sightlines and local activity where relevant. ' +
+            'Keep descriptions consistent with the region and already established scenery. ' +
+            'Map labels are geographical shorthand and need not become proper place names in prose. ' +
+            'Previously explored stretches require only a brief transition. ' +
+            'Terrain alone creates no additional obstacle, discovery, encounter or mechanical travel requirement.'
         );
     }
 
@@ -920,14 +942,22 @@ export function travelNarrationPacket(result, state = null) {
         );
     } else if (result.event === 'quiet_travel') {
         lines.push(
-            'Nothing notable was discovered on this stretch.'
+            'Nothing mechanically noteworthy was discovered on this stretch. ' +
+            'Let the existing terrain, regional atmosphere and ordinary life carry the transition. ' +
+            'Keep it brief unless the protagonists have their own business here. ' +
+            'Do not manufacture a mystery, warning sign or hidden opportunity.'
         );
 
     } else if (result.event === 'passing_vignette') {
         lines.push(
-            'PASSING VIGNETTE — weave one brief, zero-mechanics living-world moment into this stretch for the crew to notice or react to (fits the current scene, region, or companions — e.g. passing locals or Immortals, weather or terrain quirk, weasel antics, or a Pre-Calamity detail).',
-            'Keep it purely diegetic: do NOT start combat, grant loot or silver, offer a quest, or invent a rumor destination.'
+            'PASSING VIGNETTE — give the crew one brief living-world observation fitting this particular terrain, regional culture or their present circumstances. ' +
+            'Ordinary locals and Immortals may be occupied with their own affairs independently of the protagonists. ' +
+            'Background Immortals are contemporary people playing a VRMMO and may be traveling, exploring, socializing, testing abilities or fighting unrelated enemies in the distance. ' +
+            'They need no names, introductions or interaction unless the protagonists take an interest.',
+            'Keep this incidental. Background activity grants the crew no loot, silver, quest, encounter or rumor destination. ' +
+            'Do not convert an observation into an obligation to intervene.'
         );
+
     } else if (result.event === 'hidden_cache' && result.cache) {
         lines.push(
             '* **HIDDEN CACHE FOUND!** Tansy’s shadow-weasels sniffed out a hidden stash, buried box, or tucked-away cache along the route.',
@@ -2408,9 +2438,19 @@ export function crewLocationStatusLine(state) {
     }
 
     const regionMap = zoneRecord?.regionMap;
-    const placeLabel = regionMap?.nodes?.[locId]
+    const currentNode = regionMap?.nodes?.[locId] || null;
+
+    const placeLabel = currentNode
         ? regionNodeDisplayLabel(state, regionMap, locId)
         : (state.places?.[locId]?.label || 'the wilds');
+
+    const terrain = currentNode?.terrainId
+        ? REGION_TERRAINS[currentNode.terrainId]
+        : null;
+
+    const terrainText = terrain
+        ? ` · ${terrain.label}`
+        : '';
 
     let distanceText = '';
     if (regionMap?.nodes?.[locId] && regionMap.hubId && regionMap.nodes[regionMap.hubId]) {
@@ -2432,7 +2472,7 @@ export function crewLocationStatusLine(state) {
         }
     }
 
-    return `**Location:** ${placeLabel} (${regionName}${distanceText}). Do not march the crew back to ${hubLabel} or change locations in prose without an engine move.`;
+    return `**Location:** ${placeLabel} (${regionName}${terrainText}${distanceText}). Do not march the crew back to ${hubLabel} or change locations in prose without an engine move.`;
 }
 
 /*
@@ -2751,9 +2791,18 @@ export function instanceIdentityPacket(instance, spineRecord) {
 }
 
 export function instanceThemeRequestPacket(contextState, instance) {
+    const zoneRecord = contextState.world?.zones?.[instance.zone];
+
     const geography =
-        contextState.world?.zones?.[instance.zone]?.geography?.description ||
+        zoneRecord?.geography?.description ||
         'the local region';
+
+    const entranceNode =
+        zoneRecord?.regionMap?.nodes?.[instance.entranceId];
+
+    const entranceTerrain =
+        REGION_TERRAINS[entranceNode?.terrainId] || null;
+
     const archetype =
         INSTANCE_ARCHETYPES[instance.archetypeId] ||
         INSTANCE_ARCHETYPES.pre_calamity_ruin;
@@ -2762,6 +2811,12 @@ export function instanceThemeRequestPacket(contextState, instance) {
         'PRIVATE INSTANCE IDENTITY REQUEST.',
         `Engine-issued instance ID: ${instance.id}.`,
         `Saved geography: ${geography}.`,
+        ...(entranceTerrain
+            ? [
+                `Immediate entrance terrain: ${entranceTerrain.label}. ` +
+                'Fit the site entrance and its physical surroundings into this terrain.'
+            ]
+            : []),
         `Site archetype: ${archetype.label}.`,
         `Expected threat ecology: ${archetype.ecology}`,
         ...(instance.label && !/^(?:Known|Hidden|Regional|Contract)\b/i.test(instance.label)

@@ -1599,11 +1599,38 @@ export function questOfferNarrationPacket(quest, state = null) {
                 }[quest.seed?.source] ||
                   'The System registered a local concern as a contract.';
 
+    const onSite = quest.discoveredOnSite === true;
+    const zone = quest.seed?.zone ?? state?.zone;
+    const map = state?.world?.zones?.[zone]?.regionMap;
+    const node = map?.nodes?.[quest.destinationId];
+    const terrain = REGION_TERRAINS[node?.terrainId];
+    const settlement = state?.world?.settlements?.[quest.originSettlementId];
+    const home = settlement?.label || 'the issuing settlement';
+    const rescue = quest.structureV2?.family === 'rescue_person';
+
+    const locationLines = onSite
+        ? [
+            '- **ON-SITE DISCOVERY:** The crew has physically encountered this situation at its CURRENT location. The objective is here, not elsewhere in the region.',
+            ...(terrain ? [`- **Immediate terrain:** ${terrain.label}.`] : []),
+            '- Establish the situation through something the crew can actually see, hear or investigate here. Give them a credible reason to understand what is at stake. Do not invent an unrelated quest-giver or a second destination.',
+            quest.usesQuestInstance
+                ? '- **HOSTILE SITE:** The entrance is right here. Acceptance opens a branching instance. Establish evidence of the threat without entering, revealing unexplored rooms or resolving combat.'
+                : '- **LOCAL INTERACTION:** The investigation, obstacle and objective are all here. No further overland movement is required to attempt it. Leave the actual solution to the crew after acceptance.',
+            ...(rescue
+                ? [`- Once freed or found, the missing person must be escorted safely back to ${home}.`]
+                : quest.structureV2?.family === 'retrieve_item' && quest.requiresDelivery !== false
+                    ? [`- Establish a credible means of identifying the cargo and its rightful recipient. Recovery is local; delivery requires returning to ${home}.`]
+                    : []),
+            '- Treat generic scenario wording as creative guidance. The saved location and terrain take precedence.'
+        ]
+        : [];
+
     return questOfferBodyLines({
         quest,
         state,
         headline: '**QUEST FOUND!**',
         heardLines: [`- **How it surfaced:** ${sourceText}`],
+        extraLines: locationLines,
         stagingLines: [
             '- Portray the concern in-world first (the local problem, urgency, or sign that triggered it), then display this System offer card verbatim. Leave accepting or declining to the crew.'
         ]
@@ -2109,11 +2136,22 @@ export function questActionNarrationPacket(result, questAction) {
             ...(quest.salvage?.name
                 ? [`The offered salvage is ${quest.salvage.name} (${quest.salvage.rarity}).`]
                 : []),
-            ...(quest.inTown === true
-                ? ['LOCATION: This contract takes place right here inside the settlement (no overland travel required).']
-                : quest.instanceId
-                    ? ['LOCATION: This contract opened a multi-room hostile site on the regional map.']
-                    : []),
+            ...(quest.discoveredOnSite === true
+                ? [
+                    result.state?.currentLocationId === quest.destinationId &&
+                    !result.state?.currentJourney &&
+                    !result.state?.activeInstanceId
+                        ? quest.instanceId
+                            ? 'LOCATION: The hostile site entrance is right here, where the contract was discovered. The crew may enter through the map. Do not enter automatically.'
+                            : 'LOCATION: The objective is right here, where the contract was discovered. Continue the established situation using the objective briefing. No further overland travel is needed to attempt it.'
+                        : 'LOCATION: The objective remains at the original discovery site marked on the regional map. The crew must return there through engine movement before attempting it.',
+                    'Preserve the specific people, objects and circumstances established during discovery. Generic scenario descriptions do not replace established fiction.'
+                ]
+                : quest.inTown === true
+                    ? ['LOCATION: This contract takes place right here inside the settlement (no overland travel required).']
+                    : quest.instanceId
+                        ? ['LOCATION: This contract opened a multi-room hostile site on the regional map.']
+                        : []),
             quest.pitch || 'The accepted request is now active.',
             ...factLines,
             `Objective: ${quest.currentGate.objective}`,

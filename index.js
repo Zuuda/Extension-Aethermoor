@@ -2249,6 +2249,7 @@ function ensureKnownInstance(state) {
                 y: coords[roomId].y,
                 exits: exitsMap[roomId],
                 requiresCleared: requiresMap[roomId],
+                ...(isBoss ? { requiresClimaxBinding: true } : {}),
                 visited: false,
                 ...(isBoss || isElite || isPack
                     ? {
@@ -2297,8 +2298,10 @@ function ensureKnownInstance(state) {
             roomCount: Object.keys(rooms).length,
             status: 'open',
             currentRoomId: null,
+            bossBoundQuestId: null,
             rooms
         };
+
         changed = true;
     }
 
@@ -6993,10 +6996,12 @@ function markInstanceRoomThreatCleared(state) {
 
 function isInstanceRoomBlocked(instance, room) {
     if (!instance?.rooms || !room) return false;
+
     const allReqs = room.requiresCleared || [];
     if (allReqs.some(reqId => instance.rooms[reqId]?.threatStatus !== 'cleared')) {
         return true;
     }
+
     const anyReqs = room.requiresAnyCleared || [];
     if (
         anyReqs.length > 0 &&
@@ -7004,6 +7009,19 @@ function isInstanceRoomBlocked(instance, room) {
     ) {
         return true;
     }
+
+    const bossStillUnresolved =
+        room.id === 'boss_chamber' &&
+        room.threatStatus !== 'cleared';
+
+    if (
+        bossStillUnresolved &&
+        room.requiresClimaxBinding === true &&
+        !instance.bossBoundQuestId
+    ) {
+        return true;
+    }
+
     return false;
 }
 
@@ -13059,31 +13077,49 @@ function linkClimaxToZoneDungeon(state, quest) {
     const zone = quest.msq?.zone ?? quest.seed?.zone ?? state.zone;
     const zoneRecord = state.world?.zones?.[zone];
     const dungeon = zoneRecord?.dungeon;
+
     if (dungeon?.established !== true) return null;
 
     const dungeonInstance =
         state.instances?.[`instance-z${zone}-known`] || null;
+
     const bossRoom = Object.values(dungeonInstance?.rooms || {}).find(
         room => room.id === 'boss_chamber'
     );
 
-    // If the crew already cleared the Zone Dungeon Boss early, fall back to a fresh
-    // climax site rather than binding to an already-cleared room and soft-locking.
-    if (bossRoom?.threat && bossRoom.threatStatus !== 'cleared') {
+    /*
+     * A regional dungeon's Boss belongs to the zone's MSQ climax.
+     * The chamber may be entered only after this binding exists.
+     *
+     * If an old campaign already cleared the dungeon Boss before this
+     * ownership rule existed, leave its historical result intact and
+     * allow the existing fallback path to handle the later MSQ safely.
+     */
+    if (
+        dungeonInstance &&
+        bossRoom?.threat &&
+        bossRoom.threatStatus !== 'cleared'
+    ) {
         bossRoom.threat.questId = quest.id;
         bossRoom.threat.targetId = quest.targetId;
+
+        dungeonInstance.bossBoundQuestId = quest.id;
+
         quest.instanceId = dungeonInstance.id;
         quest.usesQuestInstance = false;
         quest.destinationId = dungeon.entranceNodeId;
 
         const lead = state.leads?.[`quest-lead-${quest.id}`];
+
         if (lead) {
             lead.targetId = dungeon.entranceNodeId;
+
             const entranceLabel = regionNodeDisplayLabel(
                 state,
                 zoneRecord.regionMap,
                 dungeon.entranceNodeId
             );
+
             lead.label = `${quest.title}: ${entranceLabel}`;
         }
 

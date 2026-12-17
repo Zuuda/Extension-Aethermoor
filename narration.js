@@ -1445,8 +1445,10 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
 
     const dungeonRecord = state?.world?.zones?.[zone]?.dungeon;
     const linkedToZoneDungeon = quest.instanceId === `instance-z${zone}-known`;
+
     const dungeonLines =
         phase === 'finale' &&
+        quest.msq?.climaxMode === 'dungeon' &&
         dungeonRecord?.established === true &&
         linkedToZoneDungeon
             ? [
@@ -1454,10 +1456,14 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
                     (dungeonRecord.discovered === true
                         ? ' is already discovered and pinned on the regional map — travel there and delve.'
                         : ' is NOT yet discovered. Weave the crew\'s search for it into this chapter\'s approach; the engine seeds diegetic clue tiles in the region that point toward it.'),
-                          '- The Boss Chamber remains sealed until this Main Story climax is bound to the dungeon and every required dungeon Elite is defeated. Portray the labyrinth\'s guardians as escalating threats tied to the regional crisis, dressed from the spine\'s forces and tension.'
-
+                '- The Boss Chamber remains sealed until this Main Story climax is bound to the dungeon and every required dungeon Elite is defeated. Portray the labyrinth\'s guardians as escalating threats tied to the regional crisis, dressed from the spine\'s forces and tension.'
             ]
-            : [];
+            : phase === 'finale' &&
+                quest.msq?.climaxMode === 'showdown'
+                ? [
+                    '- **CLIMAX VENUE — OVERLAND SHOWDOWN:** This Main Story climax resolves through a direct linked Boss encounter at the established regional destination. Do not send the crew into a separate dungeon unless the scene already contains one. The encounter remains spotted until the crew chooses how to respond.'
+                ]
+                : [];
 
     const deliveryLines = [
         ...(offeredInField
@@ -1513,9 +1519,19 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
             ...deliveryLines,
             ...dungeonLines,
             ...scopeLines,
+            ...(quest.msq?.climaxMode
+                ? [
+                    `- **Climax format:** ${
+                        quest.msq.climaxMode === 'showdown'
+                            ? 'Direct overland Boss showdown'
+                            : 'Regional dungeon Boss climax'
+                    }.`
+                ]
+                : []),
             `- **Chapter pitch:** ${quest.pitch}`,
             '- Do NOT mention total chapter count or meta story structure.'
         ],
+
         stagingLines: [
             quest.status === 'in_progress'
                 ? '- The player chose to introduce and accept this Main Story chapter in the UI. Weave the in-world lead naturally into the current scene first, then display this System offer card verbatim (already accepted; no second confirmation turn is needed).'

@@ -1454,7 +1454,8 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
                     (dungeonRecord.discovered === true
                         ? ' is already discovered and pinned on the regional map — travel there and delve.'
                         : ' is NOT yet discovered. Weave the crew\'s search for it into this chapter\'s approach; the engine seeds diegetic clue tiles in the region that point toward it.'),
-                '- The Boss Chamber stays sealed until every dungeon Elite is defeated. Portray the labyrinth\'s guardians as escalating threats tied to the regional crisis, dressed from the spine\'s forces and tension.'
+                          '- The Boss Chamber remains sealed until this Main Story climax is bound to the dungeon and every required dungeon Elite is defeated. Portray the labyrinth\'s guardians as escalating threats tied to the regional crisis, dressed from the spine\'s forces and tension.'
+
             ]
             : [];
 
@@ -2876,8 +2877,9 @@ export function dungeonDiscoveryPacket(discovery) {
         'PRIVATE ZONE DUNGEON DISCOVERY — do not recite this heading.',
         `The crew has uncovered the entrance to this region's main dungeon (engine instance: ${discovery.instanceId}, presented name: ${discovery.entranceLabel}).`,
         'Narrate the reveal diegetically, following however the crew searched or the clue directed them. Do NOT enter the dungeon, spawn enemies, or grant loot in this reply.',
-        'The entrance is now pinned on the regional map; entering is the player\'s decision (World tab / regional map).',
-        `Inside: a sprawling labyrinth guarded by ${discovery.wingCount} Elites; defeating all of them unseals the Boss Chamber (${discovery.bossUnlock}).`
+        'The entrance is now pinned on the regional map. Entering is the player\'s decision through the World tab or regional map.',
+        `Inside: a sprawling labyrinth guarded by ${discovery.wingCount} Elites.`,
+        'The deepest Boss Chamber remains sealed until the regional Main Story climax binds its threat to this dungeon and every required Elite guardian is defeated.'
     ].join('\n');
 }
 

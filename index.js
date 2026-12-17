@@ -820,6 +820,45 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
+    /*
+     * Earlier builds could bind a Boss while its quest was merely
+     * offered. Remove stale ownership without regenerating rooms,
+     * resetting encounters or changing historical victories.
+     */
+    const regionalSite =
+        state.instances?.[`instance-z${state.zone}-known`];
+
+    const regionalBoss =
+        regionalSite?.rooms?.boss_chamber;
+
+    if (
+        regionalBoss?.threat &&
+        regionalBoss.threatStatus !== 'cleared' &&
+        regionalSite.bossBoundQuestId
+    ) {
+        const ownerId = regionalSite.bossBoundQuestId;
+
+        const owner = findQuestById(state, ownerId);
+
+        if (owner?.status !== 'in_progress') {
+            regionalSite.bossBoundQuestId = null;
+            regionalBoss.requiresClimaxBinding = true;
+
+            if (regionalBoss.threat.questId === ownerId) {
+                delete regionalBoss.threat.questId;
+                delete regionalBoss.threat.targetId;
+            }
+
+            if (
+                regionalBoss.encounterBlueprint?.questTerminal?.questId === ownerId
+            ) {
+                delete regionalBoss.encounterBlueprint.questTerminal;
+            }
+
+            changed = true;
+        }
+    }
+
     if (migrateLegacyTrinkets(state)) {
         changed = true;
     }
@@ -919,6 +958,75 @@ const REGION_CARDINAL_STEPS = [
     { dx: 0, dy: 1 },
     { dx: -1, dy: 0 }
 ];
+
+/*
+ * Regional adventures are selected once at physical map creation.
+ *
+ * The MSQ owns the sole regional Boss. A Showdown has no separate
+ * regional dungeon. Strongholds and Dungeons materialize their rooms
+ * only when their climax is accepted.
+ *
+ * Existing maps without an adventure record retain their historical
+ * dungeon, entrance, clues and quest records.
+ */
+const REGION_ADVENTURE_VERSION = 1;
+
+const REGION_ADVENTURE_FORMATS = {
+    showdown: {
+        id: 'showdown',
+        label: 'Overland Showdown',
+        outdoorElites: 2
+    },
+    stronghold: {
+        id: 'stronghold',
+        label: 'Stronghold',
+        outdoorElites: 1
+    },
+    dungeon: {
+        id: 'dungeon',
+        label: 'Great Dungeon',
+        outdoorElites: 0
+    }
+};
+
+function buildRegionalAdventure(world, zone) {
+    const formats = Object.values(REGION_ADVENTURE_FORMATS);
+
+    const selected = formats[
+        worldHash(
+            `${world.seed}:regional-adventure-v1:${zone}`
+        ) % formats.length
+    ];
+
+    return {
+        version: REGION_ADVENTURE_VERSION,
+        climaxMode: selected.id,
+        outdoorElites: selected.outdoorElites,
+        climaxQuestId: null,
+        climaxAccepted: false
+    };
+}
+
+function regionalAdventure(state, zone = state.zone) {
+    const adventure =
+        state.world?.zones?.[zone]?.regionMap?.adventure;
+
+    return adventure?.version === REGION_ADVENTURE_VERSION
+        ? adventure
+        : null;
+}
+
+function reservedRegionalObjectiveId(state, zone = state.zone) {
+    const record = state.world?.zones?.[zone];
+
+    return record?.dungeon?.entranceNodeId ||
+        (
+            record?.regionMap?.adventure
+                ? record.regionMap.knownInstanceNodeId
+                : null
+        ) ||
+        null;
+}
 
 function regionalMapDistances(nodes, startId) {
     const distances = { [startId]: 0 };
@@ -1411,6 +1519,11 @@ function ensureRegionalMap(state, zone = state.zone) {
     const profile = zoneRecord.geography?.profile || 'valley';
     const seed = `${state.world.seed}:region-map-v3:${zone}`;
 
+    const adventure = buildRegionalAdventure(
+        state.world,
+        zone
+    );
+
     const {
         nodes,
         topology,
@@ -1503,10 +1616,39 @@ function ensureRegionalMap(state, zone = state.zone) {
     pushCount('environmental_sign', 2 + (worldHash(`${seed}:deck:sign`) % 2));   // 2–3
     pushCount('social_opportunity', 2 + (worldHash(`${seed}:deck:social`) % 2)); // 2–3
 
-    while (deck.length < remainingIds.length) {
-        deck.push(deck.length % 2 === 0 ? 'passing_vignette' : 'quiet_travel');
+    /*
+     * Outdoor Elites compensate for shorter climax formats.
+     * Spend unused event capacity first. On event-dense maps,
+     * upgrade an ordinary Wild encounter rather than erasing a
+     * cache, landmark, social opportunity or quest.
+     */
+    assert(
+        deck.length <= remainingIds.length,
+        'Regional event deck exceeds available wilderness locations'
+    );
+
+    for (let index = 0; index < adventure.outdoorElites; index++) {
+        if (deck.length < remainingIds.length) {
+            deck.push('outdoor_elite');
+        } else {
+            const ordinaryIndex = deck.lastIndexOf('wild_encounter');
+
+            assert(
+                ordinaryIndex >= 0,
+                'No ordinary encounter available for outdoor Elite placement'
+            );
+
+            deck[ordinaryIndex] = 'outdoor_elite';
+        }
     }
-    deck.length = remainingIds.length;
+
+    while (deck.length < remainingIds.length) {
+        deck.push(
+            deck.length % 2 === 0
+                ? 'passing_vignette'
+                : 'quiet_travel'
+        );
+    }
 
     for (let i = deck.length - 1; i > 0; i--) {
         const j = worldHash(`${seed}:deck-shuffle:${i}`) % (i + 1);
@@ -1516,6 +1658,24 @@ function ensureRegionalMap(state, zone = state.zone) {
     remainingIds.forEach((id, idx) => {
         nodes[id].seededEvent = deck[idx];
     });
+
+    /*
+     * The reserved climax location is ordinary scenery until the
+     * player accepts the climax. Exploring it early must never roll
+     * an unrelated hidden instance or overwrite the reservation.
+     */
+    if (knownInstanceNodeId) {
+        nodes[knownInstanceNodeId].seededEvent = 'passing_vignette';
+    }
+
+    const eliteCount = Object.values(nodes).filter(
+        node => node.seededEvent === 'outdoor_elite'
+    ).length;
+
+    assert(
+        eliteCount === adventure.outdoorElites,
+        'Regional outdoor Elite budget does not match its adventure'
+    );
 
     zoneRecord.regionMap = {
         version: 2,
@@ -1527,6 +1687,7 @@ function ensureRegionalMap(state, zone = state.zone) {
         zone,
         hubId: settlement.locationId,
         knownInstanceNodeId,
+        adventure,
         nodes
     };
 
@@ -1576,8 +1737,10 @@ function pickRumorTargetNode(state, zone = state.zone) {
     const regionMap = state.world?.zones?.[zone]?.regionMap;
     if (!regionMap?.nodes) return null;
 
-    const dungeon = state.world?.zones?.[zone]?.dungeon;
-    const reservedDungeonId = dungeon?.entranceNodeId || null;
+    const reservedDungeonId = reservedRegionalObjectiveId(
+        state,
+        zone
+    );
 
     const busyRumors = new Set(
         Object.values(state.leads || {})
@@ -1721,6 +1884,13 @@ function ensureZoneDungeon(state, zone = state.zone) {
     const regionMap = zoneRecord?.regionMap;
     if (!regionMap?.nodes || regionMap.version !== 2) return false;
 
+    /*
+     * New adventures have an MSQ-owned climax. Their location is
+     * reserved by the regional generator and revealed on acceptance.
+     * They never consume overland events to create dungeon clues.
+     */
+    if (regionalAdventure(state, zone)) return false;
+
     let changed = false;
     let dungeon = zoneRecord.dungeon;
 
@@ -1853,7 +2023,25 @@ function ensureKnownInstance(state) {
 
     const zone = state.zone;
     const id = `instance-z${zone}-known`;
+    const adventure = regionalAdventure(state, zone);
     const dungeon = state.world?.zones?.[zone]?.dungeon || null;
+
+    /*
+     * A new regional instance exists only for an accepted Stronghold
+     * or Dungeon climax. Showdowns never receive a redundant dungeon.
+     */
+    if (adventure) {
+        if (adventure.climaxMode === 'showdown') return false;
+
+        if (
+            adventure.climaxAccepted !== true ||
+            dungeon?.established !== true ||
+            dungeon.discovered !== true
+        ) {
+            return false;
+        }
+    }
+
     const dungeonRevealed =
         dungeon?.established === true && dungeon.discovered === true;
     const regionMap = state.world?.zones?.[zone]?.regionMap || null;
@@ -1905,7 +2093,86 @@ function ensureKnownInstance(state) {
 
         const roomSpecs = {};
 
-        if (wings) {
+        if (
+            wings &&
+            dungeon?.format === 'stronghold'
+        ) {
+            /*
+             * Compact eight-room Stronghold.
+             * Two approaches, two Guardian Elites, one optional vault,
+             * and a Boss Chamber behind both guardians.
+             *
+             * Reuse the regional room materialization below so encounters,
+             * chests, revisits and rewards share the dungeon mechanics.
+             */
+            const seed =
+                `${state.world.seed}:stronghold-v1:${zone}`;
+
+            const flip =
+                worldHash(`${seed}:flip`) % 2 === 0 ? 1 : -1;
+
+            const transpose =
+                worldHash(`${seed}:transpose`) % 2 === 0;
+
+            const guardedSide =
+                worldHash(`${seed}:guarded-chest`) % 2;
+
+            const specs = [
+                ['entrance',       0,  0, 'entrance', false],
+                ['pack_1',        -1,  0, 'pack', false],
+                ['pack_2',         1,  0, 'pack', false],
+                ['wing_1_elite',  -1, -1, 'elite', guardedSide === 0],
+                ['wing_2_elite',   1, -1, 'elite', guardedSide === 1],
+                ['junction_1',     0, -1, 'junction', false],
+                ['vault_1',       -2, -1, 'chest', true],
+                ['boss_chamber',   0, -2, 'boss', true]
+            ];
+
+            for (const [roomId, rawX, rawY, role, hasChest] of specs) {
+                const x = rawX * flip;
+                const y = rawY;
+
+                coords[roomId] = transpose
+                    ? { x: y, y: x }
+                    : { x, y };
+
+                exitsMap[roomId] = [];
+                requiresMap[roomId] = [];
+
+                roomSpecs[roomId] = {
+                    role,
+                    hasChest
+                };
+            }
+
+            const link = (first, second) => {
+                exitsMap[first].push(second);
+                exitsMap[second].push(first);
+            };
+
+            link('entrance', 'pack_1');
+            link('entrance', 'pack_2');
+
+            link('pack_1', 'wing_1_elite');
+            link('pack_2', 'wing_2_elite');
+
+            link('wing_1_elite', 'junction_1');
+            link('wing_2_elite', 'junction_1');
+
+            link('wing_1_elite', 'vault_1');
+            link('junction_1', 'boss_chamber');
+
+            requiresMap.wing_1_elite = ['pack_1'];
+            requiresMap.wing_2_elite = ['pack_2'];
+
+            requiresMap.vault_1 = ['wing_1_elite'];
+
+            requiresMap.boss_chamber = [
+                'wing_1_elite',
+                'wing_2_elite'
+            ];
+
+        } else if (wings) {
             /*
              * Sprawling ARPG labyrinth (12-15 rooms, orthogonal zero-crossing grid,
              * deterministic via worldHash only):
@@ -2294,7 +2561,17 @@ function ensureKnownInstance(state) {
             archetypeId,
             label,
             entranceId,
-            size: wings ? 'dungeon' : 'small',
+            size: dungeon?.format === 'stronghold'
+                ? 'stronghold'
+                : wings
+                    ? 'dungeon'
+                    : 'small',
+            ...(adventure
+                ? {
+                    kind: 'regional_climax',
+                    climaxMode: adventure.climaxMode
+                }
+                : {}),
             roomCount: Object.keys(rooms).length,
             status: 'open',
             currentRoomId: null,
@@ -2641,15 +2918,50 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
     let mapNode = anchorNodeId && regionMap?.nodes?.[anchorNodeId]
         ? regionMap.nodes[anchorNodeId]
         : null;
-
     if (!mapNode && regionMap?.nodes) {
-        const reservedDungeonId = state.world?.zones?.[zone]?.dungeon?.entranceNodeId || null;
+        const reservedDungeonId = reservedRegionalObjectiveId(
+            state,
+            zone
+        );
+
+        const reservedQuestIds = new Set(
+            [
+                ...(state.quests?.offered || []),
+                ...(state.quests?.accepted || [])
+            ]
+                .map(quest => quest?.destinationId)
+                .filter(Boolean)
+        );
+
+        const reservedRumorIds = new Set(
+            Object.values(state.leads || {})
+                .filter(lead =>
+                    lead?.kind === 'rumor' &&
+                    lead.status === 'known'
+                )
+                .map(lead => lead.targetId)
+        );
+
         const wildPool = Object.values(regionMap.nodes).filter(
             node =>
                 node.kind === 'wild' &&
                 !node.instanceId &&
-                node.id !== reservedDungeonId
+                node.id !== reservedDungeonId &&
+                !reservedQuestIds.has(node.id) &&
+                !reservedRumorIds.has(node.id) &&
+                node.outdoorElite?.status !== 'unresolved' &&
+                (
+                    node.seededConsumed ||
+                    ![
+                        'outdoor_elite',
+                        'hidden_instance',
+                        'hidden_cache',
+                        'quest_hook',
+                        'dungeon_clue'
+                    ].includes(node.seededEvent)
+                )
         );
+
         const preferred = wildPool.filter(node => !node.explored);
         const candidates = preferred.length > 0 ? preferred : wildPool;
         if (candidates.length > 0) {
@@ -4087,6 +4399,112 @@ function materializeBossReinforcements(state) {
 
     return added;
 }
+/*
+ * Persistent outdoor Elite. The regional location owns the initial
+ * encounter blueprint, just as an instance room owns its encounter.
+ *
+ * Avoiding, fleeing or dying permits a later retry. Victory clears the
+ * location permanently. Combat rewards still use the ordinary engine.
+ */
+function restoreOrCreateOutdoorElite(state, node) {
+    assert(
+        node?.kind === 'wild',
+        'Outdoor Elite requires a wilderness location'
+    );
+
+    assert(
+        node.seededEvent === 'outdoor_elite' ||
+        node.outdoorElite,
+        'This location has no outdoor Elite'
+    );
+
+    assert(
+        state.currentLocationId === node.id &&
+        !state.currentJourney &&
+        !state.activeInstanceId,
+        'Reach the outdoor Elite location first'
+    );
+
+    assert(
+        !hasLiveEncounter(state),
+        'Resolve the current encounter first'
+    );
+
+    const saved = node.outdoorElite;
+
+    assert(
+        saved?.status !== 'cleared',
+        'The outdoor Elite has already been defeated'
+    );
+
+    if (saved?.encounterBlueprint) {
+        const blueprint = saved.encounterBlueprint;
+
+        assert(
+            blueprint.outdoorNodeId === node.id &&
+            blueprint.id === saved.encounterId &&
+            blueprint.zone === state.zone,
+            'Outdoor Elite blueprint does not match its location'
+        );
+
+        state.encounter = clone(blueprint);
+        state.encounter.status = 'spotted';
+
+        return state.encounter;
+    }
+
+    const encounterId = `outdoor-elite-${node.id}`;
+
+    const spawned = spawnEncounter({
+        state,
+        zone: state.zone,
+        encounterType: 'elite',
+        encounterId
+    });
+
+    state.rngState = spawned.state.rngState;
+    state.encounter = spawned.encounter;
+
+    state.encounter.status = 'spotted';
+    state.encounter.outdoorNodeId = node.id;
+
+    node.outdoorElite = {
+        status: 'unresolved',
+        encounterId,
+        encounterBlueprint: clone(state.encounter)
+    };
+
+    node.featureNote = 'Outdoor Elite';
+
+    return state.encounter;
+}
+
+function markOutdoorEliteCleared(state) {
+    const encounter = state.encounter;
+
+    if (
+        encounter?.status !== 'cleared' ||
+        !encounter.outdoorNodeId
+    ) {
+        return false;
+    }
+
+    const node =
+        state.world?.zones?.[encounter.zone]
+            ?.regionMap?.nodes?.[encounter.outdoorNodeId];
+
+    assert(
+        node?.outdoorElite?.encounterId === encounter.id,
+        'Outdoor Elite victory does not match its saved location'
+    );
+
+    node.outdoorElite.status = 'cleared';
+    node.outdoorElite.clearedEncounterId = encounter.id;
+    node.featureNote = 'Outdoor Elite defeated';
+
+    return true;
+}
+
 function spawnLinkedQuestEncounter(state, questId) {
     assert(
         typeof questId === 'string' && questId.length > 0,
@@ -4120,6 +4538,37 @@ function spawnLinkedQuestEncounter(state, questId) {
         'Resolve or avoid the current encounter before spawning the quest threat'
     );
 
+    /*
+     * Linked overland threats retain the original encounter across
+     * retries. Rerolling a Boss passive by fleeing would undermine
+     * preparation and make repeated discovery inconsistent.
+     */
+    const blueprint = quest.terminalThreat?.encounterBlueprint;
+
+    if (blueprint && !quest.instanceId) {
+        assert(
+            blueprint.questTerminal?.questId === quest.id &&
+            blueprint.questTerminal?.targetId === quest.targetId &&
+            blueprint.zone === state.zone,
+            'Saved linked encounter does not match its quest'
+        );
+
+        const nextState = clone(state);
+        const activeQuest = findQuestById(nextState, quest.id);
+
+        nextState.encounter = clone(blueprint);
+        nextState.encounter.status = 'spotted';
+
+        activeQuest.terminalThreat.revealed = true;
+        activeQuest.terminalThreat.encounterId =
+            nextState.encounter.id;
+
+        return {
+            state: nextState,
+            encounter: nextState.encounter
+        };
+    }
+
     const spawned = spawnEncounter({
         state,
         questId: quest.id,
@@ -4146,6 +4595,11 @@ function spawnLinkedQuestEncounter(state, questId) {
 
     if (activeQuest.seed?.terminalThreat) {
         activeQuest.seed.terminalThreat.encounterId = encounter.id;
+    }
+
+    if (!activeQuest.instanceId) {
+        activeQuest.terminalThreat.encounterBlueprint =
+            clone(encounter);
     }
 
     return {
@@ -5479,7 +5933,10 @@ function resolveTurn({ state, actions, rolls }) {
 
     if (live(s).length === 0) {
         encounter.status = 'cleared';
+
         markInstanceRoomThreatCleared(s);
+        markOutdoorEliteCleared(s);
+
     } else if (eliteBossFoes.some(foe => foe.hp > 0) && c.qtik.hp > 0 && c.tansy.hp > 0) {
         for (const foe of eliteBossFoes.filter(foe => foe.hp > 0)) {
             const sides = foe.role === 'boss' && foe.reinforcementsCalled !== true
@@ -8175,14 +8632,19 @@ function resolveTravelStep(test) {
             dungeonRecord?.established === true &&
             dungeonRecord.discovered !== true &&
             dungeonRecord.entranceNodeId === targetNode.id;
+        const returningToOutdoorElite =
+            targetNode.outdoorElite?.status === 'unresolved';
+
         const hasAuthoredAnchor =
             targetNode.kind === 'settlement' ||
             Boolean(targetNode.instanceId) ||
             hasOpenRumor ||
             arrivalQuests.length > 0 ||
-            dungeonPending;
+            dungeonPending ||
+            returningToOutdoorElite;
 
         const outcome = {
+
             stepId: test.stepId,
             zone: state.zone,
             regionMove: true,
@@ -8215,6 +8677,18 @@ function resolveTravelStep(test) {
             rumor: null
         };
 
+        if (returningToOutdoorElite) {
+            const encounter = restoreOrCreateOutdoorElite(
+                state,
+                targetNode
+            );
+
+            outcome.event = 'outdoor_elite';
+            outcome.outdoorEliteRevisit = true;
+            outcome.encounterId = encounter.id;
+            outcome.encounter = clone(encounter);
+        }
+
         if (!alreadyExplored && !hasAuthoredAnchor) {
             let travelRoll = null;
             let event;
@@ -8238,9 +8712,20 @@ function resolveTravelStep(test) {
             outcome.travelRoll = travelRoll;
             outcome.event = event;
 
-            if (event === 'hidden_cache') {
+            if (event === 'outdoor_elite') {
+                const encounter = restoreOrCreateOutdoorElite(
+                    state,
+                    targetNode
+                );
+
+                outcome.encounterId = encounter.id;
+                outcome.encounter = clone(encounter);
+                outcome.outdoorEliteRevisit = false;
+
+            } else if (event === 'hidden_cache') {
                 outcome.cache = rollChestLoot(state, state.zone, test.stepId);
                 targetNode.featureNote = 'Cache Found';
+
             } else if (event === 'hidden_instance') {
                 const created = createHiddenInstance(state, state.zone, test.stepId, {
                     anchorNodeId: targetNode.id
@@ -9601,8 +10086,10 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
     const regionMap = state.world?.zones?.[zone]?.regionMap;
     if (!regionMap?.nodes) return null;
 
-    const dungeon = state.world?.zones?.[zone]?.dungeon;
-    const reservedDungeonId = dungeon?.entranceNodeId || null;
+    const reservedDungeonId = reservedRegionalObjectiveId(
+        state,
+        zone
+    );
 
     const activeQuestDestinations = new Set(
         [
@@ -9674,11 +10161,12 @@ function pickQuestTargetNode(state, zone, { needsInstanceSlot = false } = {}) {
     const isQuietSeed = node =>
         ['quiet_travel', 'passing_vignette', null, undefined]
             .includes(node.seededEvent);
-
+    
     const available = basePool.filter(node =>
         !activeQuestDestinations.has(node.id) &&
         !isProtected(node) &&
-        !node.instanceId
+        !node.instanceId &&
+        node.outdoorElite?.status !== 'unresolved'
     );
 
     const quiet = available.filter(node =>
@@ -11067,6 +11555,19 @@ function resolveQuestAction(test) {
         }
         if (quest.instanceId && ['declined', 'cancelled', 'failed'].includes(quest.status)) {
             const linkedSite = state.instances?.[quest.instanceId];
+
+            if (
+                linkedSite?.bossBoundQuestId === quest.id &&
+                linkedSite.rooms?.boss_chamber?.threatStatus !== 'cleared'
+            ) {
+                linkedSite.bossBoundQuestId = null;
+                linkedSite.rooms.boss_chamber.requiresClimaxBinding = true;
+
+                if (linkedSite.questId === quest.id) {
+                    delete linkedSite.questId;
+                }
+            }
+
             if (linkedSite?.rooms) {
                 for (const room of Object.values(linkedSite.rooms)) {
                     if (room?.threat?.questId === quest.id) {
@@ -11157,11 +11658,26 @@ function resolveQuestAction(test) {
             }
         }
 
-        if (quest.usesQuestInstance === true && !quest.instanceId) {
+        const acceptingClimax =
+            quest.isMsq === true &&
+            (
+                quest.msq?.isClimax === true ||
+                quest.msq?.phase === 'finale'
+            );
+
+        quest.status = 'in_progress';
+
+        if (acceptingClimax) {
+            linkClimaxToZoneDungeon(state, quest);
+        } else if (
+            quest.usesQuestInstance === true &&
+            !quest.instanceId
+        ) {
             createQuestInstance(state, quest);
         }
-        quest.status = 'in_progress';
+
         if (!selectedQuestIsInProgress) state.activeQuest = quest;
+
         if (quest.structureV2?.version === 2) {
             prepareRetrievalQuestDiscovery(quest);
             prepareV2QuestDiscoveries(quest);
@@ -13069,83 +13585,186 @@ function msqChapterThreshold(nextChapter, totalChapters) {
 }
 
 /*
- * The MSQ climax does not spawn its own boss encounter at a map tile.
- * It claims the zone dungeon's Boss chamber: the room's threat is bound
- * to the quest as a quest-terminal, the quest's destination becomes the
- * dungeon entrance node, and (if the dungeon is still undiscovered) an
- * urgency flag seeds a third clue tile so finding the dungeon becomes
- * part of the climax chapter itself. Existing linked-combat plumbing
- * (room quest-terminal spawn, gate completion, payout) is reused as-is.
+ * Acceptance grants the MSQ ownership of its regional Boss.
+ * Showdowns use a persistent linked overland encounter.
+ * Strongholds and Dungeons use a linked Boss Chamber.
+ * Historical independent dungeons retain their discovery records.
  */
+
 function linkClimaxToZoneDungeon(state, quest) {
     const zone = quest.msq?.zone ?? quest.seed?.zone ?? state.zone;
-    const zoneRecord = state.world?.zones?.[zone];
-    const dungeon = zoneRecord?.dungeon;
+    const zoneRecord = savedZoneRecord(state, zone);
+    const adventure = regionalAdventure(state, zone);
 
-    if (quest.msq?.climaxMode === 'showdown') {
+    assert(
+        quest.status === 'in_progress',
+        'Accept the Main Story climax before binding its Boss'
+    );
+
+    assert(
+        zone === state.zone,
+        'The regional climax belongs to another zone'
+    );
+
+    const mode = quest.msq?.climaxMode || 'dungeon';
+
+    if (adventure) {
+        assert(
+            adventure.climaxMode === mode,
+            'The climax does not match its saved regional adventure'
+        );
+
+        assert(
+            !adventure.climaxQuestId ||
+            adventure.climaxQuestId === quest.id,
+            'Another quest owns this regional climax'
+        );
+
+        adventure.climaxQuestId = quest.id;
+        adventure.climaxAccepted = true;
+    }
+
+    if (mode === 'showdown') {
+        quest.instanceId = null;
+        quest.usesQuestInstance = false;
+
+        const node =
+            zoneRecord.regionMap?.nodes?.[quest.destinationId];
+
+        if (node) {
+            node.featureNote = 'Main Story Showdown';
+        }
+
+        return null;
+    }
+
+    if (adventure) {
+        const entranceNodeId =
+            zoneRecord.regionMap.knownInstanceNodeId;
+
+        const entranceNode =
+            zoneRecord.regionMap.nodes[entranceNodeId];
+
+        assert(
+            entranceNode?.kind === 'wild',
+            'Climax entrance is missing from the regional map'
+        );
+
+        assert(
+            !entranceNode.instanceId ||
+            entranceNode.instanceId === `instance-z${zone}-known`,
+            'Another instance occupies the reserved climax location'
+        );
+
+        if (!zoneRecord.dungeon) {
+            const plan = buildDungeonPlan(
+                state,
+                zone,
+                entranceNodeId
+            );
+
+            plan.format = mode;
+            plan.discovered = true;
+            plan.spineLinked = true;
+            plan.revealedByQuestId = quest.id;
+            plan.clueAnchors = [];
+
+            if (mode === 'stronghold') {
+                plan.wings = plan.wings.slice(0, 2);
+            }
+
+            zoneRecord.dungeon = plan;
+        }
+
+        ensureKnownInstance(state);
+    }
+
+    const dungeon = zoneRecord.dungeon;
+
+    const dungeonInstance =
+        state.instances?.[`instance-z${zone}-known`];
+
+    const bossRoom =
+        dungeonInstance?.rooms?.boss_chamber;
+
+    if (
+        !dungeon?.established ||
+        !bossRoom?.threat ||
+        bossRoom.threatStatus === 'cleared'
+    ) {
         /*
-         * Direct overland climax. The quest already has a regional
-         * destination selected by registerQuestDestination(). Arrival
-         * reveals the linked Boss encounter through the normal quest
-         * combat path.
+         * Historical saves may have cleared the former independent
+         * dungeon. New adventures must always have a real Boss room.
          */
+        assert(
+            !adventure,
+            'The saved regional climax is missing its Boss Chamber'
+        );
+
+        quest.msq.climaxMode = 'showdown';
         quest.instanceId = null;
         quest.usesQuestInstance = false;
         return null;
     }
 
-    if (dungeon?.established !== true) return null;
-
-    const dungeonInstance =
-        state.instances?.[`instance-z${zone}-known`] || null;
-
-    const bossRoom = Object.values(dungeonInstance?.rooms || {}).find(
-        room => room.id === 'boss_chamber'
+    assert(
+        !dungeonInstance.bossBoundQuestId ||
+        dungeonInstance.bossBoundQuestId === quest.id,
+        'Another Main Story quest already owns this Boss Chamber'
     );
 
-    /*
-     * A regional dungeon's Boss belongs to the zone's MSQ climax.
-     * The chamber may be entered only after this binding exists.
-     *
-     * If an old campaign already cleared the dungeon Boss before this
-     * ownership rule existed, leave its historical result intact and
-     * allow the existing fallback path to handle the later MSQ safely.
-     */
-    if (
-        dungeonInstance &&
-        bossRoom?.threat &&
-        bossRoom.threatStatus !== 'cleared'
-    ) {
-        bossRoom.threat.questId = quest.id;
-        bossRoom.threat.targetId = quest.targetId;
+    dungeonInstance.bossBoundQuestId = quest.id;
 
-        dungeonInstance.bossBoundQuestId = quest.id;
+    bossRoom.requiresClimaxBinding = true;
+    bossRoom.threat.questId = quest.id;
+    bossRoom.threat.targetId = quest.targetId;
 
-        quest.instanceId = dungeonInstance.id;
-        quest.usesQuestInstance = false;
-        quest.destinationId = dungeon.entranceNodeId;
+    quest.instanceId = dungeonInstance.id;
+    quest.usesQuestInstance = false;
+    quest.destinationId = dungeon.entranceNodeId;
 
-        const lead = state.leads?.[`quest-lead-${quest.id}`];
+    if (adventure) {
+        dungeonInstance.questId = quest.id;
 
-        if (lead) {
-            lead.targetId = dungeon.entranceNodeId;
+        const node =
+            zoneRecord.regionMap.nodes[dungeon.entranceNodeId];
 
-            const entranceLabel = regionNodeDisplayLabel(
-                state,
-                zoneRecord.regionMap,
-                dungeon.entranceNodeId
-            );
+        node.instanceId = dungeonInstance.id;
+        node.featureNote = mode === 'stronghold'
+            ? 'Main Story Stronghold'
+            : 'Main Story Dungeon';
 
-            lead.label = `${quest.title}: ${entranceLabel}`;
+        if (dungeonInstance.presentation?.established !== true) {
+            dungeonInstance.label = mode === 'stronghold'
+                ? `Main Story Stronghold (${zoneDisplayName(state, zone)})`
+                : `Main Story Dungeon (${zoneDisplayName(state, zone)})`;
+
+            const place = state.places?.[quest.destinationId];
+
+            if (place) {
+                place.label = dungeonInstance.label;
+                place.instanceId = dungeonInstance.id;
+                place.kind = 'instance_entrance';
+            }
         }
-
-        if (dungeon.discovered !== true) {
-            dungeon.urgency = true;
-            ensureZoneDungeon(state, zone);
-        }
+    } else if (dungeon.discovered !== true) {
+        // Historical regions retain their original clue hunt.
+        dungeon.urgency = true;
+        ensureZoneDungeon(state, zone);
     }
 
-    return quest.instanceId || null;
+    const lead = state.leads?.[`quest-lead-${quest.id}`];
+
+    if (lead) {
+        lead.targetId = quest.destinationId;
+        lead.label = `${quest.title}: ${regionNodeDisplayLabel(
+            state,
+            zoneRecord.regionMap,
+            quest.destinationId
+        )}`;
+    }
+
+    return dungeonInstance.id;
 }
 
 /*
@@ -13396,18 +14015,14 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     const revealChapter = Math.max(2, total - 1);
 
     /*
-     * The regional climax is owned by the MSQ. New regions choose
-     * deterministically between a direct overland showdown and the
-     * established regional-dungeon climax.
-     *
-     * Existing saved quests have no climaxMode and retain their saved
-     * behavior. This field is only authored when a new climax quest is
-     * created.
+     * New regional maps already own their chosen climax format.
+     * Existing maps retain their historical dungeon instead of
+     * generating an independent Showdown beside a sealed dungeon.
      */
+    const adventure = regionalAdventure(state, zone);
+
     const climaxMode = isClimax
-        ? worldHash(`${state.world.seed}:msq-climax-mode:${zone}`) % 2 === 0
-            ? 'showdown'
-            : 'dungeon'
+        ? adventure?.climaxMode || 'dungeon'
         : null;
 
     const phase = isClimax
@@ -13602,10 +14217,57 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         quest.currentGate.linkedTargetId = quest.targetId;
     }
 
-    registerQuestDestination(state, quest);
-    if (isClimax) {
-        linkClimaxToZoneDungeon(state, quest);
+    /*
+     * An offered climax reserves its destination but cannot unlock
+     * its Boss. The actual binding happens only after acceptance.
+     */
+    if (isClimax && adventure) {
+        const destinationId =
+            reservedRegionalObjectiveId(state, zone);
+
+        assert(
+            destinationId &&
+            zoneRecord.regionMap?.nodes?.[destinationId],
+            'Regional climax has no reserved map destination'
+        );
+
+        quest.destinationId = destinationId;
+        quest.usesQuestInstance = false;
+        adventure.climaxQuestId = quest.id;
     }
+
+    registerQuestDestination(state, quest);
+
+    if (isClimax && !adventure) {
+        /*
+         * Old regions retain their existing physical dungeon.
+         * Preserve the destination without granting Boss access.
+         */
+        const historicalDungeon = zoneRecord.dungeon;
+        const historicalSite =
+            state.instances?.[`instance-z${zone}-known`];
+
+        if (
+            historicalDungeon?.established &&
+            historicalSite?.rooms?.boss_chamber?.threatStatus !== 'cleared' &&
+            historicalSite?.rooms?.boss_chamber?.threat
+        ) {
+            quest.destinationId = historicalDungeon.entranceNodeId;
+            quest.instanceId = historicalSite.id;
+            quest.usesQuestInstance = false;
+
+            const lead = state.leads?.[`quest-lead-${quest.id}`];
+
+            if (lead) {
+                lead.targetId = quest.destinationId;
+            }
+        } else {
+            quest.msq.climaxMode = 'showdown';
+            quest.instanceId = null;
+            quest.usesQuestInstance = false;
+        }
+    }
+
     saveQuestToJournal(state, quest);
 
     prepareRetrievalQuestDiscovery(quest);
@@ -15607,18 +16269,69 @@ function resolveBatch(args) {
                         'Resolve the current encounter before revealing the quest threat'
                     );
 
-                    result = spawnEncounter({
+                    assert(
+                        !quest.instanceId,
+                        'Enter the linked instance to confront its threat'
+                    );
+
+                    assert(
+                        !state.currentJourney &&
+                        !state.activeInstanceId,
+                        'Resolve travel before confronting this threat'
+                    );
+
+                    const linked = spawnLinkedQuestEncounter(
                         state,
+                        quest.id
+                    );
+
+                    result = {
+                        ok: true,
+                        created: true,
+                        action: 'quest_reveal_terminal',
                         questId: quest.id,
-                        encounterType: 'quest_terminal',
-                        encounterId: `quest-terminal-${quest.id}`
-                    });
-                    result.state.encounter.status = 'spotted';
-                    result.state.encounter.questTerminal.targetId = quest.targetId;
-                    result.action = 'quest_reveal_terminal';
-                    result.questId = quest.id;
+                        encounter: clone(linked.encounter),
+                        state: linked.state
+                    };
+
                     break;
                 }
+
+                case 'outdoor_elite': {
+                    const state = clone(test.state);
+
+                    assert(
+                        test.action === 'reveal',
+                        'Unsupported outdoor Elite action'
+                    );
+
+                    const node =
+                        state.world?.zones?.[state.zone]
+                            ?.regionMap?.nodes?.[state.currentLocationId];
+
+                    assert(
+                        node?.id === test.nodeId &&
+                        node.explored === true &&
+                        node.outdoorElite?.status === 'unresolved',
+                        'There is no known unresolved outdoor Elite here'
+                    );
+
+                    const encounter = restoreOrCreateOutdoorElite(
+                        state,
+                        node
+                    );
+
+                    result = {
+                        ok: true,
+                        created: true,
+                        action: 'reveal',
+                        encounter: clone(encounter),
+                        state
+                    };
+
+                    break;
+                }
+
                 case 'debug_create_rumor': {
                     const state = clone(test.state);
                     assert(state && typeof state === 'object', 'Debug rumor requires saved state');

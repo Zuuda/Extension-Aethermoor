@@ -14455,8 +14455,18 @@ function stockNamingEntries(state, targetZone = state.zone) {
         });
     }
 
-    const knownInstance = state.instances?.[`instance-z${targetZone}-known`];
-    if (knownInstance?.presentation?.established !== true) {
+    const knownInstance =
+        state.instances?.[`instance-z${targetZone}-known`];
+
+    /*
+     * New regional climax sites receive their identity when visited.
+     * Preserve cosmetic naming for existing historical dungeons only.
+     */
+    if (
+        knownInstance &&
+        !regionalAdventure(state, targetZone) &&
+        knownInstance.presentation?.established !== true
+    ) {
         worldEntries.push({
             key: 'world:known_instance_name',
             description:

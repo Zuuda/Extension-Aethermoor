@@ -1414,7 +1414,7 @@ export function sidequestSpineGuidance(quest, state) {
 function questLabelInstructionLines(quest) {
     if (!quest?.id || quest.labelEstablished === true) return [];
     return [
-        '- **Diegetic Quest Label:** Invent a short, grounded title (3–60 chars) and a concise 1-sentence objective matching the scene. Replace ONLY [Quest Title] and [Short Objective] in the HTML card below, and register the exact same values in `<plan>` with:',
+        '- **Diegetic Quest Label:** Invent a short, grounded title (3–60 chars) and a concise 1-sentence objective of at most 120 characters matching the scene — it is a one-line instruction, never a paragraph of setup. Replace ONLY [Quest Title] and [Short Objective] in the HTML card below, and register the exact same values in `<plan>` with:',
         `<AETHERMOOR:QUEST_LABEL id="${quest.id}">{"title":"Quest Title","objective":"Short Objective"}</AETHERMOOR:QUEST_LABEL>`
     ];
 }
@@ -1827,6 +1827,117 @@ export function questDiscoveryReminderPacket(quest) {
         `* **Follow your locked <template>** for ${discovery.name} and any obstacle (if a fight breaks out, emit \`<AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack">\` or \`type="elite"\` inside \`<plan>\`). When actually recovered or exposed, emit:`,
         `<plan><AETHERMOOR:FOUND quest_item=${discovery.id}></plan>`
     ].join('\n');
+}
+
+/*
+ * Standing reference for accepted contracts. Preserve the engine's
+ * distinction between discovery, delivery, escort and linked combat.
+ * Narrated success alone does not update the saved quest journal.
+ */
+export function questJournalContextPacket(quests = []) {
+    const open = (Array.isArray(quests) ? quests : [])
+        .filter(quest => quest?.status === 'in_progress');
+
+    if (open.length === 0) return null;
+
+    const lines = [
+        'These contracts are already accepted and remain mechanically open.',
+        'Do not force them into unrelated scenes. Never narrate an objective as completed without following its reporting requirements.',
+        'All reports belong inside <plan>. Never invent completion cards or rewards.'
+    ];
+
+    for (const quest of open) {
+        const gate = quest.currentGate || {};
+        const family = quest.structureV2?.family;
+
+        lines.push(
+            '',
+            `- **${quest.title}** (${quest.id})`,
+            `  Objective: ${gate.objective || 'Objective pending.'}`
+        );
+
+        if (quest.objectiveResolution) {
+            if (
+                family === 'retrieve_item' &&
+                quest.requiresDelivery !== false
+            ) {
+                const cargo = (quest.discoveries || []).find(
+                    item => item.id === quest.turnIn?.discoveryId
+                );
+
+                lines.push(
+                    `  Secured cargo: ${cargo?.name || 'the required item'}.`,
+                    `  Recipient: ${quest.turnIn?.recipient || 'the established recipient'}.`
+                );
+
+                if (quest.deliveryReady === true) {
+                    lines.push(
+                        '  At the issuing settlement, ONLY upon actual handover to the recipient, report:',
+                        `  <AETHERMOOR:DELIVERED quest_id=${quest.id}>`
+                    );
+                } else {
+                    lines.push(
+                        '  Return to the issuing settlement through engine movement before delivering the cargo. Recovery alone is not completion.'
+                    );
+                }
+            } else if (family === 'rescue_person') {
+                lines.push(
+                    `  Escort ${quest.facts?.person || 'the missing person'} safely back to the origin settlement.`,
+                    '  The System completes this contract automatically upon confirmed arrival.'
+                );
+            } else {
+                lines.push(
+                    '  Objective already secured. Await the System result.'
+                );
+            }
+
+            continue;
+        }
+
+        if (gate.trigger === 'linked_combat') {
+            lines.push(
+                '  Defeat the linked threat through the encounter system. A narrated victory cannot complete this contract.'
+            );
+            continue;
+        }
+
+        if (gate.trigger === 'arrival' || gate.trigger === 'arrival_with_evidence') {
+            lines.push(
+                '  This objective advances through confirmed engine movement to its destination.'
+            );
+            continue;
+        }
+
+        const discovery = (quest.discoveries || []).find(
+            item => item.id === gate.requiredDiscoveryId
+        );
+
+        if (discovery && discovery.state !== 'acquired') {
+            lines.push(
+                '  The crew must reach the assigned quest destination through engine movement.',
+                '  At that destination, when the crew actually accomplishes this objective, you MUST report:',
+                `  <AETHERMOOR:FOUND quest_item=${discovery.id}>`
+            );
+
+            if (gate.decisive === true) {
+                if (family === 'retrieve_item' && quest.requiresDelivery !== false) {
+                    lines.push(
+                        `  Recovery secures quest cargo. It must subsequently be returned to ${quest.turnIn?.recipient || 'the established recipient'} before payment.`
+                    );
+                } else if (family === 'rescue_person') {
+                    lines.push(
+                        '  Finding the missing person starts the escort home; it does not immediately complete the contract.'
+                    );
+                } else {
+                    lines.push(
+                        '  This report completes the on-site objective. The System handles completion and payment.'
+                    );
+                }
+            }
+        }
+    }
+
+    return lines.join('\n');
 }
 
 export function questTerminalNarrationPacket(encounter, quest) {
@@ -2432,10 +2543,21 @@ export function onwardRoadsContextPacket(state) {
     ].join('\n');
 }
 
+/*
+ * Map labels disambiguate repeated terrain names with a numeric suffix
+ * ("Forest Hollow 4"). That suffix is map bookkeeping, not a place name:
+ * strip it before anything reaches prose, quest leads, or the status line.
+ * The saved node.label keeps its suffix so the map stays unambiguous.
+ */
+export function proseRegionLabel(label) {
+    return String(label ?? '')
+        .replace(/\s+\d+$/, '')
+        .trim();
+}
+
 export function regionNodeDisplayLabel(state, regionMap, nodeId) {
     const node = regionMap?.nodes?.[nodeId];
-    if (!node) return state.places?.[nodeId]?.label || nodeId;
-
+    if (!node) return proseRegionLabel(state.places?.[nodeId]?.label || nodeId);
     if (node.kind === 'settlement') {
         const settlement = Object.values(state.world?.settlements || {}).find(
             entry => entry.locationId === nodeId
@@ -2458,7 +2580,7 @@ export function regionNodeDisplayLabel(state, regionMap, nodeId) {
         }
     }
 
-    return state.places?.[nodeId]?.label || node.label;
+    return proseRegionLabel(state.places?.[nodeId]?.label || node.label);
 }
 
 export function equippedKitLine(state) {

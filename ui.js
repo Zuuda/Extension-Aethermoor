@@ -4140,14 +4140,23 @@ export function createAethermoorUi(api) {
             const anyMet = anyReqs.length === 0 || anyReqs.some(
                 requiredId => instance.rooms[requiredId]?.threatStatus === 'cleared'
             );
-            const isSealed = unmetAll.length > 0 || !anyMet;
-            const sealHint = unmetAll.length > 0
-                ? (entry.id === 'boss_chamber'
-                    ? `Defeat ${unmetAll.length} remaining ${unmetAll.length === 1 ? 'Elite' : 'Elites'} to unseal`
-                    : `Clear ${unmetAll.length} required ${unmetAll.length === 1 ? 'threat' : 'threats'} first`)
-                : !anyMet
-                    ? 'Clear an approach threat first'
-                    : '';
+            const isSealed = checkRoomBlocked(entry);
+
+            const requiresClimax =
+                entry.id === 'boss_chamber' &&
+                entry.requiresClimaxBinding === true &&
+                entry.threatStatus !== 'cleared' &&
+                !instance.bossBoundQuestId;
+
+            const sealHint = requiresClimax
+                ? 'Accept the regional Main Story climax first'
+                : unmetAll.length > 0
+                    ? (entry.id === 'boss_chamber'
+                        ? `Defeat ${unmetAll.length} remaining ${unmetAll.length === 1 ? 'Elite' : 'Elites'} to unseal`
+                        : `Clear ${unmetAll.length} required ${unmetAll.length === 1 ? 'threat' : 'threats'} first`)
+                    : !anyMet
+                        ? 'Clear an approach threat first'
+                        : '';
             const path = !isCurrent && !blocked ? findInstancePath(instance, room.id, entry.id) : null;
             const canMoveHere = Boolean(path);
 
@@ -4244,7 +4253,9 @@ export function createAethermoorUi(api) {
         const sealsLeft = bossRoom
             ? (bossRoom.requiresCleared || []).filter(reqId => instance.rooms[reqId]?.threatStatus !== 'cleared').length
             : 0;
-        const bossClimaxBound = Boolean(instance.bossBoundQuestId);
+        const bossClimaxBound =
+            bossRoom?.requiresClimaxBinding !== true ||
+            Boolean(instance.bossBoundQuestId);
         const sealNote = bossRoom && bossRoom.threatStatus !== 'cleared'
             ? !bossClimaxBound
                 ? ' · Boss Chamber sealed until the regional climax'

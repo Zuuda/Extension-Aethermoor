@@ -996,6 +996,14 @@ export function travelNarrationPacket(result, state = null) {
                 ? xpProgressNarrationLines(result.state?.crew, levelUps)
                 : [])
         );
+    } else if (result.event === 'outdoor_elite') {
+        lines.push(
+            result.outdoorEliteRevisit
+                ? 'The crew returned to the established territory of a previously discovered, undefeated Elite. Preserve its established identity and circumstances.'
+                : 'The crew discovered a formidable regional Elite occupying this stretch of wilderness. Ground its presence in the saved terrain, local ecology or regional circumstances.',
+            'The threat is spotted. Its presence creates no automatic quest, compulsory engagement or invented reward. The crew may confront it, avoid it or return later.'
+        );
+
     } else if (result.event === 'wild_encounter') {
         lines.push(
             'Along this stretch, the crew spotted signs of a hostile group.'
@@ -1443,27 +1451,65 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
                 '- **EARLY CHAPTER:** Ground this in the visible regional pressure and first leads. Do NOT reveal the underlying cause or Zone Boss yet.'
             ];
 
-    const dungeonRecord = state?.world?.zones?.[zone]?.dungeon;
-    const linkedToZoneDungeon = quest.instanceId === `instance-z${zone}-known`;
+    const zoneRecord = state?.world?.zones?.[zone];
+    const dungeonRecord = zoneRecord?.dungeon;
+    const adventure = zoneRecord?.regionMap?.adventure;
+    const climaxMode = quest.msq?.climaxMode ||
+        (quest.instanceId ? 'dungeon' : 'showdown');
 
-    const dungeonLines =
-        phase === 'finale' &&
-        quest.msq?.climaxMode === 'dungeon' &&
-        dungeonRecord?.established === true &&
-        linkedToZoneDungeon
-            ? [
-                '- **CLIMAX VENUE — THE ZONE DUNGEON:** The regional showdown happens inside this region\'s main dungeon, in its deepest Boss Chamber. The dungeon entrance' +
-                    (dungeonRecord.discovered === true
-                        ? ' is already discovered and pinned on the regional map — travel there and delve.'
-                        : ' is NOT yet discovered. Weave the crew\'s search for it into this chapter\'s approach; the engine seeds diegetic clue tiles in the region that point toward it.'),
-                '- The Boss Chamber remains sealed until this Main Story climax is bound to the dungeon and every required dungeon Elite is defeated. Portray the labyrinth\'s guardians as escalating threats tied to the regional crisis, dressed from the spine\'s forces and tension.'
-            ]
-            : phase === 'finale' &&
-                quest.msq?.climaxMode === 'showdown'
-                ? [
-                    '- **CLIMAX VENUE — OVERLAND SHOWDOWN:** This Main Story climax resolves through a direct linked Boss encounter at the established regional destination. Do not send the crew into a separate dungeon unless the scene already contains one. The encounter remains spotted until the crew chooses how to respond.'
-                ]
-                : [];
+    const destinationNode =
+        zoneRecord?.regionMap?.nodes?.[quest.destinationId];
+
+    const destinationTerrain =
+        REGION_TERRAINS[destinationNode?.terrainId];
+
+    const venueNames = {
+        showdown: 'Direct overland Boss showdown',
+        stronghold: 'Compact Stronghold assault',
+        dungeon: 'Regional dungeon expedition'
+    };
+
+    const dungeonLines = [];
+
+    if (phase === 'finale') {
+        if (destinationTerrain && adventure) {
+            dungeonLines.push(
+                `- **Destination terrain:** ${destinationTerrain.label}. Fit the confrontation or site entrance naturally into this environment.`
+            );
+        }
+
+        if (climaxMode === 'showdown') {
+            dungeonLines.push(
+                '- **OVERLAND SHOWDOWN:** The regional Boss will be encountered directly at the marked overland destination. Establish a convincing reason for its presence there using earlier chapters and current circumstances.',
+                '- The confrontation requires no separate dungeon or preliminary battles. Leave movement, discovery and engagement to the crew and engine.'
+            );
+
+        } else if (climaxMode === 'stronghold') {
+            dungeonLines.push(
+                '- **STRONGHOLD:** The regional threat occupies a compact hostile site. Earlier discoveries and preparations establish its location.',
+                '- The entrance is marked on the regional map. Two Elite guardians seal the approach to the Boss. Present the site naturally without exposing unexplored rooms, treasure or enemy rosters.'
+            );
+
+        } else if (adventure) {
+            dungeonLines.push(
+                '- **GREAT DUNGEON:** The preceding adventure has established the location of a substantial hostile complex. Its entrance is marked on the regional map.',
+                '- The Boss occupies the deepest chamber, protected by Elite guardians. Draw the complex and its inhabitants from the established regional circumstances.',
+                '- Do not introduce another search for the entrance or additional prerequisites. Keep unexplored rooms, treasure and enemy rosters concealed.'
+            );
+
+        } else if (dungeonRecord?.established) {
+            dungeonLines.push(
+                dungeonRecord.discovered === true
+                    ? '- The established regional dungeon is already discovered. Its deepest chamber houses the regional Boss.'
+                    : '- The historical regional dungeon still needs to be located through its established clues. Preserve its existing discovery state.',
+                '- The required Elite guardians must be defeated before the Boss Chamber opens.'
+            );
+        }
+
+        dungeonLines.push(
+            '- The Boss and its rewards belong to this Main Story climax. Never invent a second regional Boss or a separate resolution.'
+        );
+    }
 
     const deliveryLines = [
         ...(offeredInField
@@ -1491,9 +1537,11 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
     const scopeLines =
         quest.inTown === true
             ? ['- **Location Scope:** Takes place inside the settlement (no overland travel required).']
-            : quest.contractType === 'site' || quest.contractType === 'msq_climax'
-                ? ['- **Location Scope:** Multi-room hostile site marked on the regional map.']
-                : [];
+            : phase === 'finale' && climaxMode === 'showdown'
+                ? ['- **Location Scope:** Direct confrontation at the marked overland location.']
+                : quest.contractType === 'site' || quest.instanceId
+                    ? ['- **Location Scope:** Hostile multi-room site.']
+                    : [];
 
     return questOfferBodyLines({
         quest,
@@ -1519,15 +1567,12 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
             ...deliveryLines,
             ...dungeonLines,
             ...scopeLines,
-            ...(quest.msq?.climaxMode
+            ...(phase === 'finale'
                 ? [
-                    `- **Climax format:** ${
-                        quest.msq.climaxMode === 'showdown'
-                            ? 'Direct overland Boss showdown'
-                            : 'Regional dungeon Boss climax'
-                    }.`
+                    `- **Climax format:** ${venueNames[climaxMode] || 'Regional confrontation'}.`
                 ]
                 : []),
+
             `- **Chapter pitch:** ${quest.pitch}`,
             '- Do NOT mention total chapter count or meta story structure.'
         ],
@@ -2836,9 +2881,24 @@ export function instanceThemeRequestPacket(contextState, instance) {
             : []),
         `Site archetype: ${archetype.label}.`,
         `Expected threat ecology: ${archetype.ecology}`,
-        ...(instance.label && !/^(?:Known|Hidden|Regional|Contract)\b/i.test(instance.label)
+        ...(instance.label &&
+            !/^(?:Known|Hidden|Regional|Contract|Main Story)\b/i.test(instance.label)
             ? [`Established site name (keep this exact name): ${instance.label}.`]
             : []),
+
+        ...(instance.kind === 'regional_climax'
+            ? [
+                instance.climaxMode === 'stronghold'
+                    ? 'This is the compact Stronghold housing the established regional climax.'
+                    : 'This is the substantial dungeon housing the established regional climax.',
+                'Preserve the preceding Main Story fiction. The actual location may be industrial, natural, subterranean, supernatural or architectural as appropriate to the established threat.',
+                ...(zoneRecord?.spine?.bossConcept
+                    ? [`Established climactic threat: ${zoneRecord.spine.bossConcept}.`]
+                    : []),
+                'Do not invent an unrelated antagonist or a new regional crisis.'
+            ]
+            : []),
+
         instance.kind === 'hidden'
             ? `This is a rare, off-the-map hidden ${archetype.label.toLowerCase()}. ` +
                 'Choose a short locally fitting name, kind of place, and one sentence of atmosphere.'

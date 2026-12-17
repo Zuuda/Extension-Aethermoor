@@ -4244,8 +4244,13 @@ export function createAethermoorUi(api) {
         const sealsLeft = bossRoom
             ? (bossRoom.requiresCleared || []).filter(reqId => instance.rooms[reqId]?.threatStatus !== 'cleared').length
             : 0;
+        const bossClimaxBound = Boolean(instance.bossBoundQuestId);
         const sealNote = bossRoom && bossRoom.threatStatus !== 'cleared'
-            ? (sealsLeft > 0 ? ` · Elites sealing Boss: ${sealsLeft}` : ' · Boss Chamber unsealed')
+            ? !bossClimaxBound
+                ? ' · Boss Chamber sealed until the regional climax'
+                : sealsLeft > 0
+                    ? ` · Elites sealing Boss: ${sealsLeft}`
+                    : ' · Boss Chamber unsealed'
             : '';
 
         const section = makeAethermoorSection(

@@ -132,7 +132,8 @@ import {
     dungeonDiscoveryPacket,
     subplotContextPacket,
     zoneSpineAmbientPacket,
-    settlementSocialContextPacket
+    settlementSocialContextPacket,
+    questJournalContextPacket
 } from './narration.js';
 
 import { createAethermoorUi } from './ui.js';
@@ -10742,6 +10743,27 @@ function resolveQuestSeed(test) {
         quest.currentGate.linkedTargetId = quest.targetId;
     }
 
+    /*
+     * Wilderness discoveries belong to the ground where the crew
+     * encountered them. A rumor has already supplied the journey.
+     * Lock this at offer time so delayed acceptance cannot move it.
+     * Settlement proposals and MSQ chapters retain their own routing.
+     */
+    const discoveryNode =
+        state.world?.zones?.[zone]?.regionMap?.nodes?.[state.currentLocationId];
+
+    if (
+        channel === 'overland' &&
+        ['overland', 'rumor'].includes(sourceSeed.source) &&
+        discoveryNode?.kind === 'wild' &&
+        !discoveryNode.instanceId &&
+        discoveryNode.id !== reservedRegionalObjectiveId(state, zone)
+    ) {
+        quest.destinationId = discoveryNode.id;
+        quest.usesQuestInstance = isSiteContract;
+        quest.discoveredOnSite = true;
+    }
+
     registerQuestDestination(state, quest);
     saveQuestToJournal(state, quest);
     if (!state.activeQuest || !['offered', 'in_progress'].includes(state.activeQuest.status)) {
@@ -20002,6 +20024,21 @@ globalThis.aethermoorMechanicsInterceptor =
         const questJournal = contextState
             ? ensureQuestJournal(contextState)
             : null;
+
+        // Rebuild the accepted-contract reference from current saved
+        // progress every reply, independently of location-specific
+        // discovery briefings and cargo handover instructions.
+        const openQuestPacket = questJournalContextPacket(
+            questJournal?.accepted || []
+        );
+
+        if (openQuestPacket) {
+            entries.push({
+                id: 'quest-journal-context',
+                type: 'quest_journal_context',
+                packet: openQuestPacket
+            });
+        }
 
               /*
          * The journal, not activeQuest selection, determines which accepted

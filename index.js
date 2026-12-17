@@ -13871,10 +13871,14 @@ function resolveGmQuestProposal(test) {
         offered.quest.title = pending.title;
         offered.quest.labelEstablished = true;
         if (typeof pending.pitch === 'string' && pending.pitch.length >= 10) {
+            // The pitch is scene prose, not an objective. Copying it into
+            // currentGate.objective overflowed the quest window and clipped
+            // the sentence mid-word. The engine's authored objective
+            // ("Recover X from Y.") is already short and correct; the
+            // narrator dresses the pitch in prose.
             offered.quest.pitch = pending.pitch;
-            if (offered.quest.currentGate) offered.quest.currentGate.objective = pending.pitch;
-            if (offered.quest.gatesData?.[0]) offered.quest.gatesData[0].objective = pending.pitch;
         }
+
         if (pending.questKind !== 'site') {
             const decisiveDiscovery = offered.quest.discoveries?.find(
                 item => item.id === offered.quest.turnIn?.discoveryId
@@ -16095,24 +16099,32 @@ function resolveQuestLabel(test) {
         'Quest label requires a JSON object with title and/or objective'
     );
 
-    const cleanField = (val, maxLen) => {
+    const cleanField = (val, maxLen, { rejectOverlong = false } = {}) => {
         if (typeof val !== 'string') return null;
         const cleaned = val
             .replace(/[\r\n]+/g, ' ')
             .replace(/[<>]/g, '')
             .replace(/\s{2,}/g, ' ')
-            .trim()
-            .slice(0, maxLen);
-        return cleaned.length >= 3 ? cleaned : null;
+            .trim();
+        if (cleaned.length < 3) return null;
+        // Slicing an objective produces a broken sentence in the quest
+        // window. Refuse it and keep the engine's short objective instead.
+        if (rejectOverlong && cleaned.length > maxLen) return null;
+        return cleaned.slice(0, maxLen);
     };
 
     const nextTitle = cleanField(input.title, 80);
-    const nextObjective = cleanField(input.objective, 180);
+    const nextObjective = cleanField(input.objective, 120, { rejectOverlong: true });
 
-    assert(
-        nextTitle || nextObjective,
-        'Quest label requires at least a valid title or objective'
-    );
+    if (!nextTitle && !nextObjective) {
+        return {
+            ok: true,
+            created: false,
+            action: 'quest_label',
+            questId: quest.id,
+            state
+        };
+    }
 
     if (
         sameSlotSwipe &&

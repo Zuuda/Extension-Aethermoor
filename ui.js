@@ -4649,6 +4649,15 @@ export function createAethermoorUi(api) {
                 const isQuestSite = Boolean(instance && (instance.questId || instance.kind === 'quest'));
                 const isQuestInstance = openInstance && isQuestSite;
                 const isExhaustedQuestInstance = exhaustedInstance && isQuestSite;
+
+                const knownOutdoorElite =
+                    node.explored === true &&
+                    node.outdoorElite?.status === 'unresolved';
+
+                const defeatedOutdoorElite =
+                    node.explored === true &&
+                    node.outdoorElite?.status === 'cleared';
+
                 const isSettlement = node.kind === 'settlement';
                 const isBorder = node.kind === 'border';
                 const path = !isCurrent && !movementBlocked && !state.currentJourney && currentRegionNode
@@ -4660,6 +4669,7 @@ export function createAethermoorUi(api) {
                     : isQueued ? '#2a2312'
                     : isSettlement ? '#1a2b1e'
                     : isMsqNode ? '#3b1c2b'
+                    : knownOutdoorElite ? '#361a20'
                     : isQuestInstance ? '#2a2114'
                     : openInstance ? '#26173a'
                     : quest ? '#2a2114'
@@ -4667,11 +4677,11 @@ export function createAethermoorUi(api) {
                     : (exhaustedInstance || investigatedRumor) ? '#181d23'
                     : isBorder ? '#22211a'
                     : node.explored ? '#181d23' : '#101419';
-
                 const stroke = isCurrent ? '#ffffff'
                     : isQueued ? '#ffd166'
                     : isSettlement ? '#4ade80'
                     : isMsqNode ? '#f59e0b'
+                    : knownOutdoorElite ? '#f87171'
                     : isQuestInstance ? '#ffd166'
                     : openInstance ? '#c084fc'
                     : quest ? '#d99b26'
@@ -4693,6 +4703,8 @@ export function createAethermoorUi(api) {
                     !isExhaustedQuestInstance &&
                     !openInstance &&
                     !exhaustedInstance &&
+                    !knownOutdoorElite &&
+                    !defeatedOutdoorElite &&
                     !quest &&
                     !rumor
                 );
@@ -4704,6 +4716,8 @@ export function createAethermoorUi(api) {
                     : (openInstance || exhaustedInstance) ? '◆'
                     : quest ? '★'
                     : rumor ? '!'
+                    : knownOutdoorElite ? '⚔'
+                    : defeatedOutdoorElite ? '✓'
                     : isBorder ? '»'
                     : showTerrainGlyph ? terrain.glyph
                     : node.explored ? '·' : '?';
@@ -4728,7 +4742,10 @@ export function createAethermoorUi(api) {
                     'text-anchor': 'middle',
                     fill: showTerrainGlyph && !isQueued
                         ? terrain.color
-                        : stroke,
+                        : glyph === '✓' && !isQueued
+                            ? '#6e7f91'
+                            : stroke,
+
                     'font-size': showTerrainGlyph ? 12 : 10,
                     'font-family': '"Segoe UI Symbol", "Noto Sans Symbols", sans-serif',
                     'font-weight': '700'
@@ -4748,10 +4765,19 @@ export function createAethermoorUi(api) {
                     ...(quest ? [`Quest: ${quest.title}`] : []),
                     ...(rumor ? [`Rumor${rumor.status === 'investigated' ? ' (investigated)' : ''}: ${rumor.claim}`] : []),
                     ...(node.featureNote && !instance ? [`Noted: ${node.featureNote}`] : []),
+                    ...(knownOutdoorElite
+                        ? [
+                            'Known Elite remains undefeated.',
+                            'Returning here reveals its saved encounter.'
+                        ]
+                        : []),
                     canMoveHere
-                        ? (node.explored
-                            ? 'Click to travel here (fast retrace · no travel roll)'
-                            : 'Click to push into new ground (rolls travel event)')
+                        ? knownOutdoorElite
+                            ? 'Click to return and confront this Elite'
+                            : (node.explored
+                                ? 'Click to travel here (fast retrace · no travel roll)'
+                                : 'Click to explore this location')
+
                         : !isCurrent && !movementBlocked && currentRegionNode
                             ? 'Explore an adjacent stretch first to reach this area'
                             : ''
@@ -4854,7 +4880,9 @@ export function createAethermoorUi(api) {
                     },
                     text:
                         '● You · ⌂ Town · ◆ Delve · ✦ Contract Site · ' +
-                        '❖ Main Story · ★ Quest · ! Rumor · » Border'
+                        '❖ Main Story · ★ Quest · ! Rumor · » Border\n' +
+                        '⚔ Outdoor Elite · ✓ Elite defeated'
+
                 }),
                 el('div', {
                     className: 'aethermoor-vendor-detail',
@@ -4884,8 +4912,47 @@ export function createAethermoorUi(api) {
                 signBanner.appendChild(invBtn);
                 mapSection.appendChild(signBanner);
             }
-
             const quickActions = el('div', { className: 'aethermoor-action-row' });
+
+            if (
+                currentRegionNode?.outdoorElite?.status === 'unresolved' &&
+                !movementBlocked &&
+                !state.currentJourney &&
+                !state.activeInstanceId
+            ) {
+                const confrontElite = makeAethermoorAction(
+                    '⚔ Confront Outdoor Elite',
+                    'combat',
+                    async () => {
+                        confrontElite.disabled = true;
+
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                {
+                                    name: 'reveal_saved_outdoor_elite',
+                                    kind: 'outdoor_elite',
+                                    action: 'reveal',
+                                    nodeId: currentRegionNode.id
+                                },
+                                'Outdoor Elite spotted.'
+                            );
+                        } finally {
+                            confrontElite.disabled = false;
+                        }
+                    }
+                );
+
+                confrontElite.style.borderColor = '#f87171';
+                confrontElite.style.color = '#f87171';
+
+                confrontElite.title =
+                    'Confront the previously discovered Elite at this location.';
+
+                quickActions.appendChild(confrontElite);
+            }
+
             const hereInstance =
                 (currentRegionNode?.instanceId && state.instances?.[currentRegionNode.instanceId]) ||
                 Object.values(state.instances || {}).find(

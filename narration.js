@@ -2191,9 +2191,12 @@ export function questActionNarrationPacket(result, questAction) {
 
         return [
             `System contract completed: ${quest.title}.`,
-            quest.structureV2?.family === 'rescue_person'
-                ? `${quest.facts.person} reached the origin settlement safely.`
-                : 'The final field objective was validated.',
+            quest.manuallySolved === true
+                ? 'The player confirmed that this contract is resolved. Present the System rewards as a reconciliation of established events. Do not replay the objective, invent a handover, introduce another obstacle or move the crew. Continue naturally from the current fiction.'
+                : quest.structureV2?.family === 'rescue_person'
+                    ? `${quest.facts.person} reached the origin settlement safely.`
+                    : 'The final field objective was validated.',
+
             'Display this exact System completion HTML card verbatim (visible to Q’tik and Tansy but not ordinary NPCs):',
             contractCompleteCardHtml({
                 title: quest.title,

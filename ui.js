@@ -1452,6 +1452,28 @@ export function createAethermoorUi(api) {
             const hasPendingCompletion = Boolean(pendingCompletionEntry);
             const primaryRow = el('div', { className: 'aethermoor-action-row' });
 
+            if (quest.discoveredOnSite && !quest.objectiveResolution) {
+                const here =
+                    !state.currentJourney &&
+                    state.currentLocationId === quest.destinationId;
+                const map = state.world?.zones?.[quest.seed?.zone]?.regionMap;
+                const location = regionNodeDisplayLabel(
+                    state, map, quest.destinationId
+                );
+
+                body.appendChild(el('div', {
+                    className: 'aethermoor-ui-text',
+                    style: { color: here ? '#4ade80' : '#ffd166' },
+                    text: here
+                        ? quest.instanceId
+                            ? state.activeInstanceId === quest.instanceId
+                                ? 'Quest site: Inside the objective site.'
+                                : 'Quest site entrance: Here.'
+                            : 'Quest objective: Here.'
+                        : `Return to the discovery site: ${location}.`
+                }));
+            }
+
             if (hasPendingCompletion) {
                 body.appendChild(el('div', {
                     className: 'aethermoor-ui-text',
@@ -1703,10 +1725,83 @@ export function createAethermoorUi(api) {
                 body.appendChild(primaryRow);
             }
 
-            const dangerRow = el('div', { className: 'aethermoor-action-row aethermoor-action-row-danger' });
-            addQuestAction(dangerRow, quest, 'Fail Quest', 'fail');
+            const dangerRow = el('div', {
+                className: 'aethermoor-action-row aethermoor-action-row-danger'
+            });
+
             addQuestAction(dangerRow, quest, 'Cancel Quest', 'cancel');
-            body.appendChild(dangerRow);
+            addQuestAction(dangerRow, quest, 'Fail Quest', 'fail');
+
+            const canManuallySolve =
+                !isMsq &&
+                !quest.instanceId &&
+                quest.contractType !== 'site' &&
+                quest.gates === 1 &&
+                quest.currentGate?.trigger === 'discovery' &&
+                ['retrieve_item', 'rescue_person'].includes(quest.structureV2?.family);
+
+            if (canManuallySolve) {
+                const solve = makeAethermoorAction(
+                    'Solve Quest',
+                    'quest',
+                    async () => {
+                        const confirmed = window.confirm(
+                            `Manually complete "${quest.title}"?\n\n` +
+                            'Use this only when the contract has already been resolved in fiction.\n\n' +
+                            'This bypasses remaining discovery, delivery or escort requirements.\n\n' +
+                            `Rewards: ${quest.payout.xp} XP, ` +
+                            `${quest.payout.silver} silver, ` +
+                            `${quest.payout.repSteps} reputation step(s).\n\n` +
+                            'This cannot be undone.'
+                        );
+                        if (!confirmed) return;
+
+                        solve.disabled = true;
+                        try {
+                            await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                {
+                                    name: 'manual_solve_quest',
+                                    kind: 'quest',
+                                    action: 'complete',
+                                    questId: quest.id,
+                                    manualSolve: true
+                                },
+                                `Completed: ${quest.title}. Rewards applied.`
+                            );
+                        } finally {
+                            solve.disabled = false;
+                        }
+                    }
+                );
+
+                solve.style.color = '#4ade80';
+                solve.style.borderColor = '#35754a';
+                solve.disabled = Boolean(
+                    state.currentJourney ||
+                    state.activeInstanceId ||
+                    hasLiveEncounter ||
+                    quest.seed?.zone !== state.zone
+                );
+                solve.title = solve.disabled
+                    ? 'Available in a free scene in the quest region.'
+                    : 'Manual completion override for a contract already resolved in fiction.';
+
+                dangerRow.appendChild(solve);
+            }
+
+            body.appendChild(el('details', {
+                className: 'aethermoor-knowledge-group',
+                open: false
+            },
+                el('summary', {
+                    text: 'Quest Management',
+                    style: { color: '#9caab8', fontSize: '11px' }
+                }),
+                dangerRow
+            ));
+
             container.appendChild(drawer);
         }
         function renderOfferedQuest(quest) {

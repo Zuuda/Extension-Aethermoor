@@ -9748,8 +9748,12 @@ function registerQuestDestination(state, quest) {
 
     const wantsSiteInstance =
         quest.contractType === 'site' ||
-        (quest.isMsq === true && ['defeat_elite', 'rescue_person'].includes(quest.structureV2?.family) &&
-            quest.gatesData?.some(g => g.trigger === 'linked_combat'));
+        (
+            quest.isMsq === true &&
+            quest.msq?.isClimax !== true &&
+            ['defeat_elite', 'rescue_person'].includes(quest.structureV2?.family) &&
+            quest.gatesData?.some(g => g.trigger === 'linked_combat')
+        );
 
     const chosenNode = pickQuestTargetNode(state, zone, { needsInstanceSlot: wantsSiteInstance }) ||
         (wantsSiteInstance ? pickQuestTargetNode(state, zone, { needsInstanceSlot: false }) : null);
@@ -13078,6 +13082,18 @@ function linkClimaxToZoneDungeon(state, quest) {
     const zoneRecord = state.world?.zones?.[zone];
     const dungeon = zoneRecord?.dungeon;
 
+    if (quest.msq?.climaxMode === 'showdown') {
+        /*
+         * Direct overland climax. The quest already has a regional
+         * destination selected by registerQuestDestination(). Arrival
+         * reveals the linked Boss encounter through the normal quest
+         * combat path.
+         */
+        quest.instanceId = null;
+        quest.usesQuestInstance = false;
+        return null;
+    }
+
     if (dungeon?.established !== true) return null;
 
     const dungeonInstance =
@@ -13378,6 +13394,22 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
     const total = Number(msq.totalChapters || spine.chapterCount || 3);
     const isClimax = nextChapter >= total;
     const revealChapter = Math.max(2, total - 1);
+
+    /*
+     * The regional climax is owned by the MSQ. New regions choose
+     * deterministically between a direct overland showdown and the
+     * established regional-dungeon climax.
+     *
+     * Existing saved quests have no climaxMode and retain their saved
+     * behavior. This field is only authored when a new climax quest is
+     * created.
+     */
+    const climaxMode = isClimax
+        ? worldHash(`${state.world.seed}:msq-climax-mode:${zone}`) % 2 === 0
+            ? 'showdown'
+            : 'dungeon'
+        : null;
+
     const phase = isClimax
         ? 'finale'
         : nextChapter >= revealChapter
@@ -13511,7 +13543,8 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
             isClimax,
             phase,
             offeredAtSettlement: atSettlement,
-            offerNarrated: false
+            offerNarrated: false,
+            ...(climaxMode ? { climaxMode } : {})
         },
         archetype: {
             id: archetype.id,

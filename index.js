@@ -11902,11 +11902,58 @@ function resolveQuestAction(test) {
     }
 
     // action === 'complete'
-    assert(test.objectiveCompleted === true, 'Quest completion requires objectiveCompleted: true');
+    const manualSolve = test.manualSolve === true;
+
+    /*
+     * Explicit player recovery for fiction/mechanics desynchronization.
+     * Never manufacture a combat victory, regional climax or site clear.
+     * Use the ordinary completion transaction for all actual rewards.
+     */
+    if (manualSolve) {
+        assert(
+            quest.isMsq !== true &&
+            !quest.instanceId &&
+            quest.contractType !== 'site' &&
+            quest.gates === 1 &&
+            quest.currentGate?.trigger === 'discovery' &&
+            ['retrieve_item', 'rescue_person'].includes(quest.structureV2?.family),
+            'Solve Quest is restricted to single-objective non-combat sidequests'
+        );
+        assert(
+            !state.currentJourney &&
+            !state.activeInstanceId &&
+            !hasLiveEncounter(state) &&
+            quest.seed?.zone === state.zone,
+            'Resolve travel or combat and return to the quest region first'
+        );
+
+        const discovery = quest.discoveries?.find(
+            item => item.id === quest.currentGate.requiredDiscoveryId
+        );
+        assert(discovery, 'The quest has no recorded objective');
+
+        discovery.state = 'acquired';
+        quest.objectiveResolution ||= {
+            route: 'other',
+            evidence: 'Player confirmed the objective was resolved in fiction.'
+        };
+        quest.completedGates ||= [];
+        if (!quest.completedGates.some(gate => gate.step === quest.currentGate.step)) {
+            quest.completedGates.push({
+                ...quest.currentGate,
+                completionEvidence: 'Player confirmed resolution in fiction.'
+            });
+        }
+        quest.manuallySolved = true;
+    }
+
+    assert(manualSolve || test.objectiveCompleted === true, 'Quest completion requires objectiveCompleted: true');
     assert(
-        typeof test.completionEvidence === 'string' && test.completionEvidence.trim().length > 0,
+        manualSolve ||
+        (typeof test.completionEvidence === 'string' && test.completionEvidence.trim().length > 0),
         'Quest completion requires completionEvidence'
     );
+
     assert(state.encounter?.status !== 'active', 'Cannot complete a quest during an active encounter');
     assert(
         quest.objectiveResolution && typeof quest.objectiveResolution.evidence === 'string',
@@ -11915,6 +11962,7 @@ function resolveQuestAction(test) {
     assert(quest.currentGate.step === quest.gates, 'Quest cannot complete before its final gate');
     if (quest.structureV2?.family === 'retrieve_item' && quest.requiresDelivery !== false) {
         assert(
+            manualSolve ||
             test.fromPendingFlush === true ||
             (quest.deliveryReady === true && state.currentLocationId === quest.turnIn?.locationId && !state.currentJourney),
             'Return to the locked recipient with the quest cargo before completion'
@@ -11934,7 +11982,7 @@ function resolveQuestAction(test) {
         quest.deliveryReady = false;
     }
 
-    if (quest.structureV2?.family === 'rescue_person') {
+    if (quest.structureV2?.family === 'rescue_person' && !manualSolve) {
         assert(
             state.currentLocationId === quest.originLocationId && !state.currentJourney,
             'Bring the missing person to the origin settlement safely'
@@ -11942,7 +11990,10 @@ function resolveQuestAction(test) {
     }
 
     quest.status = 'complete';
-    quest.completionEvidence = test.completionEvidence.trim();
+    quest.completionEvidence = manualSolve
+        ? 'Player confirmed the contract was already resolved in fiction.'
+        : test.completionEvidence.trim();
+
     saveQuestToJournal(state, quest);
     finalizeQuestClosure(true);
 

@@ -4246,9 +4246,11 @@ function gearItemSummary(item) {
                 const allocationText = gearAllocationText(item);
                 const itemKind = isKeystone
                     ? '★ KEYSTONE TRINKET'
-                    : item.classRestricted === true
-                        ? 'OFF-CLASS'
-                        : 'ORDINARY GEAR';
+                    : item.tome?.skill
+                        ? `${item.tome.category.toUpperCase()} · ${item.tome.proficiency.toUpperCase()}`
+                        : item.classRestricted === true
+                            ? 'OFF-CLASS'
+                            : 'ORDINARY GEAR';
 
                 const aetherNetEligible =
 
@@ -4846,7 +4848,9 @@ function gearItemSummary(item) {
         const itemMetaText = item => [
             gearSlotLabel(item),
             `Pawn ${item.sellValue ?? ((item.rawStat || 0) * 2)}s`,
-            item.slot === 'skill_tome' ? 'Skill Tome (S=10)' : null
+            item.tome?.skill
+                ? `${item.tome.category} · ${item.tome.proficiency} · Market S10`
+                : item.slot === 'skill_tome' ? 'Skill Tome (S=10)' : null
         ].filter(Boolean).join(' · ');
 
         const activeSection = makeAethermoorSection(

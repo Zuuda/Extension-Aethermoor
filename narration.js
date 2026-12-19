@@ -1256,7 +1256,14 @@ export function discoveryNarrationPacket(encounter, state = null) {
     const foes = encounter.foes.map((foe, index) => {
         const label = labels.get(foe.id) || narrativeFoeLabel(foe, index);
         const cue = NARRATIVE_ROLE_CUES[foe.role];
-        return cue ? `${label} (${cue})` : label;
+        const passive = COMBAT_AFFLICTIONS[foe.passive];
+
+        return [
+            `${label}: Lv ${foe.level}, ${foe.hp}/${foe.maxHp} HP`,
+            cue || null,
+            passive ? `Passive: ${passive.name}. ${passive.description}` : null
+        ].filter(Boolean).join(' | ');
+
     });
     const regionLabel = state
         ? zoneDisplayName(state, encounter.zone)
@@ -1272,8 +1279,10 @@ export function discoveryNarrationPacket(encounter, state = null) {
         `Spotted (NOT engaged) in ${regionLabel} — ${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
         'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a construct pack’s Mender can be a repair drone; a warped pack’s Skirmisher can be a fast flanker). Keep the opponent count consistent.',
         ecologyLine,
+        'Give each opponent a distinct, recognizable fictional identity. Use its appearance, species or established description in prose, not labels such as Bruiser, Skirmisher or Mender. The crew can inspect enemy levels, health and passive properties through the System; do not claim an affliction has already been applied.',
         ...(encounter.type === 'normal_pack' &&
-            encounter.packTactic?.id !== 'none'
+            encounter.packTactic?.id &&
+            encounter.packTactic.id !== 'none'
             ? [
                 `Pack tactic: ${encounter.packTactic.label}.`,
                 encounter.packTactic.description
@@ -2226,6 +2235,226 @@ export function avoidEncounterNarrationPacket(encounter) {
     ].join('\n');
 }
 
+export const COMBAT_AFFLICTIONS = {
+    armor_sunder: {
+        name: 'Armor Sunder',
+        effect: 'DEF',
+        description: 'Progressively compromises Q’tik’s frontline defenses.'
+    },
+    grave_chill: {
+        name: 'Grave Rot',
+        effect: 'Regen',
+        description: 'Necrotic corruption suppresses Q’tik’s natural regeneration. Negative regeneration causes internal decay.'
+    },
+    withering_lethargy: {
+        name: 'Withering Lethargy',
+        effect: 'ATK',
+        description: 'Weakens the crew’s offensive strength.'
+    },
+    serrated_bleed: {
+        name: 'Serrated Bleed',
+        effect: 'Bleed',
+        description: 'Aggravates damage from successful frontline attacks.'
+    },
+    hex: {
+        name: 'Hex',
+        effect: 'ATK and DEF',
+        description: 'A weakening curse reducing both crew attack and frontline defense.'
+    }
+};
+
+export const COMBAT_DAMAGE_NAMES = {
+    attack: 'Combined attack',
+    overrun: 'Overrun',
+    keen_edge: 'Executioner’s Fang',
+    thorns_ward: 'Thorns Ward',
+    shadow_mender: 'Shadow-Mender drain'
+};
+
+export const COMBAT_VITALITY_NAMES = {
+    enemy_response: 'Enemy attacks',
+    spiked_carapace: 'Spiked Carapace',
+    grave_chill: 'Grave Rot (necrotic decay)',
+    regeneration: 'Natural regeneration',
+    potion: 'Healing potion',
+    shadow_mender: 'Shadow-Mender',
+    umbral_ward: 'Umbral Ward',
+    shadow_warder: 'Shadow-Warder sacrifice',
+    bodyguard_cleave: 'Bodyguard against Sweeping Cleave'
+};
+
+function combatAfflictionGlossary(turns) {
+    const observed = new Set();
+
+    for (const turn of turns || []) {
+        for (const event of turn.afflictionEvents || []) {
+            if (COMBAT_AFFLICTIONS[event.type]) observed.add(event.type);
+        }
+        for (const event of turn.vitalityEvents || []) {
+            if (event.source === 'grave_chill') observed.add('grave_chill');
+        }
+    }
+
+    if (!observed.size) return [];
+
+    return [
+        'Observed afflictions:',
+        ...[...observed].map(type => {
+            const def = COMBAT_AFFLICTIONS[type];
+            return `- ${def.name}: ${def.description}`;
+        })
+    ];
+}
+
+function combatTurnFacts(turn, labels) {
+    if (!turn) return [];
+
+    const lines = [];
+    const name = id => labels.get(id) || 'an opponent';
+    const owner = id => id === 'qtik' ? 'Q’tik' : 'Tansy’s Veil';
+    const damage = turn.damageEvents || [];
+    const vitality = turn.vitalityEvents || [];
+    const defenses = turn.defenseEvents || [];
+    const statuses = turn.afflictionEvents || [];
+
+    // Group actual damage by source and recipient, preserving
+    // separate spillover and killing blows.
+    const attacks = new Map();
+
+    for (const event of damage) {
+        const key = JSON.stringify([
+            event.source, event.target, event.spillover
+        ]);
+        const entry = attacks.get(key) || {
+            source: event.source,
+            target: event.target,
+            spillover: event.spillover,
+            amount: 0,
+            defeated: false
+        };
+        entry.amount += event.amount;
+        entry.defeated ||= event.defeated;
+        attacks.set(key, entry);
+    }
+
+    if (attacks.size) {
+        const parts = [...attacks.values()].map(entry => {
+            const source = COMBAT_DAMAGE_NAMES[entry.source] || 'Attack';
+            return `${source}${entry.spillover ? ' spillover' : ''}: ` +
+                `${entry.amount} to ${name(entry.target)}` +
+                (entry.defeated ? ' (killing blow)' : '');
+        });
+        lines.push(`Damage dealt: ${parts.join('; ')}.`);
+    }
+
+    const totals = new Map();
+    for (const event of vitality) {
+        const key = `${event.owner}:${event.kind}:${event.source}`;
+        const entry = totals.get(key) || {
+            owner: event.owner,
+            kind: event.kind,
+            source: event.source,
+            amount: 0
+        };
+        entry.amount += event.amount;
+        totals.set(key, entry);
+    }
+
+    if (totals.size) {
+        const parts = [...totals.values()].map(entry => {
+            const source = COMBAT_VITALITY_NAMES[entry.source] || entry.source;
+            const amount = entry.kind === 'prevention'
+                ? `${entry.amount} prevented`
+                : `${entry.kind === 'healing' ? '+' : '−'}${entry.amount} HP`;
+            return `${owner(entry.owner)} ${amount} (${source})`;
+        });
+        lines.push(`Damage and recovery: ${parts.join('; ')}.`);
+    }
+
+    if (defenses.length) {
+        const parts = defenses.map(event =>
+            event.remaining === 0
+                ? `Q’tik fully intercepted ${name(event.attacker)}’s shot (${event.redirected} redirected)`
+                : `Q’tik split ${name(event.attacker)}’s shot (${event.redirected} redirected, ${event.remaining} toward Tansy)`
+        );
+        lines.push(`Bodyguard: ${parts.join('; ')}. Redirection is already included in damage totals.`);
+    }
+
+    const changes = [];
+    const applied = new Map();
+    const blocked = new Set();
+
+    for (const event of statuses) {
+        if (event.action === 'immunity') {
+            changes.push(`Cleansing Tonic removed ${event.stacksRemoved} stacks and granted immunity for this turn`);
+            continue;
+        }
+        const def = COMBAT_AFFLICTIONS[event.type];
+        if (!def) continue;
+
+        if (event.action === 'blocked') {
+            blocked.add(def.name);
+        } else if (event.action === 'applied') {
+            const key = `${event.source}:${event.type}`;
+            const entry = applied.get(key) || { ...event };
+            entry.after = event.after;
+            entry.penalty = event.penalty;
+            applied.set(key, entry);
+        } else if (event.action === 'mender') {
+            changes.push(`Shadow-Mender cleansed one ${def.name} stack`);
+        } else if (event.action === 'tonic') {
+            changes.push(`${def.name} cleared by tonic`);
+        }
+    }
+
+    for (const event of applied.values()) {
+        const def = COMBAT_AFFLICTIONS[event.type];
+        const sign = event.type === 'serrated_bleed' ? '+' : '−';
+        changes.push(
+            `${name(event.source)} applied ${def.name} ` +
+            `(${event.before} → ${event.after} stacks, ${sign}${event.penalty} ${def.effect} at application)`
+        );
+    }
+
+    if (blocked.size) {
+        changes.push(`Immunity blocked ${[...blocked].join(', ')}`);
+    }
+    if (changes.length) lines.push(`Afflictions: ${changes.join('; ')}.`);
+
+    const penalties = turn.afflictionTotals;
+    if (penalties) {
+        const active = [
+            penalties.attackLoss ? `−${penalties.attackLoss} ATK` : null,
+            penalties.defenseLoss ? `−${penalties.defenseLoss} DEF` : null,
+            penalties.bleedBonus ? `+${penalties.bleedBonus} incoming frontline damage` : null,
+            penalties.regenLoss
+                ? penalties.effectiveRegen < 0
+                    ? `${-penalties.effectiveRegen} necrotic damage per regeneration tick`
+                    : `regeneration reduced to ${penalties.effectiveRegen} HP per tick`
+                : null
+        ].filter(Boolean);
+        if (active.length) lines.push(`Remaining penalties: ${active.join('; ')}.`);
+    }
+
+    const survivors = (turn.foeCondition || []).filter(foe => foe.hp > 0);
+    if (survivors.length) {
+        lines.push('Surviving enemies: ' + survivors.map(foe =>
+            `${name(foe.id)} ${foe.hp}/${foe.maxHp} HP`
+        ).join('; ') + '.');
+    }
+
+    const crew = turn.crewCondition;
+    if (crew) {
+        lines.push(
+            `End of turn: Q’tik ${crew.qtikHp}/${crew.qtikMaxHp} HP; ` +
+            `Tansy ${crew.tansyHp}/${crew.tansyMaxHp} Veil; ` +
+            `${crew.weasels} loose Shadow-Weasels.`
+        );
+    }
+
+    return lines;
+}
+
 function combatRecipientText(turn, labels) {
     const record = turn?.recipients;
     if (!record || turn.actions?.flee) return '';
@@ -2258,9 +2487,23 @@ function combatRecipientText(turn, labels) {
 }
 
 export function combatNarrationPacket(result, actions) {
-    if (actions?.flee === true) {
+    if (actions?.flee === true && !result.rewards?.applied) {
+        const failedTurn = result.flee?.success === false
+            ? result.state?.encounter?.narrativeTurns?.at(-1)
+            : null;
+        const fleeLabels = narrativeFoeLabels(
+            result.state?.encounter?.foes || []
+        );
+
         return [
-            'COMBAT ESCAPE RESULT — narrate naturally.',
+            'COMBAT ESCAPE RESULT: narrate naturally.',
+            ...(failedTurn
+                ? [
+                    ...combatAfflictionGlossary([failedTurn]),
+                    ...combatTurnFacts(failedTurn, fleeLabels)
+                ]
+                : []),
+
             result.flee?.success
                 ? (result.death
                     ? 'The surviving crew member escaped.'
@@ -2348,6 +2591,14 @@ export function combatNarrationPacket(result, actions) {
 
     const recipients = combatRecipientText(narrativeTurn, foeNames);
     if (recipients) lines.push(`- **Resolution:** ${recipients}`);
+
+    if (narrativeTurn) {
+        lines.push(
+            ...combatAfflictionGlossary([narrativeTurn]),
+            ...combatTurnFacts(narrativeTurn, foeNames),
+            'Use these numbers to judge severity and describe actual consequences. System health bars, damage feedback and affliction descriptions are visible to the crew. Mention meaningful figures selectively; do not recite the ledger. The numerical records take precedence over abbreviated turn prose. Use established creature identities in prose, never mechanical role labels as names.'
+        );
+    }
 
     if (narrativeTurn?.summary) {
         lines.push(`- **Turn beat:** ${narrativeTurn.summary}`);
@@ -2461,7 +2712,10 @@ function summarizeLegacyTurn(turn) {
 export function combatRecapParts(receipt, state = null) {
     const unlocked = receipt?.unlockedAchievements || [];
     const foeNames = narrativeFoeLabels(receipt?.foeRoster || []);
-    const rosterLabels = [...foeNames.values()];
+    const rosterLabels = (receipt?.foeRoster || []).map(foe => {
+        const name = foeNames.get(foe.id) || 'Opponent';
+        return `${name} (Lv ${foe.level}${foe.maxHp ? `, ${foe.maxHp} MaxHP` : ''})`;
+    });
 
     const battleLines = [
         'Dramatize this completed fight beat-by-beat from the crew’s decision to engage—choreograph Q’tik’s and Tansy’s real skills, teamwork, and kit in motion rather than skipping straight to the enemy’s collapse.',
@@ -2470,6 +2724,12 @@ export function combatRecapParts(receipt, state = null) {
             ? [`- **Foes:** ${rosterLabels.join(', ')}.`]
             : [])
     ];
+    battleLines.push(
+        '- Use the established fictional identities and appearances of these opponents. Mechanical role labels are private references, not their names.',
+        '- The crew can see System health bars, damage feedback and inspectable afflictions. Use meaningful figures selectively to convey impact, danger and recovery. Do not reproduce a spreadsheet or narrate dice rolls.',
+        '- Numerical records are authoritative. Damage contributions are already included in the outcome; do not turn them into additional attacks. End-of-turn conditions precede victory rewards and respawns.',
+        ...combatAfflictionGlossary(receipt.narrativeTurns)
+    );
 
     for (const turn of receipt.narrativeTurns || []) {
         const beat = turn.summary || summarizeLegacyTurn(turn);
@@ -2483,6 +2743,10 @@ export function combatRecapParts(receipt, state = null) {
                 `  ${beat}`
             );
         }
+
+        battleLines.push(
+            ...combatTurnFacts(turn, foeNames).map(line => `  ${line}`)
+        );
     }
 
     if (receipt.death) {

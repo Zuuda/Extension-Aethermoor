@@ -12656,7 +12656,8 @@ function resolveVendorAction(test) {
         headgear: 'Headgear', boots: 'Boots', neck: 'Necklace',
         ring1: 'Ring 1', ring2: 'Ring 2', amulet: 'Amulet', wristCuffs: 'Wrist Cuffs'
     };
-const variantTitle = variant => (
+    const variantTitle = () => null;
+
     if (test.action === 'stock') {
         const state = test.state || {};
         const gear = state.crew?.gear || {};
@@ -12760,12 +12761,13 @@ const variantTitle = variant => (
         .join(' ');
 
     const qualityRoll = 2;
-    const allocation = gearAllocation(
-        test.owner,
-        test.slot,
-        stat,
-        qualityRoll
-    );
+    const isKeystoneSlot =
+        (owner === 'tansy' && slot === 'neck') ||
+        (owner === 'qtik' && slot === 'amulet');
+
+    const allocation = isKeystoneSlot
+        ? legacyGearBonus(owner, slot, { stat, variant })
+        : gearAllocation(owner, slot, stat, qualityRoll);
 
     const item = {
         name: cosmeticStockName(

@@ -5123,8 +5123,10 @@ function resolveTurn({ state, actions, rolls }) {
     const summonDamageMultiplier = actions.tansy === 'vitals' ? 2 : 1;
 
     function activeDamageShadowAttack(shadows) {
-        if (actions.tansy === 'recall') return shadows.archerAttack;
-        return (shadows.attack - shadows.archerAttack) + shadows.archerAttack * summonDamageMultiplier;
+        // Recall withdraws loose melee summons only.
+        // Fused Shadows retain their ordinary contributions.
+        return (shadows.attack - shadows.archerAttack) +
+            shadows.archerAttack * summonDamageMultiplier;
     }
 
     function looseWeaselAttack() {
@@ -5596,14 +5598,31 @@ function resolveTurn({ state, actions, rolls }) {
             }
         }
 
-        // Spiked Carapace reflects Q'tik's personal damage only (never summons).
-        const hitCarapaceFoe = activeTelegraphs.some(
-            entry =>
-                entry.effect?.reflectsQtikDamage === true &&
-                hits.some(hit => hit.id === entry.foe.id && hit.damage > 0)
+        /*
+         * Q'tik participates in the direct strike against its resolved
+         * primary target. Independent Keystone hits and transferred
+         * overkill are not additional physical contacts by Q'tik.
+         * Loose melee summons can separately touch Carapace through AoE.
+         */
+        const carapaceContacts = activeTelegraphs.filter(entry =>
+            entry.effect?.reflectsQtikDamage === true &&
+            hits.some(hit =>
+                hit.id === entry.foe.id &&
+                hit.damage > 0 &&
+                !hit.spillover &&
+                ['attack', 'overrun'].includes(hit.damageSource)
+            )
         );
-        if (hitCarapaceFoe) {
-            const reflected = Math.min(c.qtik.hp, qtikPersonalDamage);
+
+        if (carapaceContacts.length > 0) {
+            const qtikContact = carapaceContacts.some(
+                entry => entry.foe.id === target.id
+            );
+
+            const reflected = qtikContact
+                ? Math.min(c.qtik.hp, qtikPersonalDamage)
+                : 0;
+
             if (reflected > 0) {
                 const beforeReflection = c.qtik.hp;
                 c.qtik.hp -= reflected;
@@ -5611,7 +5630,13 @@ function resolveTurn({ state, actions, rolls }) {
                 encounter.crewTookDamage = true;
                 effects.push(`Spiked Carapace reflected ${reflected} pure damage to Q'tik`);
             }
-            if (c.weasels.active > 0 && actions.tansy !== 'recall') destroyWeasel(effects, 'Spiked Carapace');
+            if (
+                !tansyDownAtStart &&
+                c.weasels.active > 0 &&
+                actions.tansy !== 'recall'
+            ) {
+                destroyWeasel(effects, 'Spiked Carapace');
+            }
         }
 
         if (live(s).length === 0) {

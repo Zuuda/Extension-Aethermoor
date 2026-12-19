@@ -6210,6 +6210,7 @@ function resolveTurn({ state, actions, rolls }) {
             foeRoster: encounter.foes.map(foe => ({
                 id: foe.id,
                 role: foe.role,
+                identity: foe.identity || null,
                 level: foe.level,
                 maxHp: foe.maxHp
             })),
@@ -7387,6 +7388,98 @@ function resolveArrivedRumors(stateInput) {
  * saved instance. The engine supplies the ID and owns its topology,
  * encounters, clearance, and rewards. A theme cannot rewrite those facts.
  */
+function resolveFoeNames(test) {
+    const state = clone(test.state);
+    const encounter = state.encounter;
+    const unchanged = () => ({
+        ok: true, created: false, action: 'foe_names', state
+    });
+
+    // A delayed naming reply must never rename another encounter.
+    if (
+        !encounter ||
+        encounter.id !== test.encounterId ||
+        encounter.status !== 'spotted' ||
+        encounter.turn !== 0 ||
+        !test.names ||
+        typeof test.names !== 'object' ||
+        Array.isArray(test.names)
+    ) return unchanged();
+
+    const sameSlot = foe =>
+        Number.isInteger(test.replySlot) &&
+        foe.identitySlot === test.replySlot;
+
+    const used = new Set(
+        encounter.foes
+            .filter(foe => foe.identity && !sameSlot(foe))
+            .map(foe => foe.identity.toLowerCase())
+    );
+
+    const forbidden = /^(?:brute|bruiser|archer|skirmisher|mender|hexer|buffer|protector|elite|boss|opponent|short descriptive identity)(?:\s+\d+)?$/i;
+    let changed = false;
+
+    encounter.foes.forEach((foe, index) => {
+        if (foe.identity && !sameSlot(foe)) return;
+
+        const raw = test.names[String(index + 1)];
+        if (typeof raw !== 'string') return;
+
+        const name = raw.trim().replace(/\s+/g, ' ');
+        if (
+            name.length < 3 || name.length > 60 ||
+            /[<>\r\n]/.test(raw) ||
+            forbidden.test(name) ||
+            used.has(name.toLowerCase())
+        ) return;
+
+        used.add(name.toLowerCase());
+        if (foe.identity === name) return;
+
+        foe.identity = name;
+        if (Number.isInteger(test.replySlot)) {
+            foe.identitySlot = test.replySlot;
+        }
+        changed = true;
+    });
+
+    if (!changed) return unchanged();
+
+    // Copy presentation fields only. Never replace a retry blueprint
+    // with a potentially modified live combat encounter.
+    function synchronize(blueprint) {
+        if (blueprint?.id !== encounter.id) return;
+
+        for (const saved of blueprint.foes || []) {
+            const liveFoe = encounter.foes.find(foe => foe.id === saved.id);
+            if (!liveFoe?.identity) continue;
+            saved.identity = liveFoe.identity;
+            if (Number.isInteger(liveFoe.identitySlot)) {
+                saved.identitySlot = liveFoe.identitySlot;
+            }
+        }
+    }
+
+    if (encounter.instanceId) {
+        const room = state.instances?.[encounter.instanceId]
+            ?.rooms?.[encounter.instanceRoomId];
+        synchronize(room?.encounterBlueprint);
+    }
+
+    if (encounter.outdoorNodeId) {
+        const node = state.world?.zones?.[encounter.zone]
+            ?.regionMap?.nodes?.[encounter.outdoorNodeId];
+        synchronize(node?.outdoorElite?.encounterBlueprint);
+    }
+
+    if (encounter.questTerminal?.questId) {
+        const quest = findQuestById(state, encounter.questTerminal.questId);
+        synchronize(quest?.terminalThreat?.encounterBlueprint);
+    }
+
+    return { ok: true, created: true, action: 'foe_names', state };
+}
+
 function resolveInstanceTheme(test) {
     assert(
         test.state && typeof test.state === 'object',
@@ -16681,6 +16774,9 @@ function resolveBatch(args) {
                 case 'quest_event':
                     result = resolveQuestEvent(test);
                     break;
+                case 'foe_names':
+                    result = resolveFoeNames(test);
+                    break;
                 case 'quest_label':
                     result = resolveQuestLabel(test);
                     break;
@@ -17379,6 +17475,7 @@ function stateSummary(state, revision) {
         foes: state.encounter.foes.map(foe => ({
             id: foe.id,
             role: foe.role,
+            identity: foe.identity || null,
             level: foe.level,
             hp: foe.hp,
             maxHp: foe.maxHp,
@@ -17618,6 +17715,7 @@ async function runStoredMechanic(args) {
                 oneCase.kind === 'msq' ||
                 oneCase.kind === 'quest_event' ||
                 oneCase.kind === 'quest_label' ||
+                oneCase.kind === 'foe_names' ||
                 oneCase.kind === 'quest_delivery' ||
                 oneCase.kind === 'prune_pending_completions' ||
                 (
@@ -19178,6 +19276,21 @@ function extractAethermoorQuestEvents(text) {
      * Require it inside the disposable plan block, not in story prose.
      */
     for (const plan of text.matchAll(/<plan\b[^>]*>([\s\S]*?)<\/plan>/gi)) {
+        const foeNamesPattern =
+            /<AETHERMOOR:FOE_NAMES\s+encounter=["']?([A-Za-z0-9._:-]+)["']?\s*>([\s\S]*?)<\/AETHERMOOR:FOE_NAMES>/g;
+
+        for (const match of plan[1].matchAll(foeNamesPattern)) {
+            try {
+                events.push({
+                    event: 'foe_names',
+                    encounterId: match[1],
+                    names: JSON.parse(match[2].trim())
+                });
+            } catch (error) {
+                console.warn('[Aethermoor] Optional opponent naming skipped', error);
+            }
+        }
+
         const themePattern =
             /<AETHERMOOR:INSTANCE_THEME\s+instance=["']?([A-Za-z0-9._:-]+)["']?\s*>([\s\S]*?)<\/AETHERMOOR:INSTANCE_THEME>/g;
 
@@ -19599,6 +19712,16 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'quest_label',
                         questId: event.questId,
                         label: event.label,
+                        ...slotArg
+                    }]
+                });
+            } else if (event.event === 'foe_names') {
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_foe_names',
+                        kind: 'foe_names',
+                        encounterId: event.encounterId,
+                        names: event.names,
                         ...slotArg
                     }]
                 });

@@ -6232,8 +6232,54 @@ function resolveTurn({ state, actions, rolls }) {
 
     if (encounterRewards.resolved) {
         const shadowImprints = detectPostCombatShadowImprints(s);
-        s.pendingShadowImprints = shadowImprints ? clone(shadowImprints) : null;
-        result.shadowImprints = shadowImprints ? clone(shadowImprints) : null;
+        const previousOffer = s.pendingShadowImprints || null;
+        const freshImprints = [];
+
+        /*
+         * Later means later, not until the next victory.
+         * Preserve the strongest outstanding imprint of each role.
+         * The victory receipt describes only genuinely new findings;
+         * the binding window retains the accumulated outstanding offer.
+         */
+        if (shadowImprints?.imprints?.length) {
+            const pendingByType = new Map(
+                (previousOffer?.imprints || []).map(entry => [
+                    entry.type,
+                    clone(entry)
+                ])
+            );
+
+            for (const imprint of shadowImprints.imprints) {
+                const existing = pendingByType.get(imprint.type);
+                const newTier = Number(imprint.shadowTier || 0);
+                const oldTier = Number(existing?.shadowTier || 0);
+                const newLevel = Number(imprint.sourceMobLevel || 0);
+                const oldLevel = Number(existing?.sourceMobLevel || 0);
+
+                const stronger = !existing ||
+                    newTier > oldTier ||
+                    (newTier === oldTier && newLevel > oldLevel);
+
+                if (!stronger) continue;
+
+                pendingByType.set(imprint.type, clone(imprint));
+                freshImprints.push(clone(imprint));
+            }
+
+            if (freshImprints.length > 0) {
+                s.pendingShadowImprints = {
+                    ...clone(shadowImprints),
+                    imprints: [...pendingByType.values()]
+                };
+            }
+        }
+
+        result.shadowImprints = freshImprints.length > 0
+            ? {
+                ...clone(shadowImprints),
+                imprints: freshImprints
+            }
+            : null;
 
         encounter.victoryReceipt = {
             encounterId: encounter.id,
@@ -6257,7 +6303,9 @@ function resolveTurn({ state, actions, rolls }) {
                 tansy: c.tansy.hp, tansyMax: finalStats.tansyMaxHp
             },
             death: victoryDeath ? clone(victoryDeath) : null,
-            shadowImprints: shadowImprints ? clone(shadowImprints) : null,
+            shadowImprints: result.shadowImprints
+                ? clone(result.shadowImprints)
+                : null,
             narrativeTurns: clone(encounter.narrativeTurns || [])
         };
     }
@@ -15434,6 +15482,14 @@ function resolveShadowDeckAction(test) {
         return active.reduce(
             (total, shadow) => total + 3 * shadow.count,
             0
+        );
+    }
+
+    if (['bind_imprints', 'dismiss_imprints'].includes(test.action)) {
+        assert(
+            !test.expectedEncounterId ||
+            state.pendingShadowImprints?.encounterId === test.expectedEncounterId,
+            'The available Shadow Imprints changed. Reopen the binding window.'
         );
     }
 

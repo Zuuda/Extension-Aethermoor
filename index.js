@@ -6040,6 +6040,36 @@ function resolveTurn({ state, actions, rolls }) {
 
     narrativeTurn.exchangesResolved = logs.length;
 
+    const combatNames = new Map(encounter.foes.map((foe, index) => [
+        foe.id, foe.identity || combatFoeLabel(foe, index)
+    ]));
+    const readableEffect = text => {
+        let line = String(text);
+        for (const [id, label] of [...combatNames.entries()].sort(
+            (a, b) => b[0].length - a[0].length
+        )) {
+            line = line.replaceAll(id, label);
+        }
+        return line.replaceAll('grave_chill', 'Grave Rot');
+    };
+
+    narrativeTurn.controlNotes = turnEffects
+        .filter(text => !text.startsWith('Shadow-Mender cleansed'))
+        .map(readableEffect);
+
+    narrativeTurn.exchangeDetails = logs.map(log => ({
+        exchange: log.exchange,
+        playerRoll: fleeing ? null : log.playerRoll,
+        enemyRoll: log.enemyRoll,
+        notes: [
+            ...(log.enemyMiss && !log.effects.some(text => text.startsWith('Ice Patch knocked down'))
+                ? ['Enemy response missed'] : []),
+            ...log.effects.filter(text =>
+                /knocked down|suppressed|lost its Ex1 response|intercepted with Guard|halved AoE|Visor disrupted|Target exposed|destroyed 1 melee weasel|Aether-Drain restored| healed |activated \+|Retargeted|Last foe slain|multiplied Base Bleed/.test(text)
+            ).map(readableEffect)
+        ]
+    }));
+
     narrativeTurn.damageEvents = logs.flatMap(log =>
         (log.hits || [])
             .filter(hit => hit.damage > 0)

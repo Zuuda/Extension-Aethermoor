@@ -1060,16 +1060,11 @@ export const CREW_LOOT_SLOTS = [
     usable('tansy', 'gloves'),
     usable('tansy', 'chest'),
     usable('tansy', 'trousers'),
-    usable('tansy', 'ring1', 'vitality'),
-    usable('tansy', 'ring1', 'luck'),
-    usable('tansy', 'headgear', 'vitality'),
-    usable('tansy', 'headgear', 'luck'),
-    usable('tansy', 'boots', 'vitality'),
-    usable('tansy', 'boots', 'luck'),
-    usable('qtik', 'ring1', 'bulwark'),
-    usable('qtik', 'ring1', 'vitality'),
-    usable('qtik', 'wristCuffs', 'bulwark'),
-    usable('qtik', 'wristCuffs', 'vitality')
+    usable('tansy', 'ring1'),
+    usable('tansy', 'headgear'),
+    usable('tansy', 'boots'),
+    usable('qtik', 'ring1'),
+    usable('qtik', 'wristCuffs')
 ];
 
 const RANDOM_LOOT_SLOTS = [

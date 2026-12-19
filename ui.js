@@ -7509,7 +7509,7 @@ function gearItemSummary(item) {
         return group;
     }
 
-    function makePotionChoiceGroup(owner, state) {
+    function makePotionChoiceGroup(owner, state, onChange = null) {
         const isQtik = owner === 'qtik';
         const key = isQtik ? 'qtikItem' : 'tansyItem';
         const uses = normalizeEncounterPotionUses(state.encounter);
@@ -7520,7 +7520,10 @@ function gearItemSummary(item) {
             key,
             options,
             combatSelections[key],
-            value => { combatSelections[key] = value; }
+            value => {
+                combatSelections[key] = value;
+                if (typeof onChange === 'function') onChange();
+            }
         );
 
         if (options.length === 0) {
@@ -7829,8 +7832,16 @@ function gearItemSummary(item) {
         const target = livingFoes.find(foe => foe.id === targetId) || livingFoes[0] || null;
         const targetIndex = target ? encounter.foes.indexOf(target) : -1;
         const targetLabel = target ? combatFoeLabel(target, targetIndex) : null;
+        const cleansingSelected = Boolean(
+            (!qtikDown &&
+                qtikAction === 'drink' &&
+                combatSelections.qtikItem === 'cleansing_tonic') ||
+            (!tansyDown &&
+                tansyAction === 'drink' &&
+                combatSelections.tansyItem === 'cleansing_tonic')
+        );
 
-        const hexPenalty = encounter
+        const hexPenalty = encounter && !cleansingSelected
             ? Object.entries(encounter.hexStacks || {}).reduce(
                 (total, [id, stacks]) => {
                     const hexer = livingFoes.find(foe => foe.id === id && foe.role === 'hexer');
@@ -7839,8 +7850,14 @@ function gearItemSummary(item) {
                 0
             )
             : 0;
-        const passivePenalty = encounter ? passiveAttackPenalty(encounter) : 0;
-        const effectiveAtk = Math.max(0, unpenalizedAtk - hexPenalty - passivePenalty);
+        const passivePenalty = encounter && !cleansingSelected
+            ? passiveAttackPenalty(encounter)
+            : 0;
+
+        const effectiveAtk = Math.max(
+            0,
+            unpenalizedAtk - hexPenalty - passivePenalty
+        );
 
         const buffer = encounter?.bufferId
             ? livingFoes.find(foe => foe.id === encounter.bufferId && foe.role === 'buffer')
@@ -7855,13 +7872,27 @@ function gearItemSummary(item) {
 
         let targetDef = 0;
         if (target) {
-            const telegraphBonus = Number(telegraphEffects(target)?.defenseBonus || 0);
-            const stunReduction = qtikAction === 'stun' ? 4 * enemyTier(target.level) : 0;
-            const fireShred = qtikAction === 'fire_melee' ? Math.max(2, 2 * enemyTier(target.level)) : 0;
+            // Forecast assumes the selected Stun reaches its target.
+            // Guard interception is separately identified in the UI.
+            const stunSelected = !qtikDown && qtikAction === 'stun';
+            const telegraphBonus = stunSelected
+                ? 0
+                : Number(telegraphEffects(target)?.defenseBonus || 0);
+
+            const stunReduction = stunSelected
+                ? 4 * enemyTier(target.level)
+                : 0;
+
+            const fireShred = !qtikDown && qtikAction === 'fire_melee'
+                ? Math.max(2, 2 * enemyTier(target.level))
+                : 0;
+
+            const hexStrip = tansyDown ? 0 : shadows.hexStrip;
+
             targetDef = Math.max(
                 0,
                 target.def + bufferBonus + telegraphBonus -
-                stunReduction - fireShred - shadows.hexStrip
+                stunReduction - fireShred - hexStrip
             );
         }
 
@@ -7872,7 +7903,10 @@ function gearItemSummary(item) {
             ? Math.min(targetDef, Math.floor((activeWeasels + shadows.slots) / 2))
             : 0;
         const exposed = Number(encounter?.exposed || 0);
-        const menderTurnDrain = shadows.menderDrain > 0 ? shadows.menderDrain * 3 : 0;
+        const menderTurnDrain = !tansyDown && shadows.menderDrain > 0
+            ? shadows.menderDrain * 3
+            : 0;
+
         const exposedNote =
             (menderTurnDrain > 0 ? ` · Mender +${menderTurnDrain} drain/heal` : '') +
             (exposed > 0 ? ` · +${exposed} Exposed` : '');
@@ -7910,9 +7944,23 @@ function gearItemSummary(item) {
             const rawMaxEx = baseAoE + 6 + primaryBonus;
             const minEx = Math.max(1, targetCovered ? Math.floor(rawMinEx * 0.5) : rawMinEx);
             const maxEx = Math.max(1, targetCovered ? Math.floor(rawMaxEx * 0.5) : rawMaxEx);
-            const turnMin = minEx * 3 + exposed + trinketTurnBonus;
-            const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
+            const firstMin = Math.max(
+                1,
+                targetCovered
+                    ? Math.floor((rawMinEx + exposed) * 0.5)
+                    : rawMinEx + exposed
+            );
+            const firstMax = Math.max(
+                1,
+                targetCovered
+                    ? Math.floor((rawMaxEx + exposed) * 0.5)
+                    : rawMaxEx + exposed
+            );
+
+            const turnMin = firstMin + minEx * 2 + trinketTurnBonus;
+            const turnMax = firstMax + maxEx * 2 + trinketTurnBonus;
             const foeScope =
+
                 (livingFoes.length > 1 ? ` · AoE hits all ${livingFoes.length} foes` : '') +
                 (bruteCoverPreview ? ' · Brute Cover (−50% backline)' : '');
 
@@ -8955,8 +9003,12 @@ function gearItemSummary(item) {
             ].join('\n');
         };
 
-        const qtikPotions = makePotionChoiceGroup('qtik', state);
-        const tansyPotions = makePotionChoiceGroup('tansy', state);
+        const qtikPotions = makePotionChoiceGroup(
+            'qtik', state, refreshComboForecast
+        );
+        const tansyPotions = makePotionChoiceGroup(
+            'tansy', state, refreshComboForecast
+        );
         const tansyRaiseShadows = makeShadowActionChoiceGroup('raise', state, refreshComboForecast);
         const tansyUnfuseShadows = makeShadowActionChoiceGroup('unfuse', state, refreshComboForecast);
         const showSelectedSubGroups = () => {

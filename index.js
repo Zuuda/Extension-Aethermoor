@@ -6482,10 +6482,12 @@ const PACK_TACTICS = {
         id: 'opening_pressure',
         label: 'Opening Pressure',
         description:
-            'The group coordinates its first response aggressively.',
+            'Reserved tactic. Ordinary role behavior applies.',
         minZone: 3,
-        eligible: composition =>
-            composition !== 1
+
+        // Preserve compatibility with previously saved tactic IDs.
+        // Do not assign new tactics until resolveTurn implements them.
+        eligible: () => false
     }
 };
 

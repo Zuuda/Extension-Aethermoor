@@ -5145,6 +5145,7 @@ function resolveTurn({ state, actions, rolls }) {
     const turnEffects = [];
     const itemUse = {};
     const vitalityEvents = [];
+    const defenseEvents = [];
 
     function recordVitality(exchange, owner, source, before, after) {
         if (before === after) return;
@@ -5639,10 +5640,11 @@ function resolveTurn({ state, actions, rolls }) {
                     if (actions.tansy !== 'recall') {
                         destroyWeasel(effects, 'Sweeping Cleave');
                     }
+                    const splash = Math.ceil(crewStats.tansyMaxHp * telegraphTansySplashPercent / 100);
                     if (bodyguardActive) {
+                        recordPrevention(ex + 1, 'tansy', 'bodyguard_cleave', splash);
                         effects.push('Bodyguard blocked Sweeping Cleave splash to Tansy');
                     } else {
-                        const splash = Math.ceil(crewStats.tansyMaxHp * telegraphTansySplashPercent / 100);
                         backlineDamage += splash;
                         effects.push(`Sweeping Cleave dealt ${splash} splash to Tansy`);
                     }
@@ -5667,12 +5669,14 @@ function resolveTurn({ state, actions, rolls }) {
                     if (bodyguardActive) {
                         if (c.level >= QTIK_AWAKENING_LEVEL && !bodyguardFullInterceptUsed) {
                             bodyguardFullInterceptUsed = true;
+                            defenseEvents.push({ exchange: ex + 1, source: 'bodyguard', attacker: foe.id, redirected: amount, remaining: 0 });
                             frontlineDamage += amount;
                             enemyHitCount++;
                             effects.push(`Bodyguard intercepted ${foe.id}'s shot (${amount} to Q'tik)`);
                         } else {
                             const redirected = Math.ceil(amount / 2);
                             const toTansy = amount - redirected;
+                            defenseEvents.push({ exchange: ex + 1, source: 'bodyguard', attacker: foe.id, redirected, remaining: toTansy });
                             frontlineDamage += redirected;
                             backlineDamage += toTansy;
                             enemyHitCount++;
@@ -5940,6 +5944,7 @@ function resolveTurn({ state, actions, rolls }) {
         encounter, actions, logs, kills, itemUse, turnEffects
     );
     narrativeTurn.vitalityEvents = vitalityEvents;
+    narrativeTurn.defenseEvents = defenseEvents;
 
     narrativeTurn.damageEvents = logs.flatMap(log =>
         (log.hits || [])

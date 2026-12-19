@@ -3591,10 +3591,10 @@ function evaluateAethermoorAchievements(
 
     // 2. Inspect current state snapshots
     const completedQuests = ensureQuestJournal(afterState).completed || [];
-    const completedRanks = new Set(completedQuests.map(q => q?.rank));
     const completedSiteContracts = completedQuests.filter(
-        q => q?.contractType === 'site' || q?.rank === 'D'
+        q => q?.contractType === 'site'
     ).length;
+
     const completedInTown = completedQuests.some(q => q?.inTown === true);
     const investigatedRumors = Object.values(afterState.leads || {}).filter(
         lead => lead?.kind === 'rumor' && lead.status === 'investigated' && lead.testOnly !== true
@@ -3714,7 +3714,7 @@ function evaluateAethermoorAchievements(
         rumor_50: investigatedRumors >= 50,
         rumor_100: investigatedRumors >= 100,
         rank_d: completedSiteContracts >= 1,
-        rank_c: completedSiteContracts >= 3 || completedRanks.has('C'),
+        rank_c: completedSiteContracts >= 3,
         local_fixer: completedInTown,
         quest_1: completedQuests.length >= 1,
         quest_5: completedQuests.length >= 5,

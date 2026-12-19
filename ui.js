@@ -44,6 +44,7 @@ import {
 } from './core.js';
 import {
     escapeSystemLogHtml,
+    GEAR_SLOT_LABELS,
     gearSlotLabel,
     formatGearLabel,
     TRADE_MARKET_LABELS,
@@ -4666,13 +4667,11 @@ function gearItemSummary(item) {
                 ...entry.effects.map(effect => `• ${effect}`)
             ];
 
-            appendBattleCrew(host, state);
             const section = makeAethermoorSection(
-                'ENCOUNTER SPOTTED',
-                `Combat has not begun.${journeyText}`,
-                'combat'
+                `${entry.title.toUpperCase()} · ${entry.value}`,
+                lines.join('\n'),
+                'world'
             );
-            section.appendChild(makeBattleFoes(encounter));
 
             const copy = makeAethermoorAction('Copy for Chat', 'world', async () => {
                 try {
@@ -8720,11 +8719,13 @@ function gearItemSummary(item) {
                   'Resolve or avoid this encounter before attempting another move.'
                 : '';
 
+            appendBattleCrew(host, state);
             const section = makeAethermoorSection(
                 'ENCOUNTER SPOTTED',
-                `${encounter.id}\n${roster}\n\nThe enemies have been spotted. Combat has not begun.${journeyText}`,
+                `Combat has not begun.${journeyText}`,
                 'combat'
             );
+            section.appendChild(makeBattleFoes(encounter));
 
             const actions = el('div', { className: 'aethermoor-action-row' });
             const decide = async disposition => {

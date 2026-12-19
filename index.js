@@ -5144,6 +5144,28 @@ function resolveTurn({ state, actions, rolls }) {
 
     const turnEffects = [];
     const itemUse = {};
+    const vitalityEvents = [];
+
+    function recordVitality(exchange, owner, source, before, after) {
+        if (before === after) return;
+        vitalityEvents.push({
+            exchange, owner, source,
+            kind: after > before ? 'healing' : 'damage',
+            amount: Math.abs(after - before),
+            hpBefore: before,
+            hpAfter: after
+        });
+    }
+
+    function recordPrevention(exchange, owner, source, amount) {
+        if (amount > 0) {
+            vitalityEvents.push({
+                exchange, owner, source,
+                kind: 'prevention', amount
+            });
+        }
+    }
+
     const tape = checkTape(s);
 
     if (fleeing) {
@@ -5219,6 +5241,13 @@ function resolveTurn({ state, actions, rolls }) {
         assert(typeof actions.tansyItem === 'string', 'Tansy drink action requires actions.tansyItem');
         itemUse.tansy = applyConsumableItem(s, actions.tansyItem, 'tansy');
     }
+
+    for (const [owner, use] of Object.entries(itemUse)) {
+        if (use.effect === 'heal') {
+            recordVitality(0, owner, 'potion', use.hp - use.healed, use.hp);
+        }
+    }
+
     if (actions.tansy === 'raise_shadow') {
         assert(typeof actions.shadowId === 'string', 'Raise Shadow requires actions.shadowId');
         const activation = resolveShadowDeckAction({
@@ -5528,7 +5557,9 @@ function resolveTurn({ state, actions, rolls }) {
         if (hitCarapaceFoe) {
             const reflected = Math.min(c.qtik.hp, qtikPersonalDamage);
             if (reflected > 0) {
+                const beforeReflection = c.qtik.hp;
                 c.qtik.hp -= reflected;
+                recordVitality(ex + 1, 'qtik', 'spiked_carapace', beforeReflection, c.qtik.hp);
                 encounter.crewTookDamage = true;
                 effects.push(`Spiked Carapace reflected ${reflected} pure damage to Q'tik`);
             }
@@ -5726,6 +5757,7 @@ function resolveTurn({ state, actions, rolls }) {
         ) {
             const absorb = Math.min(backlineDamage, tansyTrinketPower);
             backlineDamage -= absorb;
+            recordPrevention(ex + 1, 'tansy', 'umbral_ward', absorb);
             c.weasels.active -= 1;
             weaselsDestroyed += 1;
             tansyTrinketTriggered = true;
@@ -5736,7 +5768,10 @@ function resolveTurn({ state, actions, rolls }) {
         }
 
         if (frontlineDamage > 0 || backlineDamage > 0) encounter.crewTookDamage = true;
+        const qtikBeforeResponse = c.qtik.hp;
+        const tansyBeforeResponse = c.tansy.hp;
         c.qtik.hp = Math.max(0, c.qtik.hp - frontlineDamage);
+        recordVitality(ex + 1, 'qtik', 'enemy_response', qtikBeforeResponse, c.qtik.hp);
 
         if (qtikTrinketId === 'thorns_ward' && !qtikTrinketTriggered && frontlineDamage > 0 && live(s).length > 0) {
             const thornsDmg = Math.max(2, Math.round(qtikTrinketStat * 1.5 + effectiveDefense * 0.5));
@@ -5774,12 +5809,32 @@ function resolveTurn({ state, actions, rolls }) {
         }
         if (!shadowWarderSavedTansy) c.tansy.hp = Math.max(0, c.tansy.hp - backlineDamage);
 
-        // End-of-exchange regeneration includes Grave-Chill stacks inflicted this exchange.
+        recordVitality(ex + 1, 'tansy', 'enemy_response', tansyBeforeResponse, c.tansy.hp);
+
+        if (shadowWarderSavedTansy) {
+            recordPrevention(
+                ex + 1, 'tansy', 'shadow_warder',
+                backlineDamage - (tansyBeforeResponse - c.tansy.hp)
+            );
+        }
+
+        // Regeneration includes Grave Rot stacks inflicted this exchange.
+
         const effectiveRegen = crewStats.regen - passiveRegenPenalty(encounter);
 
         if (c.qtik.hp > 0) {
+            const beforeRegen = c.qtik.hp;
             c.qtik.hp = Math.max(0, Math.min(crewStats.qtikMaxHp, c.qtik.hp + effectiveRegen));
-            if (effectiveRegen < 0) effects.push(`Negative regeneration dealt ${-effectiveRegen} internal damage`);
+
+            recordVitality(
+                ex + 1, 'qtik',
+                effectiveRegen < 0 ? 'grave_chill' : 'regeneration',
+                beforeRegen, c.qtik.hp
+            );
+
+            if (effectiveRegen < 0) {
+                effects.push(`Negative regeneration dealt ${beforeRegen - c.qtik.hp} internal damage`);
+            }
         }
 
         // Shadow-Mender life-leech: drains a living foe and feeds the lowest-HP% living ally.
@@ -5813,6 +5868,10 @@ function resolveTurn({ state, actions, rolls }) {
                         c[recipient].hp = Math.min(maxHp, beforeHp + drained);
                         healedAmount = c[recipient].hp - beforeHp;
                         healedOwner = recipient;
+                        recordVitality(
+                            ex + 1, recipient, 'shadow_mender',
+                            beforeHp, c[recipient].hp
+                        );
                     }
 
                     const recipientName = healedOwner === 'qtik' ? "Q'tik" : 'Tansy';
@@ -5880,6 +5939,7 @@ function resolveTurn({ state, actions, rolls }) {
     const narrativeTurn = combatNarrativeTurn(
         encounter, actions, logs, kills, itemUse, turnEffects
     );
+    narrativeTurn.vitalityEvents = vitalityEvents;
 
     narrativeTurn.damageEvents = logs.flatMap(log =>
         (log.hits || [])

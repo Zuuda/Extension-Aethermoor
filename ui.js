@@ -736,6 +736,58 @@ export function createAethermoorUi(api) {
 .aethermoor-charsheet-bag { display:flex; flex-direction:column; flex:1 1 auto; min-height:180px; margin-top:12px; padding-top:10px; border-top:1px solid #2b3542; }
 .aethermoor-charsheet-bag > h3 { flex:0 0 auto; margin:0 0 8px; color:#ffffff; font-size:12px; }
 .aethermoor-charsheet-bag-scroll { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
+.aethermoor-bag-controls {
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px;
+    margin-bottom:8px;
+    padding:7px;
+    background:#101419;
+    border:1px solid #2b3542;
+}
+
+.aethermoor-bag-controls select {
+    flex:1 1 130px;
+    min-width:0;
+}
+
+.aethermoor-bag-card[data-keystone="true"] {
+    background:#171323;
+    border-color:#7c3aed;
+}
+
+.aethermoor-bag-card[data-keystone="true"] .aethermoor-bag-card-name {
+    color:#e9d5ff;
+}
+
+.aethermoor-bag-card-allocation {
+    color:#4ade80;
+    font:10px/1.4 Consolas,monospace;
+    overflow-wrap:anywhere;
+}
+
+.aethermoor-bag-card[data-keystone="true"] .aethermoor-bag-card-allocation {
+    color:#ffd166;
+}
+
+.aethermoor-bag-card-kind {
+    color:#ffd166;
+    font:10px/1.3 Consolas,monospace;
+}
+
+.aethermoor-bag-card-status {
+    color:#9caab8;
+    font:10px/1.3 Consolas,monospace;
+}
+
+.aethermoor-bag-empty-filter {
+    grid-column:1 / -1;
+    color:#6e7f91;
+    padding:10px 0;
+    text-align:center;
+    font:11px Consolas,monospace;
+}
+
 .aethermoor-bag-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .aethermoor-bag-card { display:flex; flex-direction:column; gap:5px; min-width:0; padding:7px 8px; background:#181d23; border:1px solid #2b3542; border-radius:2px; box-sizing:border-box; }
 .aethermoor-bag-card:hover { border-color:#4da6ff; }
@@ -3622,18 +3674,54 @@ function gearItemSummary(item) {
             if (node) node.classList.toggle('aethermoor-doll-highlight', active);
         };
 
-        const bagScroll = el('div', { className: 'aethermoor-charsheet-bag-scroll' });
-        const bagSection = el('section', { className: 'aethermoor-charsheet-bag' },
+        const bagScroll = el('div', {
+            className: 'aethermoor-charsheet-bag-scroll'
+        });
+
+        const bagFilterOwner = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Filter Bag Reserves by owner'
+        },
+            el('option', { value: 'all', text: 'All owners' }),
+            el('option', { value: 'tansy', text: 'Tansy' }),
+            el('option', { value: 'qtik', text: "Q'tik" }),
+            el('option', { value: 'off_class', text: 'Off-class' }),
+            el('option', { value: 'keystone', text: 'Keystone trinkets' })
+        );
+
+        const bagSort = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Sort Bag Reserves'
+        },
+            el('option', { value: 'acquired', text: 'Sort: Acquisition order' }),
+            el('option', { value: 'slot', text: 'Sort: Equipment slot' }),
+            el('option', { value: 'rarity', text: 'Sort: Rarity' }),
+            el('option', { value: 'stat', text: 'Sort: Stat' })
+        );
+
+        const bagControls = el('div', {
+            className: 'aethermoor-bag-controls'
+        }, bagFilterOwner, bagSort);
+
+        const bagSection = el('section', {
+            className: 'aethermoor-charsheet-bag'
+        },
             el('h3', { text: `BAG RESERVES · ${bag.length}` }),
+            bagControls,
             bagScroll
         );
 
         if (bag.length === 0) {
-            bagScroll.appendChild(el('div', { className: 'aethermoor-charsheet-bag-empty', text: 'Bag Reserves is empty.' }));
+            bagControls.hidden = true;
+            bagScroll.appendChild(el('div', {
+                className: 'aethermoor-charsheet-bag-empty',
+                text: 'Bag Reserves is empty.'
+            }));
         } else {
-            const bagGrid = el('div', { className: 'aethermoor-bag-grid' });
-
-            for (const [index, item] of bag.entries()) {
+            const bagGrid = el('div', {
+                className: 'aethermoor-bag-grid'
+            });
+            const bagCards = [];
                 const equippable = Boolean(
                     item.owner && item.slot && item.classRestricted !== true &&
                     ['tansy', 'qtik'].includes(item.owner)
@@ -3652,9 +3740,21 @@ function gearItemSummary(item) {
                     : item.slot === 'skill_tome'
                         ? 'Skill Tome'
                         : (gearSlotLabel(item) || 'Gear');
-                const headerRight = `${rawStat > 0 ? `S${rawStat} · ` : ''}${item.bound ? 'Bound' : 'Unbound'}`;
+
+                const headerRight =
+                    `${rawStat > 0 ? `S${rawStat} · ` : ''}` +
+                    `${item.bound ? 'Bound' : 'Unbound'}`;
+
+                const isKeystone = Boolean(item.trinket?.id);
+                const allocationText = gearAllocationText(item);
+                const itemKind = isKeystone
+                    ? '★ KEYSTONE TRINKET'
+                    : item.classRestricted === true
+                        ? 'OFF-CLASS'
+                        : 'ORDINARY GEAR';
 
                 const aetherNetEligible =
+
                     item.classRestricted === true &&
                     item.bound !== true &&
                     item.tradeStreamEligible !== false;
@@ -3758,9 +3858,18 @@ function gearItemSummary(item) {
                     );
                 }
 
-                bagGrid.appendChild(el('div', {
+                const card = el('div', {
                     className: 'aethermoor-bag-card',
-                    style: { borderLeft: `3px solid ${rarityColor}` },
+                    dataset: {
+                        owner: item.owner || 'off_class',
+                        keystone: String(isKeystone),
+                        slot: item.slot || '',
+                        rarity: rarityKey,
+                        stat: String(rawStat)
+                    },
+                    style: {
+                        borderLeft: `3px solid ${isKeystone ? '#7c3aed' : rarityColor}`
+                    },
                     title: tooltipLines.join('\n'),
                     ...(cardHoverSlot
                         ? {
@@ -3769,22 +3878,100 @@ function gearItemSummary(item) {
                         }
                         : {})
                 },
-                    el('div', { className: 'aethermoor-bag-card-head' },
+                    el('div', {
+                        className: 'aethermoor-bag-card-head'
+                    },
                         el('span', { text: headerLeft }),
-                        el('span', { className: 'aethermoor-bag-card-meta', text: headerRight })
+                        el('span', {
+                            className: 'aethermoor-bag-card-meta',
+                            text: headerRight
+                        })
                     ),
+                    el('div', {
+                        className: 'aethermoor-bag-card-kind',
+                        text: itemKind
+                    }),
                     el('div', {
                         className: `aethermoor-bag-card-name ${rarityClass(item)}`,
                         text: item.name || formatGearLabel(item)
                     }),
+                    allocationText
+                        ? el('div', {
+                            className: 'aethermoor-bag-card-allocation',
+                            text: allocationText
+                        })
+                        : null,
                     item.trinket?.name
-                        ? el('div', { className: 'aethermoor-bag-card-trinket', text: `★ ${item.trinket.name}` })
+                        ? el('div', {
+                            className: 'aethermoor-bag-card-trinket',
+                            text: `★ ${item.trinket.name}`
+                        })
                         : null,
                     footer
-                ));
+                );
+
+                bagCards.push(card);
+                bagGrid.appendChild(card);
             }
 
+            const rarityOrder = {
+                common: 1,
+                uncommon: 2,
+                rare: 3,
+                epic: 4,
+                legendary: 5
+            };
+
+            function refreshBagCards() {
+                const ownerFilter = bagFilterOwner.value;
+                const sortMode = bagSort.value;
+
+                const visible = bagCards.filter(card => {
+                    const owner = card.dataset.owner;
+                    const isKeystone = card.dataset.keystone === 'true';
+
+                    if (ownerFilter === 'keystone') return isKeystone;
+                    if (ownerFilter === 'off_class') return owner === 'off_class';
+                    if (ownerFilter === 'all') return true;
+
+                    return owner === ownerFilter;
+                });
+
+                visible.sort((a, b) => {
+                    if (sortMode === 'slot') {
+                        return a.dataset.slot.localeCompare(b.dataset.slot);
+                    }
+
+                    if (sortMode === 'rarity') {
+                        return (
+                            (rarityOrder[b.dataset.rarity] || 0) -
+                            (rarityOrder[a.dataset.rarity] || 0)
+                        );
+                    }
+
+                    if (sortMode === 'stat') {
+                        return Number(b.dataset.stat || 0) -
+                            Number(a.dataset.stat || 0);
+                    }
+
+                    return bagCards.indexOf(a) - bagCards.indexOf(b);
+                });
+
+                bagGrid.replaceChildren(...visible);
+
+                if (visible.length === 0) {
+                    bagGrid.appendChild(el('div', {
+                        className: 'aethermoor-bag-empty-filter',
+                        text: 'No items match this filter.'
+                    }));
+                }
+            }
+
+            bagFilterOwner.addEventListener('change', refreshBagCards);
+            bagSort.addEventListener('change', refreshBagCards);
+
             bagScroll.appendChild(bagGrid);
+            refreshBagCards();
         }
 
         const topSection = el(

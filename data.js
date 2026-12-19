@@ -484,6 +484,83 @@ export const REGION_GEOGRAPHY_PROFILES = {
     }
 };
 
+/*
+ * Ordinary gear profiles.
+ *
+ * These are not Keystone trinkets. Ordinary equipment now rolls a
+ * controlled hybrid result instead of offering a repeated pure-stat
+ * choice such as pure Finesse versus pure Vitality.
+ *
+ * `atk`, `def`, `hp` and `luk` are output units per raw gear point
+ * before the bounded quality multiplier is applied.
+ *
+ * The profile keeps each character's role clear:
+ * - Tansy remains Finesse/ATK-oriented.
+ * - Q'tik remains DEF-oriented.
+ * - Both characters receive a smaller secondary survivability benefit.
+ *
+ * Chest and trousers remain HP-heavy Tansy slots.
+ */
+export const ORDINARY_GEAR_PROFILES = {
+    tansy: {
+        weapon: {
+            atk: 2,
+            hp: 1
+        },
+        gloves: {
+            atk: 1,
+            hp: 1
+        },
+        chest: {
+            hp: 5,
+            luk: 1
+        },
+        trousers: {
+            hp: 5,
+            luk: 1
+        },
+        headgear: {
+            hp: 5,
+            luk: 0.5
+        },
+        boots: {
+            luk: 1,
+            hp: 2
+        },
+        ring1: {
+            luk: 1,
+            hp: 2
+        }
+    },
+
+    qtik: {
+        ring1: {
+            def: 2,
+            hp: 5
+        },
+        wristCuffs: {
+            def: 2,
+            hp: 5
+        }
+    }
+};
+
+/*
+ * A small quality spread makes same-rarity, same-slot drops worth
+ * comparing without allowing a high-roll Common to routinely beat a
+ * low-roll Rare.
+ *
+ * The default quality roll is 2, which produces the profile's normal
+ * result. Existing deterministic callers that do not provide a quality
+ * roll use that normal result.
+ */
+export const GEAR_QUALITY_MULTIPLIERS = {
+    1: 0.90,
+    2: 1.00,
+    3: 1.05,
+    4: 1.10
+};
+
 export const KEYSTONE_TRINKETS = {
     tansy: [
         {

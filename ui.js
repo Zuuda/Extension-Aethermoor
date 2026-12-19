@@ -894,7 +894,8 @@ export function createAethermoorUi(api) {
 .aethermoor-bag-card-row { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; }
 .aethermoor-bag-card-diff { min-width:0; overflow-wrap:anywhere; }
 .aethermoor-bag-card-row button { flex-shrink:0; padding:3px 7px; color:#d0d7de; background:#12161c; border:1px solid #2b3542; border-radius:2px; cursor:pointer; font:inherit; font-size:10px; white-space:nowrap; }
-.aethermoor-bag-card-row button:hover, .aethermoor-bag-card-row button:focus-visible { border-color:#4da6ff; color:#ffffff; }
+.aethermoor-bag-card-row button:hover:not(:disabled), .aethermoor-bag-card-row button:focus-visible:not(:disabled) { border-color:#4da6ff; color:#ffffff; }
+.aethermoor-bag-card-row button:disabled { opacity:0.4; cursor:not-allowed; }
 .aethermoor-charsheet-bag-empty { color:#6e7f91; font-size:11px; padding:8px 0; }
 .aethermoor-combat-window { border-left-color:#ef4444; width:min(680px,calc(100vw - 24px)); height:min(82vh,780px); }
 .aethermoor-combat-window-body {
@@ -4398,10 +4399,15 @@ function gearItemSummary(item) {
                 ];
 
                 const makeEquipButton = (label, targetSlot, title = null) => {
+                    const combatLocked = state.encounter?.status === 'active';
+
                     const btn = el('button', {
                         type: 'button',
                         text: label,
-                        title,
+                        disabled: combatLocked,
+                        title: combatLocked
+                            ? 'Equipment is locked during active combat.'
+                            : title,
                         onMouseenter: () => setSlotHighlight(item.owner, targetSlot, true),
                         onMouseleave: () => setSlotHighlight(item.owner, targetSlot, false),
                         onFocus: () => setSlotHighlight(item.owner, targetSlot, true),

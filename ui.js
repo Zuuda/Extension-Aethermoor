@@ -44,10 +44,12 @@ import {
 } from './core.js';
 import {
     escapeSystemLogHtml,
-    GEAR_SLOT_LABELS,
     gearSlotLabel,
     formatGearLabel,
-    TRADE_MARKET_LABELS
+    TRADE_MARKET_LABELS,
+    COMBAT_AFFLICTIONS,
+    COMBAT_DAMAGE_NAMES,
+    COMBAT_VITALITY_NAMES
 } from './narration.js';
 
 /*
@@ -894,7 +896,58 @@ export function createAethermoorUi(api) {
 .aethermoor-bag-card-row button:hover, .aethermoor-bag-card-row button:focus-visible { border-color:#4da6ff; color:#ffffff; }
 .aethermoor-charsheet-bag-empty { color:#6e7f91; font-size:11px; padding:8px 0; }
 .aethermoor-combat-window { border-left-color:#ef4444; width:min(680px,calc(100vw - 24px)); height:min(82vh,780px); }
-.aethermoor-combat-window-body { display:grid; gap:10px; margin-top:8px; }
+.aethermoor-combat-window-body {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    gap:8px;
+    margin-top:8px;
+    min-width:0;
+    container: battle / inline-size;
+}
+.aethermoor-combat-window-body * { box-sizing:border-box; }
+.am-battle-crew { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.am-battle-vitals { min-width:0; padding:8px; background:#101419; border-left:3px solid var(--accent); }
+.am-battle-line { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; }
+.am-battle-name { color:#fff; font:600 13px/1.4 'Segoe UI',sans-serif; overflow-wrap:anywhere; }
+.am-battle-meta { color:#9caab8; font:11px/1.5 Consolas,monospace; overflow-wrap:anywhere; }
+.am-battle-meter { height:6px; margin:5px 0; background:#303946; overflow:hidden; border-radius:2px; }
+.am-battle-meter > div { height:100%; background:var(--accent); }
+.am-battle-heading { color:#d0d7de; font:700 11px/1.5 Consolas,monospace; margin-top:4px; }
+.am-foe-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr)); gap:6px; }
+.am-foe { min-width:0; background:#181d23; border:1px solid #354251; border-left:3px solid #ef4444; }
+.am-foe[data-selected="true"] { border-color:#4ade80; background:#172820; }
+.am-foe-select { display:block; width:100%; min-width:0; text-align:left; background:transparent; color:#fff; padding:8px; border:0; cursor:pointer; font:inherit; }
+.am-foe-select:hover,.am-foe-select:focus-visible { background:#26313c; }
+.am-foe-select:disabled { cursor:default; opacity:1; }
+.am-foe details { border-top:1px solid #2b3542; padding:4px 8px; }
+.am-foe summary,.am-battle-turn > summary,.am-battle-summary > summary { cursor:pointer; color:#9caab8; font:11px/1.5 Consolas,monospace; }
+.am-foe details[open] summary { color:#38bdf8; }
+.am-battle-warning { color:#fbbf24; font:600 11px/1.5 Consolas,monospace; overflow-wrap:anywhere; }
+.am-battle-effects { display:grid; gap:4px; padding:7px 9px; background:#211b14; border-left:3px solid #f59e0b; }
+.am-battle-effects:empty { display:none; }
+.am-battle-log { min-width:0; max-height:340px; overflow-y:auto; background:#101419; scrollbar-gutter:stable; }
+.am-battle-turn,.am-battle-summary { padding:7px 9px; border-top:1px solid #2b3542; min-width:0; }
+.am-battle-turn > summary { color:#fff; font-weight:700; overflow-wrap:anywhere; }
+.am-battle-summary > summary { color:#ffd166; font-weight:700; }
+.am-battle-exchange { padding:6px 0 4px; border-top:1px solid #202a35; margin-top:6px; }
+.am-battle-exchange > summary { cursor:pointer; color:#9caab8; font:11px/1.5 Consolas,monospace; }
+.am-battle-event { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font:11px/1.5 Consolas,monospace; overflow-wrap:anywhere; }
+.am-battle-event > span:first-child { min-width:0; }
+.am-battle-event > span:last-child { text-align:right; }
+.am-battle-outcome { color:#9caab8; font:11px/1.5 Consolas,monospace; margin:4px 0; }
+.am-battle-actions { display:grid; gap:4px; }
+.aethermoor-combat-window-body fieldset { border:1px solid #2b3542; padding:7px; }
+.aethermoor-combat-window-body legend { color:#d0d7de; font-weight:700; }
+.aethermoor-combat-window-body .aethermoor-combat-choice { flex:1 1 85px; min-width:0; }
+.aethermoor-combat-window-body .aethermoor-combat-actions { margin:8px 0; }
+.aethermoor-combat-window-body .aethermoor-combat-actions button:first-child { border-color:#4ade80; color:#4ade80; }
+.aethermoor-combat-window-body .aethermoor-combat-actions button:last-child { border-color:#8e4141; color:#fca5a5; }
+@container battle (max-width:420px) {
+    .am-battle-crew { grid-template-columns:minmax(0,1fr); }
+    .am-foe-list { grid-template-columns:minmax(0,1fr); }
+    .am-battle-event { flex-wrap:wrap; gap:2px 7px; }
+}
+
 .aethermoor-combat-surface .aethermoor-combat-choice-group[hidden] { display:none; }
 .aethermoor-combat-surface .aethermoor-combat-choice-group { min-width:0; margin:8px 0; }
 .aethermoor-combat-surface .aethermoor-combat-choices { display:flex; flex-direction:row; flex-wrap:wrap; align-items:stretch; gap:6px; min-width:0; }
@@ -8156,6 +8209,398 @@ function gearItemSummary(item) {
         } catch (error) {
             console.warn('[Aethermoor] Combat preview tooltips failed', error);
         }
+    }
+
+    const BATTLE_COLORS = {
+        damage: '#f87171',
+        healing: '#4ade80',
+        keystone: '#ffd166',
+        shadow: '#c084fc',
+        control: '#38bdf8',
+        warning: '#fbbf24',
+        muted: '#9caab8'
+    };
+
+    function battleMeter(hp, maxHp, color) {
+        const percent = Math.max(0, Math.min(100, 100 * hp / Math.max(1, maxHp)));
+        const meter = el('div', {
+            className: 'am-battle-meter',
+            attrs: {
+                role: 'meter',
+                'aria-label': 'Health remaining',
+                'aria-valuemin': 0,
+                'aria-valuemax': maxHp,
+                'aria-valuenow': hp
+            }
+        }, el('div', { style: { width: `${percent}%` } }));
+        meter.style.setProperty('--accent', color);
+        return meter;
+    }
+
+    function battleEvent(label, value, color = BATTLE_COLORS.muted) {
+        return el('div', { className: 'am-battle-event' },
+            el('span', { text: label }),
+            el('span', { text: value, style: { color, fontWeight: '700' } })
+        );
+    }
+
+    function battleFoeName(foe, index) {
+        return foe.identity || combatFoeLabel(foe, index);
+    }
+
+    function battlePenalties(encounter) {
+        const totals = { atk: 0, def: 0, regen: 0, bleed: 0 };
+        const entries = [];
+        if (encounter?.status !== 'active') return { totals, entries };
+
+        encounter.foes.forEach((foe, index) => {
+            if (foe.hp <= 0) return;
+            const tier = enemyTier(foe.level);
+            const name = battleFoeName(foe, index);
+            const add = (type, stacks) => {
+                const def = COMBAT_AFFLICTIONS[type];
+                if (!def || !stacks) return;
+                const amount = stacks * tier * (type === 'serrated_bleed' ? 1 : 2);
+                if (type === 'hex' || type === 'armor_sunder') totals.def += amount;
+                if (type === 'hex' || type === 'withering_lethargy') totals.atk += amount;
+                if (type === 'grave_chill') totals.regen += amount;
+                if (type === 'serrated_bleed') totals.bleed += amount;
+                entries.push({ name, def, type, stacks, amount });
+            };
+            add(foe.passive, Number(foe.passiveStacks || 0));
+            if (foe.role === 'hexer') {
+                add('hex', Number(encounter.hexStacks?.[foe.id] || 0));
+            }
+        });
+        return { totals, entries };
+    }
+
+    function appendBattleCrew(host, state) {
+        const crew = state.crew;
+        const stats = derived(crew);
+        const shadows = shadowMechanics(crew);
+        const { totals, entries } = battlePenalties(state.encounter);
+        const regen = stats.regen - totals.regen;
+        const defense = Math.max(0, stats.def - totals.def);
+        const attack = Math.max(0, stats.atk - totals.atk);
+        const looseMax = 3 + Math.floor(crew.level / 2) - shadows.slots;
+
+        const vitals = (name, hp, maxHp, accent, detail) => {
+            const section = el('div', { className: 'am-battle-vitals' },
+                el('div', { className: 'am-battle-line' },
+                    el('b', { className: 'am-battle-name', text: name }),
+                    el('b', {
+                        style: { color: hp <= maxHp * 0.25 ? '#f87171' : accent },
+                        text: hp > 0 ? `${hp}/${maxHp}` : 'DOWN'
+                    })
+                ),
+                battleMeter(hp, maxHp, hp <= maxHp * 0.25 ? '#ef4444' : accent),
+                el('div', { className: 'am-battle-meta', text: detail })
+            );
+            section.style.setProperty('--accent', accent);
+            return section;
+        };
+
+        host.appendChild(el('div', { className: 'am-battle-crew' },
+            vitals('Q’tik · HP', crew.qtik.hp, stats.qtikMaxHp, '#38bdf8',
+                `DEF ${defense} · ${regen < 0 ? `Decay ${-regen}` : `Regen +${regen}`}`),
+            vitals('Tansy · Veil', crew.tansy.hp, stats.tansyMaxHp, '#c084fc',
+                `FIN ${stats.luk} · Weasels ${crew.weasels.active}/${looseMax}`)
+        ));
+
+        const active = (crew.shadows?.active || []).map(s =>
+            `${SHADOW_TYPE_LABELS[s.type]}${s.count > 1 ? ` ×${s.count}` : ''}`
+        );
+        host.appendChild(el('div', {
+            className: 'am-battle-meta',
+            text: [
+                `Crew ATK ${attack}`,
+                `Level ${crew.level}`,
+                ...active,
+                state.encounter?.exposed > 0 && state.encounter.status === 'active'
+                    ? `Exposed +${state.encounter.exposed}` : null
+            ].filter(Boolean).join(' · ')
+        }));
+
+        if (entries.length) {
+            const box = el('div', { className: 'am-battle-effects' });
+            for (const entry of entries) {
+                const sign = entry.type === 'serrated_bleed' ? '+' : '−';
+                const row = battleEvent(
+                    `${entry.def.name} ×${entry.stacks}`,
+                    `${sign}${entry.amount} ${entry.def.effect}`,
+                    BATTLE_COLORS.warning
+                );
+                row.title = `${entry.name}\n${entry.def.description}`;
+                box.appendChild(row);
+            }
+            if (regen < 0) {
+                box.appendChild(el('div', {
+                    className: 'am-battle-warning',
+                    text: `Grave Rot: ${-regen} necrotic damage per regeneration tick.`
+                }));
+            }
+            host.appendChild(box);
+        }
+    }
+
+    function battleFoeInspection(foe) {
+        const tier = enemyTier(foe.level);
+        const passive = COMBAT_AFFLICTIONS[foe.passive];
+        const telegraph = telegraphEffects(foe);
+        const lines = [
+            `ATK ${foe.atk} · Base DEF ${foe.def} · Tier ${tier}`
+        ];
+        const roleText = {
+            brute: 'Guards other opponents against direct attacks and Stun. Reduces Overrun damage against protected allies.',
+            archer: `Threatens the backline for ${3 * tier + foe.level} damage. A spike doubles that damage.`,
+            mender: `Restores up to ${10 * tier} HP to a wounded ally while a Brute survives. Otherwise resorts to weak melee attacks.`,
+            hexer: `Applies Hex, reducing crew ATK and frontline DEF by ${2 * tier} per stack.`,
+            buffer: `Bolsters the formation with +${3 * tier} DEF and increases frontline pressure.`,
+            elite: 'A powerful opponent with a stacking passive and telegraphed abilities.',
+            boss: 'A regional threat with a stacking passive, telegraphed abilities and potential reinforcements.'
+        };
+        if (roleText[foe.role]) lines.push('', roleText[foe.role]);
+        if (passive) {
+            const unit = foe.passive === 'serrated_bleed' ? tier : 2 * tier;
+            lines.push('', `PASSIVE · ${passive.name}`,
+                passive.description,
+                `${foe.passive === 'serrated_bleed' ? '+' : '−'}${unit} ${passive.effect} per stack.`);
+        }
+        if (telegraph) {
+            const description = {
+                berserk_heavy_windup: 'Doubles Base Bleed and adds an extra affliction stack on eligible responses.',
+                spiked_carapace: `Gains ${6 * tier} DEF. Reflects Q’tik’s personal damage and destroys participating loose weasels.`,
+                sweeping_cleave: 'Destroys a participating loose weasel and threatens 10% of Tansy’s maximum Veil on successful frontline responses.',
+                aether_drain: `Restores up to ${10 * tier} HP per qualifying enemy hit.`,
+                call_reinforcements: 'Calls additional opponents before the opening exchange unless interrupted.'
+            }[telegraph.name];
+            lines.push('', `TELEGRAPH · ${telegraphLabel(telegraph.name)}`,
+                description || '', 'A successful Stun on this opponent cancels the telegraph.');
+        }
+        return lines.join('\n');
+    }
+
+    function makeBattleFoes(encounter, onSelect = null) {
+        const list = el('div', { className: 'am-foe-list' });
+        const cards = [];
+        const refresh = () => {
+            for (const { card, button, id } of cards) {
+                const selected = Boolean(onSelect && combatSelections.target === id);
+                card.dataset.selected = String(selected);
+                button.setAttribute('aria-pressed', String(selected));
+            }
+        };
+
+        encounter.foes.forEach((foe, index) => {
+            if (foe.hp <= 0) return;
+            const passive = COMBAT_AFFLICTIONS[foe.passive];
+            const label = battleFoeName(foe, index);
+            const role = combatFoeLabel(foe, index);
+            const button = el('button', {
+                type: 'button',
+                className: 'am-foe-select',
+                disabled: !onSelect,
+                onClick: () => {
+                    if (!onSelect) return;
+                    onSelect(foe.id);
+                    refresh();
+                }
+            },
+                el('div', { className: 'am-battle-line' },
+                    el('span', { className: 'am-battle-name', text: label }),
+                    el('b', { text: `Lv ${foe.level}`, style: { color: '#9caab8' } })
+                ),
+                battleMeter(foe.hp, foe.maxHp, '#ef4444'),
+                el('div', { className: 'am-battle-line am-battle-meta' },
+                    el('span', { text: foe.identity ? role : `Tier ${enemyTier(foe.level)}` }),
+                    el('span', { text: `${foe.hp}/${foe.maxHp} HP` })
+                ),
+                passive ? el('div', {
+                    className: 'am-battle-meta',
+                    style: { color: '#e9a46d' },
+                    text: `Passive: ${passive.name}`
+                }) : null,
+                foe.nextTelegraph ? el('div', {
+                    className: 'am-battle-warning',
+                    text: `⚠ ${telegraphLabel(foe.nextTelegraph)}`
+                }) : null
+            );
+            const card = el('div', { className: 'am-foe' },
+                button,
+                el('details', null,
+                    el('summary', { text: 'Inspect opponent' }),
+                    el('div', {
+                        className: 'aethermoor-ui-text',
+                        text: battleFoeInspection(foe)
+                    })
+                )
+            );
+            cards.push({ card, button, id: foe.id });
+            list.appendChild(card);
+        });
+        refresh();
+        return list;
+    }
+
+    function appendBattleHistory(host, encounter) {
+        const turns = encounter?.narrativeTurns || [];
+        if (!turns.length) return;
+        const colors = BATTLE_COLORS;
+        const names = new Map(encounter.foes.map((foe, index) =>
+            [foe.id, battleFoeName(foe, index)]
+        ));
+        const name = id => names.get(id) || 'Opponent';
+        const who = owner => owner === 'qtik' ? 'Q’tik' : 'Tansy’s Veil';
+        const sum = entries => entries.reduce((n, e) => n + Number(e.amount || 0), 0);
+        const damage = turns.flatMap(t => t.damageEvents || []);
+        const vitality = turns.flatMap(t => t.vitalityEvents || []);
+        const defense = turns.flatMap(t => t.defenseEvents || []);
+        const total = (kind, owner = null) => sum(vitality.filter(e =>
+            e.kind === kind && (!owner || e.owner === owner)
+        ));
+
+        const summary = el('details', {
+            className: 'am-battle-summary',
+            open: encounter.status !== 'active'
+        }, el('summary', {
+            text: `BATTLE SUMMARY · ${turns.length} turns · ${sum(damage)} damage`
+        }));
+        summary.appendChild(battleEvent('Total damage dealt', String(sum(damage)), colors.damage));
+        for (const [source, label] of Object.entries(COMBAT_DAMAGE_NAMES)) {
+            const amount = sum(damage.filter(e => e.source === source));
+            if (!amount) continue;
+            summary.appendChild(battleEvent(`  ${label}`, String(amount),
+                ['keen_edge', 'thorns_ward'].includes(source) ? colors.keystone :
+                source === 'shadow_mender' ? colors.shadow : colors.muted));
+        }
+        for (const owner of ['qtik', 'tansy']) {
+            summary.appendChild(battleEvent(`${who(owner)} · Damage taken`,
+                `−${total('damage', owner)}`, colors.damage));
+            const healed = total('healing', owner);
+            if (healed) summary.appendChild(battleEvent(`${who(owner)} · Restored`,
+                `+${healed}`, colors.healing));
+        }
+        for (const [source, label] of Object.entries(COMBAT_VITALITY_NAMES)) {
+            const events = vitality.filter(e => e.source === source && e.kind !== 'damage');
+            if (!events.length) continue;
+            summary.appendChild(battleEvent(label,
+                `${sum(events)} ${events[0].kind === 'prevention' ? 'prevented' : 'restored'}`,
+                events[0].kind === 'prevention' ? colors.keystone : colors.healing));
+        }
+        const redirected = defense.reduce((n, e) => n + Number(e.redirected || 0), 0);
+        if (redirected) summary.appendChild(battleEvent('Bodyguard · Redirected',
+            `${redirected} toward Q’tik`, colors.control));
+        const lost = turns.reduce((n, t) => n + Number(t.crewCondition?.weaselsDestroyed || 0), 0);
+        const restored = turns.reduce((n, t) => n + Number(t.crewCondition?.weaselsRestored || 0), 0);
+        if (lost || restored) summary.appendChild(battleEvent('Loose Shadow-Weasels',
+            `−${lost} lost · +${restored} momentum`, colors.shadow));
+        host.appendChild(summary);
+
+        const log = el('div', { className: 'am-battle-log' });
+        for (const turn of [...turns].reverse()) {
+            const actions = turn.actions || {};
+            const title = actions.flee ? 'Escape failed' :
+                `${actions.qtik || 'Down'} / ${actions.tansy || 'Down'}`;
+            const section = el('details', {
+                className: 'am-battle-turn',
+                open: turn === turns.at(-1)
+            }, el('summary', { text: `Turn ${turn.turn} · ${title}` }));
+            const hits = turn.damageEvents || [];
+            const changes = turn.vitalityEvents || [];
+            const afflictions = turn.afflictionEvents || [];
+            const guards = turn.defenseEvents || [];
+            const recipients = turn.recipients;
+            section.appendChild(el('div', {
+                className: 'am-battle-outcome',
+                text: [
+                    `${sum(hits)} dealt`,
+                    `${sum(changes.filter(e => e.kind === 'damage'))} taken`,
+                    `${sum(changes.filter(e => e.kind === 'healing'))} restored`,
+                    `${hits.filter(e => e.defeated).length} defeated`
+                ].join(' · ')
+            }));
+            if (recipients?.stun) {
+                section.appendChild(battleEvent('Stun',
+                    recipients.interceptedStun
+                        ? `${name(recipients.stun)} intercepted for ${name(recipients.intended)}`
+                        : name(recipients.stun), colors.control));
+            }
+            for (const note of turn.controlNotes || []) {
+                section.appendChild(battleEvent('Control', note, colors.control));
+            }
+            const exchanges = [0, ...Array.from({ length: turn.exchangesResolved || 0 }, (_, i) => i + 1), 'end'];
+            for (const ex of exchanges) {
+                const rows = [];
+                const detail = turn.exchangeDetails?.find(e => e.exchange === ex);
+                const target = recipients?.attacks?.find(e => e.exchange === ex)?.target;
+                if (target) rows.push(battleEvent('Attack focus', name(target), colors.control));
+                for (const e of hits.filter(e => e.exchange === ex)) {
+                    const source = COMBAT_DAMAGE_NAMES[e.source] || 'Attack';
+                    const label = `${source}${e.spillover ? ' · spillover' : ''} → ${name(e.target)}`;
+                    const row = battleEvent(label,
+                        `−${e.amount} · ${e.defeated ? 'Defeated' : `${e.hpAfter} HP left`}`,
+                        colors.damage);
+                    if (['keen_edge', 'thorns_ward'].includes(e.source)) {
+                        row.firstChild.style.color = colors.keystone;
+                    } else if (e.source === 'shadow_mender') {
+                        row.firstChild.style.color = colors.shadow;
+                    }
+                    rows.push(row);
+                }
+                for (const e of guards.filter(e => e.exchange === ex)) {
+                    rows.push(battleEvent(`Bodyguard · ${name(e.attacker)}`,
+                        `${e.redirected} redirected · ${e.remaining} through`, colors.control));
+                }
+                for (const e of changes.filter(e => e.exchange === ex)) {
+                    const source = COMBAT_VITALITY_NAMES[e.source] || e.source;
+                    const prevented = e.kind === 'prevention';
+                    const healed = e.kind === 'healing';
+                    rows.push(battleEvent(`${who(e.owner)} · ${source}`,
+                        prevented ? `${e.amount} prevented` :
+                            `${healed ? '+' : '−'}${e.amount} · ${e.hpAfter} left`,
+                        prevented ? colors.keystone : healed ? colors.healing : colors.damage));
+                }
+                for (const e of afflictions.filter(e => e.exchange === ex)) {
+                    if (e.action === 'immunity') {
+                        rows.push(battleEvent('Cleansing Tonic',
+                            `${e.stacksRemoved} removed · Immune this turn`, colors.healing));
+                        continue;
+                    }
+                    const def = COMBAT_AFFLICTIONS[e.type];
+                    if (!def) continue;
+                    const cleared = ['tonic', 'mender'].includes(e.action);
+                    const text = e.action === 'blocked' ? 'Blocked' :
+                        cleared ? `${e.before} → ${e.after} stacks` :
+                        `${e.after} stacks · ${e.type === 'serrated_bleed' ? '+' : '−'}${e.penalty} ${def.effect}`;
+                    const row = battleEvent(
+                        `${def.name} · ${e.action === 'mender' ? 'Shadow-Mender' : e.action === 'tonic' ? 'Tonic' : name(e.source)}`,
+                        text, cleared || e.action === 'blocked' ? colors.healing : colors.warning);
+                    row.title = def.description;
+                    rows.push(row);
+                }
+                for (const note of detail?.notes || []) {
+                    rows.push(battleEvent('Effect', note, colors.control));
+                }
+                if (!rows.length && !detail) continue;
+                const rolls = detail ? ` · P:${detail.playerRoll ?? '–'} E:${detail.enemyRoll ?? '–'}` : '';
+                section.appendChild(el('details', {
+                    className: 'am-battle-exchange',
+                    open: turn === turns.at(-1)
+                }, el('summary', {
+                    text: ex === 0 ? 'Preparation' : ex === 'end' ? 'End of turn' : `Exchange ${ex}${rolls}`
+                }), ...rows));
+            }
+            if (turn.crewCondition) {
+                const c = turn.crewCondition;
+                section.appendChild(el('div', {
+                    className: 'am-battle-outcome',
+                    text: `Q’tik ${c.qtikHp}/${c.qtikMaxHp} · Tansy ${c.tansyHp}/${c.tansyMaxHp} · ${c.weasels} loose summons`
+                }));
+            }
+            log.appendChild(section);
+        }
+        host.append(el('div', { className: 'am-battle-heading', text: 'COMBAT LOG · NEWEST FIRST' }), log);
     }
 
     function renderCombatInterface(host, state, { inWindow = false } = {}) {

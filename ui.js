@@ -605,9 +605,10 @@ export function createAethermoorUi(api) {
 
 .aethermoor-crew-rosters {
     display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-columns:minmax(0,1fr);
     gap:12px;
     margin-top:8px;
+    min-width:0;
 }
 
 .aethermoor-gear-roster {
@@ -645,11 +646,11 @@ export function createAethermoorUi(api) {
 
 .aethermoor-gear-row {
     display:grid;
-    grid-template-columns:minmax(72px, .7fr) minmax(0, 2fr) minmax(92px, 1fr);
-    gap:8px;
+    grid-template-columns:78px minmax(0,1fr) 130px;
+    gap:10px;
     align-items:center;
     min-width:0;
-    padding:8px 0;
+    padding:6px 0;
     border-bottom:1px solid #1f2730;
 }
 
@@ -671,14 +672,13 @@ export function createAethermoorUi(api) {
 .aethermoor-gear-item {
     min-width:0;
 }
-
 .aethermoor-gear-name {
     min-width:0;
-    overflow-wrap:anywhere;
+    white-space:normal;
+    word-break:normal;
+    overflow-wrap:break-word;
     color:#ffffff;
-    font-size:11px;
-    font-weight:700;
-    line-height:1.3;
+    font:600 12px/1.4 'Segoe UI',Tahoma,sans-serif;
 }
 
 .aethermoor-gear-meta {
@@ -707,18 +707,38 @@ export function createAethermoorUi(api) {
     font:10px Consolas,monospace;
 }
 
-@media (max-width:760px) {
-    .aethermoor-crew-rosters {
-        grid-template-columns:1fr;
-    }
+.aethermoor-charsheet-window {
+    container-type:inline-size;
+    container-name:aethermoor-sheet;
+}
 
+@container aethermoor-sheet (max-width:480px) {
     .aethermoor-gear-row {
         grid-template-columns:72px minmax(0,1fr);
+        gap:3px 8px;
     }
 
     .aethermoor-gear-bonuses {
         grid-column:2;
         text-align:left;
+    }
+
+    .aethermoor-charsheet-stats {
+        grid-template-columns:repeat(2,minmax(0,1fr));
+    }
+
+    .aethermoor-charsheet-bag .aethermoor-bag-grid {
+        grid-template-columns:minmax(0,1fr);
+    }
+}
+
+@container aethermoor-sheet (max-width:340px) {
+    .aethermoor-gear-row {
+        grid-template-columns:minmax(0,1fr);
+    }
+
+    .aethermoor-gear-bonuses {
+        grid-column:1;
     }
 }
 
@@ -731,11 +751,48 @@ export function createAethermoorUi(api) {
 .aethermoor-doll-spacer { display:flex; align-items:center; justify-content:center; min-height:68px; opacity:0.22; pointer-events:none; }
 .aethermoor-charsheet-window { display:flex; flex-direction:column; overflow:hidden; height:min(85vh,800px); }
 .aethermoor-charsheet-window .aethermoor-shop-header { position:static; flex:0 0 auto; }
-.aethermoor-charsheet-body { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; overflow-y:auto; padding-top:4px; }
-.aethermoor-charsheet-top { flex:0 0 auto; }
-.aethermoor-charsheet-bag { display:flex; flex-direction:column; flex:1 1 auto; min-height:180px; margin-top:12px; padding-top:10px; border-top:1px solid #2b3542; }
-.aethermoor-charsheet-bag > h3 { flex:0 0 auto; margin:0 0 8px; color:#ffffff; font-size:12px; }
-.aethermoor-charsheet-bag-scroll { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
+.aethermoor-charsheet-body {
+    display:block;
+    flex:1 1 auto;
+    min-width:0;
+    min-height:0;
+    overflow-y:auto;
+    overflow-x:hidden;
+    scrollbar-gutter:stable;
+    padding:4px 5px 12px 0;
+}
+
+.aethermoor-charsheet-top {
+    display:block;
+    min-width:0;
+}
+
+.aethermoor-charsheet-bag {
+    display:block;
+    min-width:0;
+    margin-top:12px;
+    padding-top:10px;
+    border-top:1px solid #2b3542;
+}
+
+.aethermoor-charsheet-bag > h3 {
+    margin:0 0 8px;
+    color:#ffffff;
+    font-size:12px;
+}
+
+.aethermoor-charsheet-bag-scroll {
+    display:block;
+    min-width:0;
+    height:auto;
+    max-height:none;
+    overflow:visible;
+}
+
+.aethermoor-bag-controls[hidden] {
+    display:none;
+}
+
 .aethermoor-bag-controls {
     display:flex;
     flex-wrap:wrap;
@@ -793,8 +850,21 @@ export function createAethermoorUi(api) {
 .aethermoor-bag-card:hover { border-color:#4da6ff; }
 .aethermoor-bag-card-head { display:flex; align-items:baseline; justify-content:space-between; gap:6px; color:#9caab8; font-size:10px; text-transform:uppercase; letter-spacing:0.4px; }
 .aethermoor-bag-card-meta { flex-shrink:0; white-space:nowrap; color:#6e7f91; }
-.aethermoor-bag-card-name { font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.aethermoor-bag-card-trinket { color:#ffd166; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.aethermoor-bag-card-name {
+    font:600 12px/1.4 'Segoe UI',Tahoma,sans-serif;
+    white-space:normal;
+    word-break:normal;
+    overflow-wrap:break-word;
+}
+
+.aethermoor-bag-card-trinket {
+    color:#ffd166;
+    font-size:11px;
+    line-height:1.4;
+    white-space:normal;
+    overflow-wrap:break-word;
+}
+
 .aethermoor-bag-card-foot { display:grid; gap:4px; margin-top:auto; padding-top:5px; border-top:1px solid #1f2730; }
 .aethermoor-bag-card-row { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; }
 .aethermoor-bag-card-diff { min-width:0; overflow-wrap:anywhere; }
@@ -3506,7 +3576,14 @@ function inventorySlotDiff(gear, item, compareSlot) {
     }
 
     function gearAllocationEntries(item) {
-    const allocation = item?.allocation || {};
+    const allocation = item?.allocation || (
+        item?.owner &&
+        item?.slot &&
+        !item.classRestricted &&
+        gearItemStat(item) > 0
+            ? gearBonus(item.owner, item.slot, item)
+            : {}
+    );
     const entries = [];
 
     const labels = [
@@ -3740,7 +3817,7 @@ function gearItemSummary(item) {
                 const filled = stat > 0;
                 const rarityColor = filled ? gearRarityColor(item) : '#6e7f91';
                 const allocationText = filled
-                    ? gearAllocationText(item)
+                    ? gearAllocationText({ ...item, owner, slot })
                     : 'Empty slot';
 
                 const itemName = filled

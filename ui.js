@@ -2448,11 +2448,34 @@ export function createAethermoorUi(api) {
             titleText: `System Log // Trade · ${settlement.label}`,
             summaryText: `${zoneDisplayName(state, state.zone)} (z${state.zone}) · Purse: ${state.crew.purse}s${repNote}\nSelect items to buy or sell, then click Confirm.`,
             onConfirm: async (confirm, win) => {
-                if (!selectedBuys.size && !selectedSales.size) {
-                    toastr.warning('Select at least one item first.', 'Aethermoor');
-                    return;
-                }
-                confirm.disabled = true;
+        if (!selectedBuys.size && !selectedSales.size) {
+            toastr.warning(
+                'Select at least one item first.',
+                'Aethermoor'
+            );
+            return;
+        }
+
+        const selectedKeystoneSales =
+            [...selectedSales.values()]
+                .filter(entry => entry.isKeystone);
+
+        if (selectedKeystoneSales.length > 0) {
+            const confirmed = window.confirm(
+                'You are about to sell Keystone Trinket(s):\n\n' +
+                selectedKeystoneSales
+                    .map(entry => `★ ${entry.name || 'Keystone Trinket'}`)
+                    .join('\n') +
+                '\n\nKeystones can be reforged in later regions, ' +
+                'but this sale permanently removes the selected copy.\n\n' +
+                'Sell anyway?'
+            );
+
+            if (!confirmed) return;
+        }
+
+        confirm.disabled = true;
+
                 try {
                     const committed = await runStoredMechanic({
                         cases: [{
@@ -2460,6 +2483,7 @@ export function createAethermoorUi(api) {
                             kind: 'vendor',
                             action: 'commit',
                             basket: {
+                                allowKeystoneSales,
                                 buy: [...selectedBuys.values()].map(({ number, variant }) => ({ number, variant })),
                                 sell: [...selectedSales.values()].map(({ location, owner, slot, index }) => ({
                                     location,
@@ -2482,37 +2506,166 @@ export function createAethermoorUi(api) {
             }
         });
 
-        const merchant = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'MERCHANT OFFERS' }));
-        const crew = el('section', { className: 'aethermoor-trade-column' }, el('h3', { text: 'CREW OFFERS' }));
-        columns.append(merchant, crew);
+    let allowKeystoneSales = false;
 
-        function refresh() {
-            for (const { key, wornKey, skip } of buyButtons) {
-                if (skip && !selectedSales.has(wornKey) && selectedBuys.has(key)) selectedBuys.delete(key);
+    const merchant = el(
+        'section',
+        {
+            className: 'aethermoor-trade-column'
+        },
+        el('h3', { text: 'MERCHANT OFFERS' })
+    );
+
+    const crew = el(
+        'section',
+        {
+            className: 'aethermoor-trade-column'
+        },
+        el('h3', { text: 'CREW OFFERS' })
+    );
+
+    const keystoneNotice = el(
+        'div',
+        {
+            className: 'aethermoor-vendor-detail',
+            style: {
+                marginBottom: '8px',
+                padding: '7px',
+                color: '#e9d5ff',
+                background: '#171323',
+                border: '1px solid #7c3aed',
+                borderLeft: '3px solid #7c3aed'
             }
-            const cost = [...selectedBuys.values()].reduce(
-                (sum, c) => sum + stock.catalog.find(e => e.number === c.number).price, 0
-            );
-            const proceeds = [...selectedSales.values()].reduce((sum, c) => sum + c.proceeds, 0);
-            const remaining = state.crew.purse + proceeds - cost;
+        },
+        el('b', {
+            text: 'Keystone Trinkets are protected by default.'
+        }),
+        el('div', {
+            style: {
+                marginTop: '4px'
+            },
+            text:
+                'They can be reforged at later Blacksmiths. Enable sales only when you intentionally want to remove one.'
+        })
+    );
 
-            ledger.textContent = `Crew offers +${proceeds}s · Merchant offers −${cost}s\nProjected purse: ${remaining}s · Click Confirm to complete trade.`;
-            ledger.style.color = remaining < 0 ? '#f87171' : '#ffd166';
+    const keystoneToggle = el('label', {
+        style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            marginBottom: '8px',
+            padding: '6px',
+            color: '#ffd166',
+            background: '#181d23',
+            border: '1px solid #2b3542',
+            cursor: 'pointer',
+            fontWeight: '700'
+        }
+    });
 
-            for (const { button, key, wornKey, skip, price, number, variant } of buyButtons) {
-                const selected = selectedBuys.get(key);
-                const isSelected = selected?.number === number && selected?.variant === variant;
-                const floorBlocked = skip && !selectedSales.has(wornKey);
-                button.setAttribute('aria-pressed', String(isSelected));
-                button.disabled = floorBlocked || (!selected && remaining < price);
-                button.title = floorBlocked
-                    ? 'Worn gear already meets this zone’s vendor floor (select the worn item to sell to replace it).'
-                    : '';
-            }
-            for (const { button, key } of saleButtons) {
-                button.setAttribute('aria-pressed', String(selectedSales.has(key)));
+    const keystoneCheckbox = el('input', {
+        type: 'checkbox',
+        checked: false,
+        onChange: () => {
+            allowKeystoneSales = keystoneCheckbox.checked;
+            refresh();
+        }
+    });
+
+    keystoneToggle.append(
+        keystoneCheckbox,
+        el('span', {
+            text: 'Allow Keystone Trinket sales'
+        })
+    );
+
+    crew.append(keystoneNotice, keystoneToggle);
+    columns.append(merchant, crew);
+
+    function refresh() {
+        for (const { key, wornKey, skip } of buyButtons) {
+            if (
+                skip &&
+                !selectedSales.has(wornKey) &&
+                selectedBuys.has(key)
+            ) {
+                selectedBuys.delete(key);
             }
         }
+
+        const cost = [...selectedBuys.values()].reduce(
+            (sum, c) =>
+                sum + stock.catalog.find(e => e.number === c.number).price,
+            0
+        );
+
+        const proceeds = [...selectedSales.values()].reduce(
+            (sum, c) => sum + c.proceeds,
+            0
+        );
+
+        const remaining =
+            state.crew.purse + proceeds - cost;
+
+        ledger.textContent =
+            `Crew offers +${proceeds}s · Merchant offers −${cost}s\n` +
+            `Projected purse: ${remaining}s · Click Confirm to complete trade.`;
+
+        ledger.style.color =
+            remaining < 0 ? '#f87171' : '#ffd166';
+
+        for (const {
+            button,
+            key,
+            wornKey,
+            skip,
+            price,
+            number,
+            variant
+        } of buyButtons) {
+            const selected = selectedBuys.get(key);
+            const isSelected =
+                selected?.number === number &&
+                selected?.variant === variant;
+            const floorBlocked =
+                skip && !selectedSales.has(wornKey);
+
+            button.setAttribute(
+                'aria-pressed',
+                String(isSelected)
+            );
+
+            button.disabled =
+                floorBlocked ||
+                (!selected && remaining < price);
+
+            button.title = floorBlocked
+                ? 'Worn gear already meets this zone’s vendor floor (select the worn item to sell to replace it).'
+                : '';
+        }
+
+        for (const sale of saleButtons) {
+            const isSelected =
+                selectedSales.has(sale.key);
+
+            const keystoneBlocked =
+                sale.isKeystone &&
+                !allowKeystoneSales;
+
+            sale.button.setAttribute(
+                'aria-pressed',
+                String(isSelected)
+            );
+
+            sale.button.disabled =
+                keystoneBlocked;
+
+            sale.button.title = keystoneBlocked
+                ? 'Protected Keystone Trinket. Enable Keystone sales above to select it.'
+                : '';
+        }
+    }
 
         const comparisonKeys = {
             crewAtk: ['atk', 'Crew ATK'],
@@ -2566,32 +2719,70 @@ export function createAethermoorUi(api) {
                 buyButtons.push({ button, key, wornKey, skip: entry.skip, price: entry.price, number: entry.number, variant: option.variant });
             }
         }
+    function addSale(item, choice, label) {
+        const rawStat = item.rawStat ?? item.stat;
+        if (!Number.isInteger(rawStat) || rawStat <= 0) return;
 
-        function addSale(item, choice, label) {
-            const rawStat = item.rawStat ?? item.stat;
-            if (!Number.isInteger(rawStat) || rawStat <= 0) return;
-            const key = choice.location === 'worn' ? `worn:${choice.owner}:${choice.slot}` : `bag:${choice.index}`;
-            const proceeds = rawStat * 2;
-            const rarity = String(item.rarity || 'common').toLowerCase();
+        const key = choice.location === 'worn'
+            ? `worn:${choice.owner}:${choice.slot}`
+            : `bag:${choice.index}`;
 
-            const button = el('button', {
-                type: 'button',
-                className: 'aethermoor-trade-option',
-                onClick: () => {
-                    if (selectedSales.has(key)) selectedSales.delete(key);
-                    else selectedSales.set(key, { ...choice, proceeds });
-                    refresh();
+        const proceeds = rawStat * 2;
+        const rarity = String(item.rarity || 'common').toLowerCase();
+        const isKeystone = Boolean(item.trinket?.id);
+
+        const button = el('button', {
+            type: 'button',
+            className: 'aethermoor-trade-option',
+            onClick: () => {
+                if (isKeystone && !allowKeystoneSales) {
+                    toastr.warning(
+                        'Enable Keystone Trinket sales first.',
+                        'Aethermoor'
+                    );
+                    return;
                 }
-            },
-                el('div', { className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`, text: `${item.name || label} · +${proceeds}s` }),
+
+                if (selectedSales.has(key)) {
+                    selectedSales.delete(key);
+                } else {
+                    selectedSales.set(key, {
+                        ...choice,
+                        proceeds
+                    });
+                }
+
+                refresh();
+            }
+        },
+
                 el('div', {
-                    className: 'aethermoor-vendor-detail',
-                    text: [choice.location === 'worn' ? 'Worn' : 'Bag', gearSlotLabel(item, choice.slot), `Stat ${rawStat}`].filter(Boolean).join(' · ')
-                })
+                className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`,
+                style: isKeystone
+                    ? { color: '#e9d5ff' }
+                    : null,
+                text:
+                    `${isKeystone ? '★ ' : ''}` +
+                    `${item.name || label} · +${proceeds}s`
+            }),
+
+            el('div', {
+                className: 'aethermoor-vendor-detail',
+                text: [
+                    choice.location === 'worn' ? 'Worn' : 'Bag',
+                    gearSlotLabel(item, choice.slot),
+                    `Stat ${rawStat}`,
+                    isKeystone ? 'Protected' : null
+                ].filter(Boolean).join(' · ')
+            })
             );
 
             crew.appendChild(button);
-            saleButtons.push({ button, key });
+                    saleButtons.push({
+            button,
+            key,
+            isKeystone
+        });
         }
 
         (state.inventory.bagReserves || []).forEach((item, index) => addSale(item, { location: 'bag', index }, 'Bag Reserves'));

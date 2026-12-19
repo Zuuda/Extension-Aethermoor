@@ -20875,7 +20875,8 @@ globalThis.aethermoorMechanicsInterceptor =
         // progress every reply, independently of location-specific
         // discovery briefings and cargo handover instructions.
         const openQuestPacket = questJournalContextPacket(
-            questJournal?.accepted || []
+            questJournal?.accepted || [],
+            contextState
         );
 
         if (openQuestPacket) {

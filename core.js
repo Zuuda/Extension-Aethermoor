@@ -1319,7 +1319,10 @@ export function combatFoeLabel(foe, index) {
         boss: 'Boss'
     };
 
-    return `${roleNames[foe.role] || foe.role} ${index + 1}`;
+    const role = roleNames[foe.role] || foe.role;
+    return foe.identity
+        ? `${foe.identity} (${role})`
+        : `${role} ${index + 1}`;
 }
 
 export function narrativeFoeLabel(_foe, index) {

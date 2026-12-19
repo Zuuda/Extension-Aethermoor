@@ -569,6 +569,44 @@ export const GEAR_QUALITY_MULTIPLIERS = {
     4: 1.10
 };
 
+export const SKILL_TOME_CATALOG = {
+    martial: {
+        label: 'Martial',
+        skills: [
+            'Shield Bash', 'Twin Fang Strike', 'Riposte',
+            'Sundering Blow', 'Piercing Shot', 'Whirlwind',
+            'Quick Draw', 'Vaulting Strike', 'Iron Stance',
+            'Disarming Cut', 'Volley', 'Shoulder Charge'
+        ]
+    },
+    arcane: {
+        label: 'Arcane',
+        skills: [
+            'Chain Lightning', 'Mana Barrier', 'Blink',
+            'Flame Lance', 'Stone Skin', 'Arcane Sight',
+            'Gravity Well', 'Frost Nova', 'Lightweaving',
+            'Spectral Hand', 'Wind Step', 'Aether Binding'
+        ]
+    },
+    life_skill: {
+        label: 'Life Skill',
+        skills: [
+            'Alchemy', 'Blacksmithing', 'Herbalism',
+            'Cooking', 'Fishing', 'Cartography',
+            'Leatherworking', 'Enchanting', 'Mining',
+            'Jewelry Crafting', 'Tailoring', 'Artificing'
+        ]
+    }
+};
+
+export const SKILL_TOME_PROFICIENCIES = {
+    common: 'Novice',
+    uncommon: 'Apprentice',
+    rare: 'Journeyman',
+    epic: 'Expert',
+    legendary: 'Master'
+};
+
 export const KEYSTONE_TRINKETS = {
     tansy: [
         {

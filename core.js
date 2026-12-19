@@ -8,7 +8,9 @@
 import {
     ZONE_NAMES,
     KEYSTONE_TRINKETS,
-    AETHERMOOR_ACHIEVEMENTS
+    AETHERMOOR_ACHIEVEMENTS,
+    ORDINARY_GEAR_PROFILES,
+    GEAR_QUALITY_MULTIPLIERS
 } from './data.js';
 
 export function worldHash(text) {
@@ -216,48 +218,162 @@ export function mobStats(level, role) {
     throw new Error(`Unknown mob role: ${role}`);
 }
 
-export function gearBonus(owner, slot, item) {
-    /*
-     * Empty slot objects are treated as empty gear. This allows compact
-     * test fixtures such as gear: { tansy: {}, qtik: {} }.
-     */
-    if (item === null || item === undefined || Object.keys(item).length === 0) {
-        return { atk: 0, def: 0, hp: 0, luk: 0 };
-    }
+function emptyGearBonus() {
+    return {
+        atk: 0,
+        def: 0,
+        hp: 0,
+        luk: 0
+    };
+}
 
-    const stat = int(item.stat, `${owner}.${slot}.stat`);
+function roundGearBonus(value) {
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    return Math.max(1, Math.round(value));
+}
+
+function legacyGearBonus(owner, slot, item) {
+    const result = emptyGearBonus();
+    const stat = int(
+        Number(item.stat ?? item.rawStat),
+        `${owner}.${slot}.stat`,
+        1
+    );
     const variant = item.variant;
-    const result = { atk: 0, def: 0, hp: 0, luk: 0 };
 
     if (owner === 'tansy') {
         assert(TANSY_SLOTS.includes(slot), `Invalid Tansy slot: ${slot}`);
+
         if (slot === 'weapon') {
             result.atk = 2 * stat;
         } else if (slot === 'gloves') {
             result.atk = stat;
         } else if (slot === 'chest' || slot === 'trousers') {
             result.hp = 5 * stat;
-            result.luk = stat > 0 ? 1 : 0;
+            result.luk = 1;
         } else {
-            assert(MODULAR_TANSY.has(slot), `Invalid Tansy slot: ${slot}`);
+            assert(
+                MODULAR_TANSY.has(slot),
+                `Invalid Tansy slot: ${slot}`
+            );
+
             if (stat > 0) {
-                assert(['vitality', 'luck'].includes(variant), `${slot} needs exactly one tuning variant`);
-                if (variant === 'vitality') result.hp = 5 * stat;
-                else result.luk = stat;
+                assert(
+                    ['vitality', 'luck'].includes(variant),
+                    `${slot} needs exactly one tuning variant`
+                );
+
+                if (variant === 'vitality') {
+                    result.hp = 5 * stat;
+                } else {
+                    result.luk = stat;
+                }
             }
         }
     } else if (owner === 'qtik') {
         assert(QTIK_SLOTS.includes(slot), `Invalid Q'tik slot: ${slot}`);
+
         if (stat > 0) {
-            assert(['vitality', 'bulwark'].includes(variant), `${slot} needs exactly one tuning variant`);
-            if (variant === 'vitality') result.hp = 15 * stat;
-            else result.def = 2 * stat;
+            assert(
+                ['vitality', 'bulwark'].includes(variant),
+                `${slot} needs exactly one tuning variant`
+            );
+
+            if (variant === 'vitality') {
+                result.hp = 15 * stat;
+            } else {
+                result.def = 2 * stat;
+            }
         }
     } else {
         throw new Error(`Unknown gear owner: ${owner}`);
     }
 
     return result;
+}
+
+export function gearProfile(owner, slot) {
+    const profile = ORDINARY_GEAR_PROFILES[owner]?.[slot];
+
+    assert(
+        profile,
+        `No ordinary gear profile for ${owner}.${slot}`
+    );
+
+    return profile;
+}
+
+export function gearAllocation(
+    owner,
+    slot,
+    rawStat,
+    qualityRoll = 2
+) {
+    assert(
+        Number.isInteger(rawStat) && rawStat > 0,
+        'Gear rawStat must be a positive integer'
+    );
+
+    const multiplier =
+        GEAR_QUALITY_MULTIPLIERS[qualityRoll];
+
+    assert(
+        Number.isFinite(multiplier),
+        `Unsupported gear quality roll: ${qualityRoll}`
+    );
+
+    const profile = gearProfile(owner, slot);
+    const allocation = emptyGearBonus();
+
+    for (const [key, unitsPerPoint] of Object.entries(profile)) {
+        const value = Number(unitsPerPoint) * rawStat * multiplier;
+
+        if (key === 'atk') allocation.atk = roundGearBonus(value);
+        if (key === 'def') allocation.def = roundGearBonus(value);
+        if (key === 'hp') allocation.hp = roundGearBonus(value);
+        if (key === 'luk') allocation.luk = roundGearBonus(value);
+    }
+
+    return allocation;
+}
+
+export function gearBonus(owner, slot, item) {
+    /*
+     * Empty slot objects are treated as empty gear. This allows compact
+     * test fixtures such as gear: { tansy: {}, qtik: {} }.
+     */
+    if (
+        item === null ||
+        item === undefined ||
+        typeof item !== 'object' ||
+        Object.keys(item).length === 0
+    ) {
+        return emptyGearBonus();
+    }
+
+    /*
+     * New generated items save their resolved allocation. This is
+     * authoritative and prevents stats from changing later because the
+     * crew entered another zone or a formula was tuned.
+     */
+    if (
+        item.allocation &&
+        typeof item.allocation === 'object' &&
+        !Array.isArray(item.allocation)
+    ) {
+        return {
+            atk: Number(item.allocation.atk || 0),
+            def: Number(item.allocation.def || 0),
+            hp: Number(item.allocation.hp || 0),
+            luk: Number(item.allocation.luk || 0)
+        };
+    }
+
+    /*
+     * Keystone trinkets and old-style fixture items retain their existing
+     * behavior. New ordinary drops will not use this fallback.
+     */
+    return legacyGearBonus(owner, slot, item);
 }
 
 /*
@@ -994,39 +1110,33 @@ export function lootStatFromRarity(zone, rarity, baseLevel = null) {
     throw new Error(`Unsupported loot rarity: ${rarity}`);
 }
 
-export function lootBonus(owner, slot, variant, stat) {
-    const result = {
-        crewAtk: 0,
-        tansyMaxHp: 0,
-        qtikMaxHp: 0,
-        frontlineDef: 0,
-        crewLuk: 0
+export function lootBonus(
+    owner,
+    slot,
+    variant,
+    stat,
+    qualityRoll = 2
+) {
+    /*
+     * `variant` remains accepted so callers and saved records stay
+     * structurally compatible. Ordinary generated gear now gets its
+     * resolved hybrid allocation from the slot profile.
+     */
+    const allocation = gearAllocation(
+        owner,
+        slot,
+        stat,
+        qualityRoll
+    );
+
+    return {
+        crewAtk: allocation.atk,
+        tansyMaxHp: owner === 'tansy' ? allocation.hp : 0,
+        qtikMaxHp: owner === 'qtik' ? allocation.hp : 0,
+        frontlineDef: allocation.def,
+        crewLuk: allocation.luk,
+        allocation
     };
-
-    if (owner === 'tansy') {
-        if (slot === 'weapon') {
-            result.crewAtk = stat * 2;
-        } else if (slot === 'gloves') {
-            result.crewAtk = stat;
-        } else if (slot === 'chest' || slot === 'trousers') {
-            result.tansyMaxHp = stat * 5;
-            result.crewLuk = 1;
-        } else if (variant === 'vitality') {
-            result.tansyMaxHp = stat * 5;
-        } else if (variant === 'luck') {
-            result.crewLuk = stat;
-        }
-    }
-
-    if (owner === 'qtik') {
-        if (variant === 'bulwark') {
-            result.frontlineDef = stat * 2;
-        } else if (variant === 'vitality') {
-            result.qtikMaxHp = stat * 15;
-        }
-    }
-
-    return result;
 }
 
 function lootItemName(material, loot) {
@@ -1071,15 +1181,22 @@ export function rollLootFromState(
             ? roll(state, 10)
             : undefined;
 
+    const qualityRoll = roll(state, 4);
+
     return {
         ...resolveLootSeed({
             zone,
             source,
             slotRoll,
             rarityRoll,
+            qualityRoll,
             baseLevel: zoneBaseLevel(state, zone)
         }, state),
-        rolls: { slotRoll, rarityRoll }
+        rolls: {
+            slotRoll,
+            rarityRoll,
+            qualityRoll
+        }
     };
 }
 
@@ -1096,6 +1213,14 @@ export function resolveLootSeed(test, state = null) {
         test.slotRoll >= 1 &&
         test.slotRoll <= RANDOM_LOOT_SLOTS.length,
         `slotRoll must be 1-${RANDOM_LOOT_SLOTS.length} for ${test.source}`
+    );
+
+    const qualityRoll = test.qualityRoll ?? 2;
+
+    assert(
+        Number.isInteger(qualityRoll) &&
+        GEAR_QUALITY_MULTIPLIERS[qualityRoll],
+        'qualityRoll must be 1-4'
     );
 
     const loot = RANDOM_LOOT_SLOTS[test.slotRoll - 1];
@@ -1128,6 +1253,15 @@ export function resolveLootSeed(test, state = null) {
         loot
     );
 
+    const allocation = loot.usable
+        ? gearAllocation(
+            loot.owner,
+            loot.slot,
+            rawStat,
+            qualityRoll
+        )
+        : null;
+
     const item = {
         name: loot.usable && state
             ? cosmeticStockName(
@@ -1145,14 +1279,19 @@ export function resolveLootSeed(test, state = null) {
         rarity: rarityInfo.label,
         rarityColor: rarityInfo.color,
         rawStat,
+        ...(allocation ? { allocation } : {}),
+        qualityRoll,
         bound: false,
         sellValue: rawStat * 2,
-        bonus: lootBonus(
-            loot.owner,
-            loot.slot,
-            loot.variant,
-            rawStat
-        ),
+        bonus: allocation
+            ? lootBonus(
+                loot.owner,
+                loot.slot,
+                loot.variant,
+                rawStat,
+                qualityRoll
+            )
+            : null,
         classRestricted: !loot.usable,
 
         // Only off-class gear and skill tomes may be listed on Aether-Net.

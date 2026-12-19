@@ -12515,12 +12515,17 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
                     targetSlot,
                     oldItem
                 ),
-            bonus: oldItem.bonus || lootBonus(
-                item.owner,
-                targetSlot,
-                oldItem.variant || null,
-                oldItem.stat
-            )
+            bonus: (() => {
+                const a = gearBonus(item.owner, targetSlot, oldItem);
+                return {
+                    crewAtk: a.atk,
+                    frontlineDef: a.def,
+                    crewLuk: a.luk,
+                    tansyMaxHp: item.owner === 'tansy' ? a.hp : 0,
+                    qtikMaxHp: item.owner === 'qtik' ? a.hp : 0,
+                    allocation: clone(a)
+                };
+            })()
         });
     }
 

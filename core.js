@@ -25,13 +25,28 @@ export function worldHash(text) {
 
     return hash >>> 0;
 }
-
 export function worldChoice(world, key, values) {
     assert(values.length > 0, 'World choice needs options');
 
     return values[
         worldHash(`${world.seed}:${key}`) % values.length
     ];
+}
+
+/*
+ * Procedural selection only. Mix the upper and lower bits before
+ * selecting from small ranges, especially binary choices.
+ * Persistent IDs and historical worldHash callers retain their
+ * original behavior. This never advances campaign RNG.
+ */
+export function worldSelectionHash(text) {
+    let value = worldHash(text);
+    value ^= value >>> 16;
+    value = Math.imul(value, 0x7feb352d);
+    value ^= value >>> 15;
+    value = Math.imul(value, 0x846ca68b);
+    value ^= value >>> 16;
+    return value >>> 0;
 }
 
 export function createWorldSeed() {

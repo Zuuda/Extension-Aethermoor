@@ -2719,7 +2719,13 @@ export function combatRecapParts(receipt, state = null) {
     const foeNames = narrativeFoeLabels(receipt?.foeRoster || []);
     const rosterLabels = (receipt?.foeRoster || []).map(foe => {
         const name = foeNames.get(foe.id) || 'Opponent';
-        return `${name} (Lv ${foe.level}${foe.maxHp ? `, ${foe.maxHp} MaxHP` : ''})`;
+        const cue = !foe.identity ? NARRATIVE_ROLE_CUES[foe.role] : null;
+        const reinforcement = foe.id?.includes('-reinforcement-');
+
+        return `${name} (Lv ${foe.level}` +
+            `${foe.maxHp ? `, ${foe.maxHp} MaxHP` : ''}` +
+            `${reinforcement ? ', later reinforcement' : ''})` +
+            (cue ? ` [fiction cue: ${cue}]` : '');
     });
 
     const battleLines = [
@@ -2730,7 +2736,8 @@ export function combatRecapParts(receipt, state = null) {
             : [])
     ];
     battleLines.push(
-        '- Use the established fictional identities and appearances of these opponents. Mechanical role labels are private references, not their names.',
+        '- Preserve registered opponent identities and their established appearances. For unnamed opponents, reuse their descriptions from the discovery scene or invent fitting physical identities from their cues. Never print opponent numbers or use combat roles as fictional names.',
+        '- Reinforcements are not present at the opening of combat. Introduce them only when their arrival is recorded.',
         '- The crew can see System health bars, damage feedback and inspectable afflictions. Use meaningful figures selectively to convey impact, danger and recovery. Do not reproduce a spreadsheet or narrate dice rolls.',
         '- Numerical records are authoritative. Damage contributions are already included in the outcome; do not turn them into additional attacks. End-of-turn conditions precede victory rewards and respawns.',
         ...combatAfflictionGlossary(receipt.narrativeTurns)

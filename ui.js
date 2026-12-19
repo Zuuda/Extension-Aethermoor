@@ -7810,9 +7810,9 @@ function gearItemSummary(item) {
         const baseAndGearAttack = stats.atk - 2 * crew.weasels.active - shadows.attack;
         const summonMult = tansyAction === 'vitals' ? 2 : 1;
         const looseWeaselAtk = tansyAction === 'recall' ? 0 : 2 * activeWeasels * summonMult;
-        const activeShadowAtk = tansyAction === 'recall'
-            ? shadows.archerAttack
-            : (shadows.attack - shadows.archerAttack) + shadows.archerAttack * summonMult;
+        const activeShadowAtk =
+            (shadows.attack - shadows.archerAttack) +
+            shadows.archerAttack * summonMult;
         const qtikBasePenalty = (qtikAction === 'bodyguard' || qtikDown) ? 2 * crew.level : 0;
 
         const unpenalizedAtk = tansyDown
@@ -7991,10 +7991,10 @@ function gearItemSummary(item) {
                     'Brute lives unless Ice Patch is active). Excess damage spills forward.',
 
                 recall:
-                    'Removes loose-weasel attack participation and protects ' +
-                    'loose weasels from Carapace/Cleave destruction (does NOT ' +
-                    'block Sweeping Cleave splash to Tansy; use Bodyguard for that). ' +
-                    'Shadow-Skirmisher attack remains; Q’tik can still take Carapace reflection.',
+                    'Withdraws loose Shadow-Weasels from the attack and protects ' +
+                    'them from Carapace and Sweeping Cleave destruction. ' +
+                    'All fused Shadows remain active. Does not block Cleave ' +
+                    'splash against Tansy or Carapace reflection against Q’tik.',
                 surge:
                     'Once per encounter. Immediately refills all available ' +
                     'loose-weasel slots before exchanges, preserving Shadows. ' +

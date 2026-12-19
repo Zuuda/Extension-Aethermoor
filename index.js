@@ -17997,7 +17997,18 @@ async function runStoredMechanic(args) {
                     caseResult.created
                 )
             )
-                ? travelNarrationPacket(caseResult, nextState)
+                ? [
+                    ...(oneCase?.kind === 'travel' &&
+                        caseResult.created &&
+                        freeZoneSettlement(savedState) &&
+                        !freeZoneSettlement(nextState)
+                        ? [
+                            'DEPARTURE FROM SETTLEMENT: Resolve any explicitly ordered or paid civilian purchases before narrating departure. Do not invent a meal, toll, supply purchase or expense merely because the crew is leaving.',
+                            civilianExpensePacket()
+                        ]
+                        : []),
+                    travelNarrationPacket(caseResult, nextState)
+                ].join('\n\n')
 
             : batch &&
               oneCase?.kind === 'sync_location' &&

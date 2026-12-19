@@ -4215,7 +4215,313 @@ function gearItemSummary(item) {
                 makeGearRoster('qtik', QTIK_SLOTS)
             )
         );
+        const finesseMultiplier = lukTrinketMultiplier(stats.luk, level);
+        const fleeChance = ((1 + fleeBonus) / 6 * 100).toFixed(1);
+        const tansyKeystone = equippedTrinket(crew, 'tansy');
+        const qtikKeystone = equippedTrinket(crew, 'qtik');
+        const tansyPower = trinketBudget(tansyKeystone, stats.luk, level);
+        const thornsPower = qtikKeystone
+            ? Math.max(2, Math.round(
+                gearItemStat(qtikKeystone) * 1.5 + stats.def * 0.5
+            ))
+            : 0;
 
+        const inspections = [
+            {
+                id: 'attack',
+                title: 'Crew Attack',
+                value: stats.atk,
+                summary: 'Determines the strength of the crew’s combined attacks.',
+                sources: [
+                    ['Innate', baseAtk],
+                    ['Loose Shadow-Weasels', weaselAtk],
+                    ['Active Shadows', shadows.attack],
+                    ['Equipment', gearAtk],
+                    ['Achievements', ach.atk]
+                ],
+                effects: [
+                    'Physical damage is reduced by enemy defenses.',
+                    `Ice Melee adds ${fireBonus} Frost damage per exchange at current strength.`,
+                    'Attack-reducing afflictions do not weaken the Frost bonus.'
+                ]
+            },
+            {
+                id: 'defense',
+                title: 'Frontline Defense',
+                value: stats.def,
+                summary: 'Reduces the force of enemy attacks against Q’tik’s frontline.',
+                sources: [
+                    ['Innate', level],
+                    ['Equipment', gearDef],
+                    ['Achievements', ach.def]
+                ],
+                effects: [
+                    `Bodyguard adds ${bodyguardDef} DEF and reduces Base Bleed by 1.`,
+                    'Ordinary frontline hits retain a minimum Base Bleed of 1.',
+                    'Armor Sunder and Hex reduce effective defenses.',
+                    ...(qtikKeystone?.trinket.id === 'thorns_ward'
+                        ? [`Thorns Ward reflects ${thornsPower} damage at normal defense. Its strength changes with effective DEF.`]
+                        : [])
+                ]
+            },
+            {
+                id: 'finesse',
+                title: 'Finesse',
+                value: stats.luk,
+                summary: 'Improves Tansy’s Keystone powers, exploitation of weaknesses and escape chances.',
+                sources: [
+                    ['Innate', Math.floor(level / 2)],
+                    ['Equipment', gearLuk],
+                    ['Achievements', ach.luk]
+                ],
+                effects: [
+                    `Visor: successful disruption grants +${stats.luk} damage on the next connecting strike.`,
+                    `Keystone effectiveness: +${((finesseMultiplier - 1) * 100).toFixed(1)}%.`,
+                    `Escape chance: ${fleeChance}%.`,
+                    ...(tansyKeystone?.trinket.id === 'keen_edge'
+                        ? [`Executioner’s Fang: ${tansyPower} bonus damage on the opening exchange.`]
+                        : []),
+                    ...(tansyKeystone?.trinket.id === 'umbral_ward'
+                        ? [`Umbral Ward: absorbs up to ${tansyPower} damage once per turn at the cost of one loose Shadow-Weasel.`]
+                        : [])
+                ]
+            },
+            {
+                id: 'qtik_hp',
+                title: 'Q’tik · Vitality',
+                value: `${crew.qtik.hp}/${stats.qtikMaxHp} HP`,
+                summary: 'Q’tik’s physical endurance and natural regeneration.',
+                sources: [
+                    ['Innate', 125 + 25 * level],
+                    ['Equipment', gearQtikHp],
+                    ['Achievements', ach.qtikHp]
+                ],
+                effects: [
+                    `Natural regeneration: ${stats.regen} HP per exchange before afflictions.`,
+                    'Necrotic corruption can suppress regeneration and turn it into internal damage.',
+                    'Movement outside combat restores Q’tik to full health.'
+                ]
+            },
+            {
+                id: 'veil',
+                title: 'Tansy · Shadow-Veil',
+                value: `${crew.tansy.hp}/${stats.tansyMaxHp}`,
+                summary: 'A protective veil that absorbs damage directed at Tansy. At zero, the veil shatters and Tansy falls.',
+                sources: [
+                    ['Innate', 35 + 15 * level],
+                    ['Equipment', gearTansyHp],
+                    ['Achievements', ach.tansyHp]
+                ],
+                effects: [
+                    'The Veil does not regenerate through ordinary travel.',
+                    'Potions, lodging and Shadow-Mender healing can restore it.',
+                    `A standard Sweeping Cleave threatens ${Math.ceil(stats.tansyMaxHp * 0.1)} Veil damage per successful response.`,
+                    'Bodyguard completely intercepts Sweeping Cleave splash.'
+                ]
+            },
+            {
+                id: 'summons',
+                title: 'Shadow Summons',
+                value: `${crew.weasels.active + shadows.slots}/${maxSlots} slots`,
+                summary: 'Tansy commands a shared pool of summon slots for loose Shadow-Weasels and fused Shadows.',
+                sources: [],
+                effects: [
+                    `Loose Shadow-Weasels: ${crew.weasels.active} contributing ${weaselAtk} ATK.`,
+                    `Fused Shadows occupy ${shadows.slots} slots and contribute ${shadows.attack} ATK.`,
+                    `Vitals can pierce up to ${vitalsPierce} enemy DEF.`,
+                    `Swarm Momentum restores up to ${momentumQuota} missing loose summons after a full turn while both companions and an enemy survive.`,
+                    level >= SHADOW_UNLOCK_LEVEL
+                        ? 'Each fused Shadow occupies three summon slots.'
+                        : `Shadow fusion unlocks at Level ${SHADOW_UNLOCK_LEVEL}.`
+                ]
+            }
+        ];
+
+        const inspectionHost = el('div', {
+            style: { marginBottom: '8px' }
+        });
+
+        const statButtons = [...topSection.querySelectorAll(
+            '.aethermoor-charsheet-stat'
+        )];
+
+        function showInspection(entry) {
+            inspectionHost.replaceChildren();
+            panel.dataset.inspectedStat = entry?.id || '';
+
+            statButtons.forEach((button, index) => {
+                const selected = inspections[index]?.id === entry?.id;
+                button.setAttribute('aria-expanded', String(selected));
+                button.style.outline = selected ? '1px solid #4da6ff' : '';
+            });
+
+            if (!entry) return;
+
+            const lines = [
+                entry.summary,
+                ...(entry.sources.length ? ['', 'BREAKDOWN'] : []),
+                ...entry.sources.map(([label, value]) =>
+                    `${label}: +${value}`
+                ),
+                '',
+                'CURRENT EFFECTS',
+                ...entry.effects.map(effect => `• ${effect}`)
+            ];
+
+            const section = makeAethermoorSection(
+                `${entry.title.toUpperCase()} · ${entry.value}`,
+                lines.join('\n'),
+                'world'
+            );
+
+            const copy = makeAethermoorAction('Copy for Chat', 'world', async () => {
+                try {
+                    const html =
+                        '<div style="background:#12161c;color:#d0d7de;border:1px solid #2b3542;border-left:3px solid #4da6ff;padding:10px;font:12px/1.5 Segoe UI,sans-serif;max-width:560px;">' +
+                        '<b style="color:#4da6ff;">SYSTEM LOG // ATTRIBUTE INSPECTION</b><br>' +
+                        `<b style="color:#ffffff;">${escapeSystemLogHtml(entry.title)} · ${escapeSystemLogHtml(String(entry.value))}</b><br><br>` +
+                        lines.map(line => escapeSystemLogHtml(line)).join('<br>') +
+                        '</div>';
+                    await copyTextToClipboard(html);
+                    toastr.info('Attribute inspection copied for chat.', 'Aethermoor');
+                } catch (error) {
+                    toastr.error(error.message || String(error), 'Aethermoor');
+                }
+            });
+
+            section.appendChild(el('div', {
+                className: 'aethermoor-action-row'
+            },
+                copy,
+                makeAethermoorAction('Close', 'world', () => showInspection(null))
+            ));
+
+            inspectionHost.appendChild(section);
+        }
+
+        statButtons.forEach((button, index) => {
+            const entry = inspections[index];
+            if (!entry) return;
+
+            button.title = entry.summary;
+            button.tabIndex = 0;
+            button.setAttribute('role', 'button');
+            button.setAttribute('aria-expanded', 'false');
+            button.style.cursor = 'pointer';
+
+            const toggle = () => showInspection(
+                panel.dataset.inspectedStat === entry.id ? null : entry
+            );
+
+            button.addEventListener('click', toggle);
+            button.addEventListener('keydown', event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    toggle();
+                }
+            });
+        });
+
+        topSection.querySelector('.aethermoor-charsheet-stats')
+            .insertAdjacentElement('afterend', inspectionHost);
+
+        const previousInspection = inspections.find(
+            entry => entry.id === panel.dataset.inspectedStat
+        );
+        if (previousInspection) showInspection(previousInspection);
+
+        const abilityDescriptions = combatAbilityDescriptions(state);
+        const abilityDrawer = el('details', {
+            className: 'aethermoor-knowledge',
+            open: panel.dataset.abilitiesOpen === 'true',
+            onToggle: event => {
+                if (event.currentTarget.isConnected) {
+                    panel.dataset.abilitiesOpen = String(event.currentTarget.open);
+                }
+            }
+        }, el('summary', {
+            className: 'aethermoor-ui-heading',
+            text: 'CREW ABILITIES'
+        }));
+
+        for (const [owner, label, options] of [
+            ['qtik', 'Q’tik', qtikCombatOptionsFor(state)],
+            ['tansy', 'Tansy', tansyCombatOptionsFor(state)]
+        ]) {
+            const abilities = options.map(option => ({
+                label: option.label,
+                description: abilityDescriptions[owner][option.value]
+            }));
+
+            const keystone = equippedTrinket(crew, owner);
+            if (keystone) {
+                let description = keystone.trinket.summary;
+
+                if (keystone.trinket.id === 'keen_edge') {
+                    description = `Opening exchange: strikes for ${tansyPower} bonus damage. Excess damage spills into another living foe.`;
+                } else if (keystone.trinket.id === 'umbral_ward') {
+                    description = `Once per turn, sacrifices one loose Shadow-Weasel to absorb up to ${tansyPower} incoming Veil damage.`;
+                } else if (keystone.trinket.id === 'thorns_ward') {
+                    description = `Once per turn, retaliates after Q’tik takes frontline damage. Reflects ${thornsPower} damage at normal defense. Bodyguard and defensive afflictions affect its strength.`;
+                } else if (keystone.trinket.id === 'permafrost_seal') {
+                    description = 'Grants a second Ice Patch charge and suppresses enemy attack spikes during its remaining exchanges.';
+                }
+
+                abilities.push({ label: `★ ${keystone.trinket.name}`, description });
+            }
+
+            abilityDrawer.appendChild(el('div', {
+                className: 'aethermoor-ui-heading',
+                style: {
+                    marginTop: '12px',
+                    color: owner === 'qtik' ? '#38bdf8' : '#c084fc'
+                },
+                text: label.toUpperCase()
+            }));
+
+            for (const ability of abilities) {
+                const key = `${owner}:${ability.label}`;
+                const copy = makeAethermoorAction('Copy for Chat', 'world', async () => {
+                    try {
+                        const html =
+                            '<div style="background:#12161c;color:#d0d7de;border:1px solid #2b3542;border-left:3px solid #c084fc;padding:10px;font:12px/1.5 Segoe UI,sans-serif;max-width:560px;">' +
+                            '<b style="color:#c084fc;">SYSTEM LOG // ABILITY INSPECTION</b><br>' +
+                            `<b style="color:#ffffff;">${escapeSystemLogHtml(label)} · ${escapeSystemLogHtml(ability.label)}</b><br><br>` +
+                            escapeSystemLogHtml(ability.description) +
+                            '</div>';
+                        await copyTextToClipboard(html);
+                        toastr.info('Ability inspection copied for chat.', 'Aethermoor');
+                    } catch (error) {
+                        toastr.error(error.message || String(error), 'Aethermoor');
+                    }
+                });
+
+                abilityDrawer.appendChild(el('details', {
+                    className: 'aethermoor-knowledge-group',
+                    open: panel.dataset.inspectedAbility === key,
+                    onToggle: event => {
+                        if (!event.currentTarget.isConnected) return;
+                        if (event.currentTarget.open) {
+                            panel.dataset.inspectedAbility = key;
+                        } else if (panel.dataset.inspectedAbility === key) {
+                            delete panel.dataset.inspectedAbility;
+                        }
+                    }
+                },
+                    el('summary', { text: ability.label }),
+                    el('div', {
+                        className: 'aethermoor-ui-text',
+                        text: ability.description
+                    }),
+                    el('div', {
+                        className: 'aethermoor-action-row',
+                        style: { marginTop: '6px' }
+                    }, copy)
+                ));
+            }
+        }
+
+        inspectionHost.insertAdjacentElement('afterend', abilityDrawer);
         body.append(topSection, bagSection);
 
         if (inPlace) {
@@ -7181,7 +7487,7 @@ function gearItemSummary(item) {
             `~${turnMin}–${turnMax} turn (~${minEx}–${maxEx}/exch ×3${trinketNote}${exposedNote})`;
     }
 
-    function updateCombatTooltips(host, state) {
+    function combatAbilityDescriptions(state) {
         const crew = state.crew;
         const stats = derived(crew);
         const shadows = shadowMechanics(crew);
@@ -7195,10 +7501,10 @@ function gearItemSummary(item) {
         const descriptions = {
             qtik: {
                 fire_melee:
-                    `Adds ${fire} Frost damage per exchange ` +
-                    '(max(3, floor(derived ATK / 5)), unaffected by ATK debuffs) ' +
-                    'and shreds target DEF by max(2, 2 × Target Tier) for the turn. ' +
-                    'Carapace can reflect Q’tik’s personal damage.',
+                    `Adds ${fire} Frost damage per exchange at current strength. ` +
+                    'Attack-reducing afflictions do not weaken this bonus. ' +
+                    'Reduces the target’s DEF by 2 per enemy tier for the turn. ' +
+                    'Spiked Carapace can reflect Q’tik’s personal damage.',
                 bodyguard:
                     `Hunkers down to protect Tansy: ${
                         qtikAwakened
@@ -7270,6 +7576,12 @@ function gearItemSummary(item) {
                     'Shadow-Weasels for maximum swarm damage.'
             }
         };
+
+        return descriptions;
+    }
+
+    function updateCombatTooltips(host, state) {
+        const descriptions = combatAbilityDescriptions(state);
 
         for (const button of host.querySelectorAll(
             '.aethermoor-combat-choice[data-group="qtik"], ' +

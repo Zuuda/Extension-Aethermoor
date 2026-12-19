@@ -328,7 +328,7 @@ export function gearAllocation(
     const allocation = emptyGearBonus();
 
     for (const [key, unitsPerPoint] of Object.entries(profile)) {
-        const value = Number(unitsPerPoint) * rawStat * multiplier;
+        const value = Number(unitsPerPoint) * rawStat;
 
         if (key === 'atk') allocation.atk = roundGearBonus(value);
         if (key === 'def') allocation.def = roundGearBonus(value);
@@ -336,10 +336,35 @@ export function gearAllocation(
         if (key === 'luk') allocation.luk = roundGearBonus(value);
     }
 
+    const key = profile.atk ? 'atk' : profile.def ? 'def' : 'luk';
+    const primary = allocation[key];
+    const hp = allocation.hp;
+    const exchange = owner === 'qtik' ? 7.5 : key === 'atk' ? 3 : 5;
+    const shift = Math.max(1, Math.round(primary * 0.12));
+    const hpStep = Math.max(1, Math.round(hp * 0.10));
+
+    // Four bounded finishes. The Blacksmith retains the standard profile.
+    if (qualityRoll === 1) {
+        const trade = Math.min(shift, Math.floor(primary / 3));
+        allocation[key] -= trade;
+        allocation.hp += trade ? Math.round(trade * exchange) : hpStep;
+    } else if (qualityRoll === 3) {
+        const trade = Math.min(shift, Math.floor((hp - 1) / exchange));
+        allocation[key] += trade;
+        allocation.hp = trade
+            ? Math.max(1, hp - Math.round(trade * exchange))
+            : Math.max(1, hp - hpStep);
+    } else if (qualityRoll === 4) {
+        allocation[key] = Math.max(primary, Math.round(primary * multiplier));
+        allocation.hp += hpStep;
+        if (allocation[key] === primary && primary < 3) allocation.hp++;
+    }
+
     return allocation;
 }
 
 export function gearBonus(owner, slot, item) {
+
     /*
      * Empty slot objects are treated as empty gear. This allows compact
      * test fixtures such as gear: { tansy: {}, qtik: {} }.

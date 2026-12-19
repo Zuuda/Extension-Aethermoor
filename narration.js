@@ -139,6 +139,10 @@ export function gearSlotLabel(item, fallbackSlot = null) {
 export function formatGearLabel(item) {
     if (!item || typeof item !== 'object') return 'Unnamed gear';
 
+    if (item.tome?.skill) {
+        return `${item.name} (${item.tome.category})`;
+    }
+
     const rawName = String(item.name || 'Unnamed gear').trim();
     const baseName = rawName
         .replace(/^(?:Tansy|Q['’]tik)\s+/i, '')
@@ -295,7 +299,13 @@ export function xpProgressCardHtml(crew, levelUps = []) {
 }
 
 function formatAcquiredBonusHtml(item) {
+    if (item.tome?.skill) {
+        return `<b style="color:#ffd166;">${escapeSystemLogHtml(item.tome.proficiency)} proficiency</b>` +
+            `<div style="color:#9caab8;">Skill Tome · Aether-Net eligible · Not learnable by this crew</div>`;
+    }
+
     if (item.classRestricted) {
+
         return `<b style="color:#f87171;">✕ Class Restricted (Trade/Pawn Fodder)</b>`;
     }
 

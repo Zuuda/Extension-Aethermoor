@@ -21,6 +21,7 @@ import {
 
 import {
     worldHash,
+    worldSelectionHash,
     worldChoice,
     createWorldSeed,
     zoneDisplayName,
@@ -1058,7 +1059,7 @@ function buildRegionalTopography({
         REGION_GEOGRAPHY_PROFILES[profile] ||
         REGION_GEOGRAPHY_PROFILES.valley;
 
-    const hash = salt => worldHash(`${seed}:${salt}`);
+    const hash = salt => worldSelectionHash(`${seed}:${salt}`);
 
     const topology = config.layouts[
         hash('layout-family') % config.layouts.length
@@ -1583,7 +1584,10 @@ function ensureRegionalMap(state, zone = state.zone) {
 
     // 6. Pre-seed the zone event deck onto remaining wild nodes (zero combat RNG).
     const seedableIds = allWildIds.filter(id => id !== knownInstanceNodeId);
-    const hiddenCount = 2 + (worldHash(`${seed}:deck:hidden`) % 2); // 2–3
+    const deckRoll = (key, sides) =>
+        worldSelectionHash(`${seed}:deck:${key}`) % sides;
+
+    const hiddenCount = 2 + deckRoll('hidden', 2);
     const hiddenIds = new Set();
     const blockedFromHidden = new Set(knownInstanceNodeId ? [knownInstanceNodeId] : []);
     if (knownInstanceNodeId) {
@@ -1611,12 +1615,12 @@ function ensureRegionalMap(state, zone = state.zone) {
         for (let i = 0; i < count; i++) deck.push(tag);
     };
 
-    pushCount('wild_encounter',     3 + (worldHash(`${seed}:deck:wild`) % 2));   // 3–4
-    pushCount('quest_hook',         1 + (worldHash(`${seed}:deck:quest`) % 2));  // 1–2
-    pushCount('hidden_cache',       2 + (worldHash(`${seed}:deck:cache`) % 2));  // 2–3
-    pushCount('point_of_interest',  2 + (worldHash(`${seed}:deck:poi`) % 2));    // 2–3
-    pushCount('environmental_sign', 2 + (worldHash(`${seed}:deck:sign`) % 2));   // 2–3
-    pushCount('social_opportunity', 2 + (worldHash(`${seed}:deck:social`) % 2)); // 2–3
+    pushCount('wild_encounter',     3 + deckRoll('wild', 2));
+    pushCount('quest_hook',         1 + deckRoll('quest', 2));
+    pushCount('hidden_cache',       2 + deckRoll('cache', 2));
+    pushCount('point_of_interest',  2 + deckRoll('poi', 2));
+    pushCount('environmental_sign', 2 + deckRoll('sign', 2));
+    pushCount('social_opportunity', 2 + deckRoll('social', 2));
 
     /*
      * Outdoor Elites compensate for shorter climax formats.
@@ -1653,7 +1657,9 @@ function ensureRegionalMap(state, zone = state.zone) {
     }
 
     for (let i = deck.length - 1; i > 0; i--) {
-        const j = worldHash(`${seed}:deck-shuffle:${i}`) % (i + 1);
+        const j = worldSelectionHash(
+            `${seed}:deck-shuffle:${i}`
+        ) % (i + 1);
         [deck[i], deck[j]] = [deck[j], deck[i]];
     }
 
@@ -1864,10 +1870,9 @@ function pickDungeonEntranceNodeId(regionMap, zone, worldSeed) {
  */
 function buildDungeonPlan(state, zone, entranceNodeId) {
     const seed = `${state.world.seed}:dungeon-plan:${zone}`;
-    const wingCount = 3 + (worldHash(`${seed}:wings`) % 2); // 3-4 Elites
+    const wingCount = 3 + (worldSelectionHash(`${seed}:wings`) % 2);
     const wingNumerals = ['I', 'II', 'III', 'IV'];
     const wings = [];
-
     for (let index = 0; index < wingCount; index++) {
         wings.push({
             id: `wing_${index + 1}`,
@@ -2121,13 +2126,13 @@ function ensureKnownInstance(state) {
                 `${state.world.seed}:stronghold-v1:${zone}`;
 
             const flip =
-                worldHash(`${seed}:flip`) % 2 === 0 ? 1 : -1;
+                worldSelectionHash(`${seed}:flip`) % 2 === 0 ? 1 : -1;
 
             const transpose =
-                worldHash(`${seed}:transpose`) % 2 === 0;
+                worldSelectionHash(`${seed}:transpose`) % 2 === 0;
 
             const guardedSide =
-                worldHash(`${seed}:guarded-chest`) % 2;
+                worldSelectionHash(`${seed}:guarded-chest`) % 2;
 
             const specs = [
                 ['entrance',       0,  0, 'entrance', false],
@@ -2196,6 +2201,9 @@ function ensureKnownInstance(state) {
              * - Every 1-exit dead end holds an Elite, Vault Chest, or Boss (zero empty dead ends).
              * - Quiet rooms exist strictly as multi-exit navigation junctions.
              */
+            // This block generates new physical dungeon layouts only.
+            // Keep persistent identity hashing outside this block unchanged.
+            const worldHash = worldSelectionHash;
             const seed = `${state.world.seed}:dungeon-maze-v2:${zone}`;
             const targetRooms = 12 + (worldHash(`${seed}:size`) % 4);
             const bounds = 4;
@@ -2319,7 +2327,11 @@ function ensureKnownInstance(state) {
                     }
                 }
             }
-            for (let attempt = 0; attempt < loopCandidates.length && loopsAdded < maxLoops; attempt++) {
+            for (
+                let attempt = 0;
+                loopCandidates.length > 0 && loopsAdded < maxLoops;
+                attempt++
+            ) {
                 const idx = worldHash(`${seed}:loop-pick:${attempt}`) % loopCandidates.length;
                 const [aKey, bKey] = loopCandidates.splice(idx, 1)[0];
                 const leafDrop =
@@ -14233,7 +14245,7 @@ function resolveZoneSpine(test) {
 
     const blueprint = zoneSpineBlueprint(state.world, targetZone);
     const chapterCount = 3 + (
-        worldHash(`${state.world.seed}:arc-length:${targetZone}`) % 2
+        worldSelectionHash(`${state.world.seed}:arc-length:${targetZone}`) % 2
     );
 
     const nextPublicTension = input.publicTension.trim();
@@ -16729,11 +16741,49 @@ function resolveNarrativeEncounterRequest(test) {
  * travel events or injecting travel narration, while still running
  * arrival quest gates (e.g. approach, deliveryReady, rescue return).
  */
+function canSyncLocation(state, destinationId) {
+    const map = state.world?.zones?.[state.zone]?.regionMap;
+    const node = map?.nodes?.[destinationId];
+    const place = state.places?.[destinationId];
+
+    if (place && place.zone !== state.zone) return false;
+    if (!node) return Boolean(place) || Object.values(
+        state.world?.settlements || {}
+    ).some(entry =>
+        entry.zone === state.zone &&
+        entry.locationId === destinationId
+    );
+
+    if (node.kind === 'settlement' || node.explored) return true;
+
+    // Never silently consume a wilderness Elite through debug travel.
+    if (node.seededEvent === 'outdoor_elite') return false;
+
+    if (node.instanceId && state.instances?.[node.instanceId]) {
+        return true;
+    }
+
+    const questDestination = (state.quests?.accepted || []).some(
+        quest => quest?.status === 'in_progress' &&
+            quest.destinationId === destinationId
+    );
+
+    const rumorDestination = Object.values(state.leads || {}).some(
+        lead => lead?.kind === 'rumor' &&
+            lead.status === 'known' &&
+            lead.targetType === 'place' &&
+            lead.targetId === destinationId
+    );
+
+    return questDestination || rumorDestination;
+}
+
 function resolveSyncLocation(test) {
     assert(
         test.state && typeof test.state === 'object',
         'Location sync requires saved state'
     );
+
     assert(
         typeof test.destinationId === 'string' &&
         test.destinationId.length > 0,
@@ -16765,6 +16815,11 @@ function resolveSyncLocation(test) {
     assert(
         destinationZone === state.zone,
         'Location sync only supports destinations in the current zone'
+    );
+
+    assert(
+        canSyncLocation(state, test.destinationId),
+        'Explore this location normally first so its discovery is not lost.'
     );
 
     const alreadyHere =
@@ -21680,6 +21735,7 @@ const aethermoorUi = createAethermoorUi({
     isInstanceRoomBlocked,
     findInstancePath,
     findRegionPath,
+    canSyncLocation,
     regionNodeDisplayLabel,
     routeNodeId,
     shortestRoute,

@@ -5637,7 +5637,12 @@ function resolveTurn({ state, actions, rolls }) {
         const frontliners = live(s).filter(
             foe => foe.id !== stunnedFoeId && ['brute', 'elite', 'boss'].includes(foe.role)
         );
-        const bruteAlive = live(s).some(foe => foe.role === 'brute');
+
+        // A living frontline gives Menders the confidence to heal.
+        // A temporary Stun interrupts attacks, not physical protection.
+        const protectedMender = live(s).some(
+            foe => ['brute', 'elite', 'boss'].includes(foe.role)
+        );
 
         let frontlineDamage = 0;
         let backlineDamage = 0;
@@ -5735,7 +5740,7 @@ function resolveTurn({ state, actions, rolls }) {
                         effects.push(`${foe.id} dealt ${amount} damage to Tansy`);
                     }
                 } else if (foe.role === 'mender') {
-                    if (!bruteAlive) {
+                    if (!protectedMender) {
                         frontlineDamage++;
                         enemyHitCount++;
                         effects.push(`${foe.id} dealt 1 panicked melee bleed`);

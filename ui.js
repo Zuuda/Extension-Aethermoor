@@ -2652,7 +2652,7 @@ export function createAethermoorUi(api) {
             !['active', 'spotted'].includes(state.encounter?.status),
             `Reach a free settlement before opening ${shopLabel}`
         );
-        return { state, settlement };
+        return { state, settlement, inventoryGuard: snapshot.inventoryGuard };
     }
 
     function createShopShell({ id, extraClass = '', ariaLabel, titleText, confirmText = 'Confirm', summaryText, onConfirm }) {
@@ -2695,7 +2695,7 @@ export function createAethermoorUi(api) {
     }
 
     async function openAethermoorShopWindow() {
-        const { state, settlement } = await readFreeSettlementState('the shop');
+        const { state, settlement, inventoryGuard } = await readFreeSettlementState('the shop');
         const discount = settlementRepDiscount(state, settlement);
         const stock = resolveVendorAction({ action: 'stock', zone: state.zone, state });
         const selectedBuys = new Map();
@@ -2746,6 +2746,7 @@ export function createAethermoorUi(api) {
                             name: 'commit_vendor_trade',
                             kind: 'vendor',
                             action: 'commit',
+                            inventoryGuard,
                             basket: {
                                 allowKeystoneSales,
                                 buy: [...selectedBuys.values()].map(({ number, variant }) => ({ number, variant })),
@@ -3129,6 +3130,7 @@ export function createAethermoorUi(api) {
                                     name: 'reforge_keystone_trinket',
                                     kind: 'vendor',
                                     action: 'reforge',
+                                    inventoryGuard,
                                     location: entry.location,
                                     ...(entry.location === 'worn'
                                         ? { owner: entry.owner, slot: entry.slot }
@@ -3565,7 +3567,13 @@ function inventorySlotDiff(gear, item, compareSlot) {
                 return inventorySlotDiff(gear, item, 'ring1').isUpgrade ||
                     inventorySlotDiff(gear, item, 'ring2').isUpgrade;
             }
+            const worn = gear[item.owner]?.[item.slot];
+            if (item.trinket?.id && worn?.trinket?.id &&
+                item.trinket.id !== worn.trinket.id) {
+                return false;
+            }
             return inventorySlotDiff(gear, item, item.slot).isUpgrade;
+
         }).length;
 
         const sheetSummary =
@@ -3864,6 +3872,58 @@ function gearItemSummary(item) {
         item?.bound === true ? 'Bound' : 'Unbound'
     ].filter(Boolean).join(' · ');
 }
+
+    function keystoneEffectText(item, stats, level) {
+        if (!item?.trinket?.id) return 'No Keystone ability';
+        const power = trinketBudget(item, stats.luk, level);
+        switch (item.trinket.id) {
+            case 'keen_edge':
+                return `Opening strike: ${power} damage with spillover.`;
+            case 'umbral_ward':
+                return `Absorbs up to ${power} Veil damage per turn for 1 loose weasel.`;
+            case 'thorns_ward': {
+                const reflected = Math.max(2, Math.round(
+                    gearItemStat(item) * 1.5 + stats.def * 0.5
+                ));
+                return `Reflects ${reflected} damage on the first frontline hit per turn at normal DEF.`;
+            }
+            case 'permafrost_seal':
+                return '2 Ice Patches per fight. Suppresses enemy spikes on exchanges 2–3 of Ice Patch.';
+            default:
+                return item.trinket.summary || 'Keystone ability';
+        }
+    }
+
+    function makeKeystoneComparison(crew, item, stats) {
+        const worn = equippedTrinket(crew, item.owner);
+        const candidateCrew = clone(crew);
+        candidateCrew.gear[item.owner][item.slot] = {
+            ...item,
+            stat: item.rawStat
+        };
+        const projected = derived(candidateCrew);
+        const sameAbility = worn?.trinket?.id === item.trinket.id;
+
+        const line = (prefix, gear, values, color) => el('div', {
+            style: {
+                color,
+                font: '11px/1.45 Segoe UI, sans-serif',
+                overflowWrap: 'anywhere'
+            },
+            text: `${prefix} ${gear.trinket.name}: ${keystoneEffectText(gear, values, crew.level)}`
+        });
+
+        return el('div', {
+            style: {
+                display: 'grid', gap: '4px', padding: '6px 0',
+                borderTop: '1px solid #35294c'
+            }
+        },
+            worn ? line(sameAbility ? 'Current:' : 'Lose:', worn, stats,
+                sameAbility ? '#9caab8' : '#f87171') : null,
+            line(sameAbility ? 'New:' : 'Gain:', item, projected, '#4ade80')
+        );
+    }
 
     async function openAethermoorCharacterSheetWindow(inPlace = false) {
         addAethermoorPanelStyles();
@@ -4166,8 +4226,12 @@ function gearItemSummary(item) {
 
         const setSlotHighlight = (owner, slot, active) => {
             if (!owner || !slot) return;
-            const node = panel.querySelector(`.aethermoor-doll-slot[data-owner="${owner}"][data-slot="${slot}"]`);
-            if (node) node.classList.toggle('aethermoor-doll-highlight', active);
+            const node = panel.querySelector(
+                `.aethermoor-gear-row[data-owner="${owner}"][data-slot="${slot}"]`
+            );
+            if (!node) return;
+            node.style.background = active ? '#302915' : '';
+            node.style.outline = active ? '1px solid #ffd166' : '';
         };
 
         const bagScroll = el('div', {
@@ -4194,6 +4258,36 @@ function gearItemSummary(item) {
             el('option', { value: 'rarity', text: 'Sort: Rarity' }),
             el('option', { value: 'stat', text: 'Sort: Stat' })
         );
+        const bagPreferencesKey = 'aethermoorBagPreferences';
+        let preferences = {};
+        try {
+            preferences = JSON.parse(
+                localStorage.getItem(bagPreferencesKey) || '{}'
+            ) || {};
+        } catch (_) {}
+
+        const restoreChoice = (select, value) => {
+            if ([...select.options].some(option => option.value === value)) {
+                select.value = value;
+            }
+        };
+
+        restoreChoice(bagFilterOwner, panel.dataset.bagOwner || preferences.owner);
+        restoreChoice(bagSort, panel.dataset.bagSort || preferences.sort);
+
+        function rememberBagPreferences() {
+            panel.dataset.bagOwner = bagFilterOwner.value;
+            panel.dataset.bagSort = bagSort.value;
+            try {
+                localStorage.setItem(bagPreferencesKey, JSON.stringify({
+                    owner: bagFilterOwner.value,
+                    sort: bagSort.value
+                }));
+            } catch (_) {}
+        }
+
+        bagFilterOwner.addEventListener('change', rememberBagPreferences);
+        bagSort.addEventListener('change', rememberBagPreferences);
 
         const bagControls = el('div', {
             className: 'aethermoor-bag-controls'
@@ -4283,6 +4377,7 @@ function gearItemSummary(item) {
                                         name: `equip_inventory_item_${index}`,
                                         kind: 'gear',
                                         action: 'equip',
+                                        inventoryGuard: snapshot.inventoryGuard,
                                         itemIndex: index,
                                         ...(targetSlot ? { targetSlot } : {})
                                     }]
@@ -4401,11 +4496,8 @@ function gearItemSummary(item) {
                             text: allocationText
                         })
                         : null,
-                    item.trinket?.name
-                        ? el('div', {
-                            className: 'aethermoor-bag-card-trinket',
-                            text: `★ ${item.trinket.name}`
-                        })
+                    isKeystone && equippable
+                        ? makeKeystoneComparison(crew, item, stats)
                         : null,
                     footer
                 );
@@ -4453,8 +4545,8 @@ function gearItemSummary(item) {
                         return Number(b.dataset.stat || 0) -
                             Number(a.dataset.stat || 0);
                     }
+                    return 0;
 
-                    return bagCards.indexOf(a) - bagCards.indexOf(b);
                 });
 
                 bagGrid.replaceChildren(...visible);
@@ -4865,7 +4957,7 @@ function gearItemSummary(item) {
                 settleAll.disabled = true;
                 try {
                     const out = await runAethermoorPanelCase(host, 'aethernet', {
-                        name: 'aethernet_settle_all', kind: 'trade', action: 'settle_all'
+                        name: 'aethernet_settle_all', kind: 'trade', action: 'settle_all', inventoryGuard: snapshot.inventoryGuard
                     }, null);
                     const res = out?.results?.[0]?.result;
                     if (res) {
@@ -4892,7 +4984,7 @@ function gearItemSummary(item) {
                     settle.disabled = true;
                     try {
                         const out = await runAethermoorPanelCase(host, 'aethernet', {
-                            name: `aethernet_settle_${index}`, kind: 'trade', action: 'settle', listingIndex: index
+                            name: `aethernet_settle_${index}`, kind: 'trade', action: 'settle', listingIndex: index, inventoryGuard: snapshot.inventoryGuard
                         }, null);
                         const res = out?.results?.[0]?.result;
                         if (res) {
@@ -4916,7 +5008,7 @@ function gearItemSummary(item) {
                     withdraw.disabled = true;
                     try {
                         await runAethermoorPanelCase(host, 'aethernet', {
-                            name: `aethernet_withdraw_${index}`, kind: 'trade', action: 'withdraw', listingIndex: index
+                            name: `aethernet_withdraw_${index}`, kind: 'trade', action: 'withdraw', listingIndex: index, inventoryGuard: snapshot.inventoryGuard
                         }, 'Listing withdrawn to Bag Reserves.');
                     } finally {
                         withdraw.disabled = false;
@@ -4967,7 +5059,7 @@ function gearItemSummary(item) {
                     listBtn.disabled = true;
                     try {
                         await runAethermoorPanelCase(host, 'aethernet', {
-                            name: `aethernet_list_${index}`, kind: 'trade', action: 'list', itemIndex: index
+                            name: `aethernet_list_${index}`, kind: 'trade', action: 'list', itemIndex: index, inventoryGuard: snapshot.inventoryGuard
                         }, 'Item listed on Aether-Net.');
                     } finally {
                         listBtn.disabled = false;
@@ -7073,6 +7165,11 @@ function gearItemSummary(item) {
             'Could not read saved Aethermoor state'
         );
 
+        result.inventoryGuard = {
+            metadata: getContext().chatMetadata,
+            revision: result.revision,
+            worldSeed: result.state.world.seed
+        };
         return result;
     }
 

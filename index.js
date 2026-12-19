@@ -5482,9 +5482,17 @@ function resolveTurn({ state, actions, rolls }) {
             hits = dealDamage(s, target, damage, kills);
         }
 
+        for (const hit of hits) {
+            hit.damageSource = isAoE ? 'overrun' : 'attack';
+            hit.spillover = isAoE
+                ? hit.source !== hit.id
+                : hit.id !== target.id;
+        }
+
         // Only the boosted strike and its own spillover qualify.
         if (
             exposedBonus > 0 &&
+
             hits.some(hit =>
                 hit.hp === 0 &&
                 (!isAoE || hit.source === target.id)
@@ -5498,6 +5506,10 @@ function resolveTurn({ state, actions, rolls }) {
             const procTarget = target.hp > 0 ? target : lowestHpFoe();
             if (procTarget) {
                 const procHits = dealDamage(s, procTarget, tansyTrinketPower, kills);
+                procHits.forEach((hit, index) => {
+                    hit.damageSource = 'keen_edge';
+                    hit.spillover = index > 0;
+                });
                 hits.push(...procHits);
                 damage += tansyTrinketPower;
                 if (procHits.length >= 2 && procHits.slice(1).some(h => h.hp === 0)) {
@@ -5731,6 +5743,10 @@ function resolveTurn({ state, actions, rolls }) {
             const thornsTarget = frontliners.find(foe => foe.hp > 0) || lowestHpFoe();
             if (thornsTarget) {
                 const thornsHits = dealDamage(s, thornsTarget, thornsDmg, kills);
+                thornsHits.forEach((hit, index) => {
+                    hit.damageSource = 'thorns_ward';
+                    hit.spillover = index > 0;
+                });
                 hits.push(...thornsHits);
                 damage += thornsDmg;
                 if (thornsHits.some(hit => hit.hp === 0)) {
@@ -5773,6 +5789,10 @@ function resolveTurn({ state, actions, rolls }) {
             if (drainTarget) {
                 const drainHits = dealDamage(s, drainTarget, menderDrain, kills);
                 const drained = drainHits.reduce((sum, hit) => sum + hit.damage, 0);
+                drainHits.forEach((hit, index) => {
+                    hit.damageSource = 'shadow_mender';
+                    hit.spillover = index > 0;
+                });
                 hits.push(...drainHits);
                 damage += drained;
 
@@ -5861,8 +5881,24 @@ function resolveTurn({ state, actions, rolls }) {
         encounter, actions, logs, kills, itemUse, turnEffects
     );
 
+    narrativeTurn.damageEvents = logs.flatMap(log =>
+        (log.hits || [])
+            .filter(hit => hit.damage > 0)
+            .map(hit => ({
+                exchange: log.exchange,
+                source: hit.damageSource || 'attack',
+                target: hit.id,
+                amount: hit.damage,
+                hpBefore: hit.hp + hit.damage,
+                hpAfter: hit.hp,
+                defeated: hit.hp === 0,
+                spillover: hit.spillover === true
+            }))
+    );
+
     narrativeTurn.recipients = {
         intended: actions.target || null,
+
         stun: stunTargetId,
         interceptedStun: Boolean(
             stunTargetId && stunTargetId !== actions.target

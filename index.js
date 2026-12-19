@@ -3393,11 +3393,7 @@ function evaluateAethermoorAchievements(
         ) {
             stats.shadowNotToday = true;
         }
-        const activeShadowCount = (afterState.crew.shadows?.active || [])
-            .reduce((sum, entry) => sum + Number(entry?.count || 0), 0);
-        if (activeShadowCount >= 2 && Number(afterState.crew.weasels?.active || 0) === 0) {
-            stats.pureShadow = true;
-        }
+        if (combatFeats.pureShadow) stats.pureShadow = true;
 
         if (enc.crewTookDamage !== true) {
             stats.untouchable = true;
@@ -3419,15 +3415,7 @@ function evaluateAethermoorAchievements(
             stats.noOneLeftBehind = true;
         }
 
-        const d = derived(afterState.crew);
-        const qtikEndHp = recovery ? recovery.beforeHp : afterState.crew.qtik.hp;
-        const tansyEndHp = afterState.crew.tansy.hp;
-        if (
-            (qtikEndHp > 0 && qtikEndHp <= Math.floor(d.qtikMaxHp * 0.15)) ||
-            (tansyEndHp > 0 && tansyEndHp <= Math.floor(d.tansyMaxHp * 0.15))
-        ) {
-            stats.byAHair = true;
-        }
+        if (combatFeats.byAHair) stats.byAHair = true;
     }
 
     if (
@@ -5342,6 +5330,19 @@ function resolveTurn({ state, actions, rolls }) {
         // Deterministic CoH Ice Patch: guaranteed mass knockdown on Ex1; normal rolls on Ex2–3.
         const icePatchKnockdown = patchActive && ex === 0;
         const enemyMiss = icePatchKnockdown || e === 1;
+
+        // Knockdown precedes damage, even when the opening attack wipes the pack.
+        if (icePatchKnockdown) {
+            const knockedSpecialists = live(s).filter(
+                foe => ['archer', 'mender', 'hexer', 'buffer'].includes(foe.role)
+            ).length;
+
+            if (knockedSpecialists >= 3) {
+                encounter.combatFeats.cleanSweep = true;
+            }
+
+            effects.push('Ice Patch knocked down all foes on Exchange 1');
+        }
         const permafrostSuppressesSix =
             patchActive && ex > 0 && qtikTrinketId === 'permafrost_seal' && e === 6;
         const effE = permafrostSuppressesSix ? 5 : e;
@@ -5480,7 +5481,14 @@ function resolveTurn({ state, actions, rolls }) {
             hits = dealDamage(s, target, damage, kills);
         }
 
-        if (exposedBonus > 0 && hits.some(hit => hit.hp === 0)) {
+        // Only the boosted strike and its own spillover qualify.
+        if (
+            exposedBonus > 0 &&
+            hits.some(hit =>
+                hit.hp === 0 &&
+                (!isAoE || hit.source === target.id)
+            )
+        ) {
             encounter.combatFeats.deadToRights = true;
         }
 
@@ -5544,16 +5552,6 @@ function resolveTurn({ state, actions, rolls }) {
         let enemyHitCount = 0;
         let shadowWarderSavedTansy = false;
         let bodyguardFullInterceptUsed = false;
-
-        if (icePatchKnockdown) {
-            const knockedSpecialists = live(s).filter(
-                foe => ['archer', 'mender', 'hexer', 'buffer'].includes(foe.role)
-            ).length;
-            if (knockedSpecialists >= 3) {
-                encounter.combatFeats.cleanSweep = true;
-            }
-            effects.push('Ice Patch knocked down all foes on Exchange 1');
-        }
 
         if (!enemyMiss) {
             if (permafrostSuppressesSix) {
@@ -5918,6 +5916,18 @@ function resolveTurn({ state, actions, rolls }) {
     let questGate = null;
 
     if (encounterRewards.resolved) {
+        // Capture victory conditions before XP, quest rewards or respawns.
+        const victoryStats = derived(c);
+        const activeShadowCount = (c.shadows?.active || [])
+            .reduce((sum, entry) => sum + Number(entry.count || 0), 0);
+
+        encounter.combatFeats.pureShadow =
+            activeShadowCount >= 2 && c.weasels.active === 0;
+
+        encounter.combatFeats.byAHair =
+            (c.qtik.hp > 0 && c.qtik.hp * 100 <= victoryStats.qtikMaxHp * 15) ||
+            (c.tansy.hp > 0 && c.tansy.hp * 100 <= victoryStats.tansyMaxHp * 15);
+
         levelUps = applyXp(c, encounterRewards.xp);
         c.purse += encounterRewards.silver;
         questGate = completeLinkedCombatQuestGate(s);

@@ -1749,6 +1749,16 @@ function pickRumorTargetNode(state, zone = state.zone) {
             .filter(lead => lead?.kind === 'rumor' && lead.status === 'known' && lead.targetType === 'place')
             .map(lead => lead.targetId)
     );
+
+    // A pending rumor owns its destination before public disclosure.
+    for (const contact of Object.values(
+        state.socialOpportunities?.contacts || {}
+    )) {
+        if (contact?.pendingRumor?.placeId) {
+            busyRumors.add(contact.pendingRumor.placeId);
+        }
+    }
+
     const eligible = Object.values(regionMap.nodes).filter(node =>
         node.kind === 'wild' &&
         node.id !== state.currentLocationId &&
@@ -2944,6 +2954,31 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
                 .map(lead => lead.targetId)
         );
 
+        /*
+         * Unannounced settlement rumors have already reserved their
+         * destinations even though they are not public leads yet.
+         */
+        for (const contact of Object.values(
+            state.socialOpportunities?.contacts || {}
+        )) {
+            if (contact?.pendingRumor?.placeId) {
+                reservedRumorIds.add(contact.pendingRumor.placeId);
+            }
+        }
+
+        const quietSeeds = new Set([
+            null,
+            undefined,
+            'quiet_travel',
+            'passing_vignette'
+        ]);
+
+        /*
+         * Incidental journey discoveries must never replace a planned
+         * landmark, social opportunity, trail sign or combat encounter.
+         * Use quiet ground first, then spent locations. If neither is
+         * available, retain the existing off-map entrance fallback.
+         */
         const wildPool = Object.values(regionMap.nodes).filter(
             node =>
                 node.kind === 'wild' &&
@@ -2951,16 +2986,11 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
                 node.id !== reservedDungeonId &&
                 !reservedQuestIds.has(node.id) &&
                 !reservedRumorIds.has(node.id) &&
-                node.outdoorElite?.status !== 'unresolved' &&
+                !node.outdoorElite &&
+                node.id !== state.trailSign?.locationId &&
                 (
-                    node.seededConsumed ||
-                    ![
-                        'outdoor_elite',
-                        'hidden_instance',
-                        'hidden_cache',
-                        'quest_hook',
-                        'dungeon_clue'
-                    ].includes(node.seededEvent)
+                    quietSeeds.has(node.seededEvent) ||
+                    (node.explored && node.seededConsumed && !node.featureNote)
                 )
         );
 

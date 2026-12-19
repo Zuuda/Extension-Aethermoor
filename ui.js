@@ -1673,7 +1673,9 @@ export function createAethermoorUi(api) {
                         name: 'bind_shadow_imprints',
                         kind: 'shadows',
                         action: 'bind_imprints',
+                        expectedEncounterId: offer.encounterId,
                         shadowTypes: [...selected]
+
                     }]
                 });
                 assert(
@@ -1705,7 +1707,9 @@ export function createAethermoorUi(api) {
                     cases: [{
                         name: 'dismiss_shadow_imprints',
                         kind: 'shadows',
-                        action: 'dismiss_imprints'
+                        action: 'dismiss_imprints',
+                        expectedEncounterId: offer.encounterId
+
                     }]
                 });
                 assert(

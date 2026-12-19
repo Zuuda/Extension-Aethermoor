@@ -12368,14 +12368,25 @@ function resolveVendorSelection(test) {
         settlement && !state.currentJourney && !['active', 'spotted'].includes(state.encounter?.status),
         'Trade selection requires presence at the open shop'
     );
-
     const basket = test.basket;
+
     assert(
-        basket && Array.isArray(basket.buy) && Array.isArray(basket.sell) && basket.buy.length + basket.sell.length > 0,
+        basket &&
+        Array.isArray(basket.buy) &&
+        Array.isArray(basket.sell) &&
+        basket.buy.length + basket.sell.length > 0,
         'Select at least one item to trade'
     );
 
-    const stock = resolveVendorAction({ action: 'stock', zone: state.zone, state });
+    const allowKeystoneSales =
+        basket.allowKeystoneSales === true;
+
+    const stock = resolveVendorAction({
+        action: 'stock',
+        zone: state.zone,
+        state
+    });
+
     const seenBuys = new Set();
     const seenSales = new Set();
 
@@ -12404,7 +12415,12 @@ function resolveVendorSelection(test) {
         const key = choice.location === 'worn'
             ? `worn:${choice.owner}:${choice.slot}`
             : `bag:${choice.index}`;
-        assert(!seenSales.has(key), `Duplicate sale: ${key}`);
+
+        assert(
+            !seenSales.has(key),
+            `Duplicate sale: ${key}`
+        );
+
         seenSales.add(key);
 
         const item = choice.location === 'worn'
@@ -12412,13 +12428,35 @@ function resolveVendorSelection(test) {
             : choice.location === 'bag'
                 ? state.inventory?.bagReserves?.[choice.index]
                 : null;
+
         const statVal = item?.rawStat ?? item?.stat;
-        assert(item && Number.isInteger(statVal) && statVal > 0, `Selected item is unavailable: ${key}`);
+
+        assert(
+            item &&
+            Number.isInteger(statVal) &&
+            statVal > 0,
+            `Selected item is unavailable: ${key}`
+        );
+
+        const isKeystone = Boolean(item.trinket?.id);
+
+        assert(
+            !isKeystone || allowKeystoneSales,
+            'Keystone Trinkets are protected. Explicitly enable Keystone sales before selling one.'
+        );
 
         return {
             location: choice.location,
-            ...(choice.location === 'worn' ? { owner: choice.owner, slot: choice.slot } : { index: choice.index }),
+            ...(choice.location === 'worn'
+                ? {
+                    owner: choice.owner,
+                    slot: choice.slot
+                }
+                : {
+                    index: choice.index
+                }),
             item: clone(item),
+            isKeystone,
             proceeds: 2 * statVal
         };
     });
@@ -12445,6 +12483,7 @@ function resolveVendorSelection(test) {
             zone: state.zone,
             buy,
             sell,
+            allowKeystoneSales,
             cost,
             proceeds,
             purseBefore: state.crew.purse,
@@ -12469,17 +12508,28 @@ function resolveVendorTradeCommit(test) {
         requested && Array.isArray(requested.buy) && Array.isArray(requested.sell),
         'Select at least one item to trade'
     );
-
     const checked = resolveVendorSelection({
         state,
         action: 'stage',
         basket: {
-            buy: requested.buy.map(({ number, variant }) => ({ number, variant })),
+            buy: requested.buy.map(({ number, variant }) => ({
+                number,
+                variant
+            })),
             sell: requested.sell.map(item =>
                 item.location === 'worn'
-                    ? { location: 'worn', owner: item.owner, slot: item.slot }
-                    : { location: 'bag', index: item.index }
-            )
+                    ? {
+                        location: 'worn',
+                        owner: item.owner,
+                        slot: item.slot
+                    }
+                    : {
+                        location: 'bag',
+                        index: item.index
+                    }
+            ),
+            allowKeystoneSales:
+                requested.allowKeystoneSales === true
         }
     });
 

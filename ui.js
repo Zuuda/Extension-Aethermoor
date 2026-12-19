@@ -4664,11 +4664,13 @@ function gearItemSummary(item) {
                 ...entry.effects.map(effect => `• ${effect}`)
             ];
 
+            appendBattleCrew(host, state);
             const section = makeAethermoorSection(
-                `${entry.title.toUpperCase()} · ${entry.value}`,
-                lines.join('\n'),
-                'world'
+                'ENCOUNTER SPOTTED',
+                `Combat has not begun.${journeyText}`,
+                'combat'
             );
+            section.appendChild(makeBattleFoes(encounter));
 
             const copy = makeAethermoorAction('Copy for Chat', 'world', async () => {
                 try {
@@ -8693,13 +8695,6 @@ function gearItemSummary(item) {
                     );
                     openAethermoorTab('world');
                 } else {
-                    const fleeHeader = result.flee
-                        ? `Turn ${result.turn} · Flee Failed (1d6=${result.flee.roll} + FIN ${result.flee.lukBonus} = ${result.flee.total} vs ${result.flee.threshold})`
-                        : `Turn ${result.turn} · Flee Failed`;
-                    appendCombatLogRound(
-                        result.summary?.encounter?.id,
-                        formatCombatRoundLog(result, fleeHeader, { includeRewardLine: false })
-                    );
                     await refreshCombatViews();
                 }
             } catch (error) {
@@ -8778,17 +8773,8 @@ function gearItemSummary(item) {
             const receipt = encounter?.status === 'cleared' ? encounter.victoryReceipt : null;
             if (receipt && receipt.encounterId === encounter.id) appendVictoryReceipt(host, receipt);
 
-            const savedLog = getCombatLogText(encounter?.id);
-            if (savedLog) {
-                const roundCount = aethermoorCombatLogEntries.length;
-                const logSection = makeAethermoorSection(
-                    `COMBAT LOG · ${roundCount} ROUND${roundCount === 1 ? '' : 'S'} (NEWEST FIRST)`,
-                    '',
-                    'combat'
-                );
-                logSection.appendChild(el('pre', { className: 'aethermoor-combat-result', text: savedLog }));
-                host.appendChild(logSection);
-            }
+            appendBattleCrew(host, state);
+            if (encounter) appendBattleHistory(host, encounter);
 
             appendOutOfCombatShadowFormation(host, state);
             appendCombatCommandPreview(host, state);
@@ -8836,27 +8822,15 @@ function gearItemSummary(item) {
             combatSelections.target = encounter.foes.find(foe => foe.hp > 0)?.id || null;
         }
 
-        const targetGroup = makeChoiceGroup(
-            'Target',
-            'target',
-            encounter.foes
-                .map((foe, index) => ({ foe, index }))
-                .filter(({ foe }) => foe.hp > 0)
-                .map(({ foe, index }) => ({
-                    value: foe.id,
-                    label: combatFoeLabel(foe, index),
-                    detail: `(${foe.hp}/${foe.maxHp} HP)`,
-                    telegraph: foe.nextTelegraph ? telegraphLabel(foe.nextTelegraph) : null
-                })),
-            combatSelections.target,
-            value => { combatSelections.target = value; refreshComboForecast(); }
-        );
+        const targetGroup = makeBattleFoes(encounter, id => {
+            combatSelections.target = id;
+            refreshComboForecast();
+        });
 
-        const savedLog = getCombatLogText(encounter.id);
         const resultBox = el('pre', {
             className: 'aethermoor-combat-result',
-            text: savedLog,
-            hidden: !savedLog
+            text: '',
+            hidden: true
         });
 
         const resolveButton = makeAethermoorAction('Resolve Turn', 'combat', async () => {
@@ -8892,13 +8866,8 @@ function gearItemSummary(item) {
                 const result = await runStoredMechanic({ actions: actionsInput });
                 assert(result?.ok === true, result?.error || 'Combat turn failed');
 
-                const roundHeader = `Turn ${result.turn} · ${actionsInput.qtik ? combatActionLabel('qtik', actionsInput.qtik) : "Q'tik Down"} / ${actionsInput.tansy ? combatActionLabel('tansy', actionsInput.tansy) : 'Tansy Down'}`;
-                const roundLog = formatCombatRoundLog(result, roundHeader);
-
-                appendCombatLogRound(result.summary?.encounter?.id, roundLog);
-
-                resultBox.textContent = getCombatLogText(result.summary?.encounter?.id);
-                resultBox.scrollTop = 0;
+                resultBox.hidden = true;
+                resultBox.textContent = '';
 
                 const statusAfter = result.summary?.encounter?.status;
                 if (statusAfter === 'fled' || statusAfter === 'dead') {
@@ -8928,29 +8897,37 @@ function gearItemSummary(item) {
                 'combat'
             )
             : null;
-
         const fleeButton = makeAethermoorAction('Attempt Flee', 'combat', () => attemptFlee(fleeButton));
-        host.appendChild(el('div', { className: 'aethermoor-combat-controls' },
-            survivorBanner,
-            el('pre', { className: 'aethermoor-combat-status', text: combatStatusText(state) }),
+        appendBattleCrew(host, state);
+        host.append(
+            el('div', {
+                className: 'am-battle-heading',
+                text: `OPPONENTS · ${encounter.foes.filter(f => f.hp > 0).length} REMAINING`
+            }),
+            targetGroup
+        );
+        if (survivorBanner) host.appendChild(survivorBanner);
+
+        host.appendChild(el('div', {
+            className: 'aethermoor-combat-controls am-battle-actions'
+        },
             qtikDown ? null : qtikGroup,
             qtikDown ? null : qtikPotions,
             tansyDown ? null : tansyGroup,
             tansyDown ? null : tansyPotions,
             tansyDown ? null : tansyRaiseShadows,
             tansyDown ? null : tansyUnfuseShadows,
-            targetGroup,
             comboForecast,
             el('div', { className: 'aethermoor-combat-actions' }, resolveButton, fleeButton),
             resultBox
         ));
-
+        appendBattleHistory(host, encounter);
         updateCombatAbilityButtons(host, state);
         showSelectedSubGroups();
         refreshComboForecast();
 
         try {
-            decorateAethermoorCombatControls(host, state);
+            updateCombatTooltips(host, state);
         } catch (error) {
             console.warn('[Aethermoor] Combat tooltip decoration failed', error);
         }

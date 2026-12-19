@@ -619,7 +619,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('hold_the_line', 'Hold the Line', 'Win an entire encounter with Q’tik using only Bodyguard.', 'Not a single swing thrown—just a walking wall letting Tansy do the talking.', { qtikHp: 10, def: 1 }),
     achDef('full_swarm', 'Full Swarm', 'Use Surge while missing 3+ loose Shadow-Weasels and win the fight.', 'Knocked the pack down, snapped them right back into the fray.', { atk: 1 }),
     achDef('stampede', 'Stampede', 'Pair Ice Patch and Overrun on the same turn and hit 4+ living foes.', 'Ice underfoot, shadows overhead, nowhere left to stand.', { atk: 1 }),
-    achDef('clean_sweep', 'Clean Sweep', 'Knock down 3+ enemy specialists on Exchange 1 with a single Ice Patch.', 'Three bright ideas sent skidding flat before anyone finished casting.', { hp: 10, atk: 1 }),
+    achDef('clean_sweep', 'Clean Sweep', 'Knock down 3+ enemy specialists on Exchange 1 with a single Ice Patch.', 'Three bright ideas sent skidding flat before anyone finished casting.', { qtikHp: 10, atk: 1 }),
     achDef('dead_to_rights', 'Dead to Rights', 'Defeat a foe on an exchange boosted by Tansy’s Visor Exposed bonus.', 'Spotted the seam, called the shot, closed the book.', { atk: 1, luk: 1 }),
     achDef('blitz', 'Blitz', 'Clear an encounter in a single turn.', 'Over before the dust even had time to settle.', { atk: 1 }),
     achDef('clean_bill', 'Clean Bill of Health', 'Clear 3+ combined debuff stacks in one turn with a Cleansing Tonic.', 'Bitter enough to strip paint, effective enough to strip everything else.', { hp: 10 }),
@@ -709,7 +709,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
 
     // Tansy's Shadow Deck
     achDef('shadow_first', 'First Thread', 'Bind your first Shadow imprint.', 'One fallen foe stitched neatly into Tansy’s shadow.', { tansyHp: 10 }, 'shadow_deck'),
-    achDef('shadow_choir', 'Full Choir', 'Bind all 4 distinct Shadow roles in your deck.', 'Skirmisher, Mender, Hexer, Warder—every voice answering Tansy’s call.', { hp: 15, atk: 1, def: 1 }, 'shadow_deck'),
+    achDef('shadow_choir', 'Full Choir', 'Bind all 4 distinct Shadow roles in your deck.', 'Skirmisher, Mender, Hexer, Warder—every voice answering Tansy’s call.', { tansyHp: 15, atk: 1, def: 1 }, 'shadow_deck'),
     achDef('shadow_upgrade', 'Sharper Shade', 'Upgrade an already-bound Shadow imprint to a higher Tier.', 'Out with the old echo, in with something sharper.', { atk: 1 }),
     achDef('shadow_firing_squad', 'Firing Squad', 'Field 2+ Shadow-Skirmishers in active combat at the same time.', 'Why settle for one backline marksman when you can bring a volley?', { atk: 1 }),
     achDef('shadow_not_today', 'Not Today', 'Have a Shadow-Warder sacrifice itself to save Tansy from a lethal blow and win the fight.', 'The shade shattered in her place, and she stayed standing to finish the job.', { tansyHp: 15, def: 1 }),
@@ -720,7 +720,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('trinket_reliquary', 'Full Reliquary', 'Equip all 4 distinct Keystone Trinkets over the campaign.', 'Every charm in the deck worn and field-tested. Nothing left on the shelf.', { hp: 15, atk: 1, def: 1, luk: 1 }, 'trinkets'),
     achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat a foe using Q’tik’s Thorns Ward.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
     achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming hit on Tansy to 0 damage with Umbral Ward.', 'One shadow-weasel took the hit mid-air and dissolved in a puff of smoke without a scratch on Tansy.', { tansyHp: 10, luk: 1 }),
-    achDef('trinket_flash_freeze', 'Flash Freeze', 'Use Ice Patch twice in a single encounter with Permafrost Seal and win.', 'Just when they found their footing, the floor froze right back under them.', { hp: 10, def: 1 }),
+    achDef('trinket_flash_freeze', 'Flash Freeze', 'Use Ice Patch twice in a single encounter with Permafrost Seal and win.', 'Just when they found their footing, the floor froze right back under them.', { qtikHp: 10, def: 1 }),
     achDef('trinket_collateral', 'Collateral Spill', 'Kill a foe on Exchange 1 via Executioner’s Fang overkill spill.', 'One clean strike, two problems solved.', { atk: 1 })
 ];
 

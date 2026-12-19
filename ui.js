@@ -7232,7 +7232,7 @@ function gearItemSummary(item) {
                     'specialist action or Elite/Boss passive stack on its first ' +
                     'un-interrupted response of the turn, and disrupts on enemy ' +
                     'rolls 2–4 on remaining exchanges. Does not cancel telegraphs. ' +
-                    `Whenever Visor disrupts a foe (or enemy rolls 1), grants Exposed (+${stats.luk} damage on the next strike).`,
+                    `Each successful disruption grants Exposed (+${stats.luk} damage on the next connecting strike).`,
                 vitals:
                     'Doubles loose-weasel and Shadow-Skirmisher attack contributions. ' +
                     'On rolls 2–6, ' +

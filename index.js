@@ -11903,6 +11903,20 @@ function resolveQuestAction(test) {
         `Unsupported quest action: ${test.action}`
     );
 
+    /*
+     * The regional storyline owns its single physical Boss.
+     * Declining or cancelling a chapter would orphan its progression
+     * and potentially leave a permanently sealed Boss Chamber.
+     * Offers can remain delayed; accepted chapters remain available.
+     * Explicit failure retains the existing fail-forward policy.
+     */
+    if (quest.isMsq === true) {
+        assert(
+            !['decline', 'cancel'].includes(test.action),
+            'Main Story chapters cannot be discarded. Leave the chapter in the journal until you are ready.'
+        );
+    }
+
     state.inventory ||= {};
     state.inventory.bagReserves ||= [];
     state.inventory.activeTradeListings ||= [];

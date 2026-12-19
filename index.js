@@ -43,6 +43,7 @@ import {
     nextXp,
     mobStats,
     gearBonus,
+    gearAllocation,
     lukTrinketMultiplier,
     equippedTrinket,
     trinketBudget,
@@ -9566,19 +9567,29 @@ function makeQuestSalvage(state, zone, slotRoll, row) {
     const fallbackName =
         `${material}${variantName} ${slotNames[slot.slot]}`;
 
+    const qualityRoll = 2;
+    const allocation = gearAllocation(
+        slot.owner,
+        slot.slot,
+        stat,
+        qualityRoll
+    );
+
     return {
         name: cosmeticStockName(
             state,
-            gearCosmeticStockKey(slot.owner, slot.slot, slot.variant),
+            gearCosmeticStockKey(slot.owner, slot.slot, null),
             fallbackName,
             zone
         ),
         owner: slot.owner,
         slot: slot.slot,
-        variant: slot.variant,
+        variant: null,
         rarity: rarityInfo.label,
         rarityColor: rarityInfo.color,
         rawStat: stat,
+        allocation,
+        qualityRoll,
         sellValue: 2 * stat,
         bound: true,
         classRestricted: false,
@@ -9586,8 +9597,9 @@ function makeQuestSalvage(state, zone, slotRoll, row) {
         bonus: lootBonus(
             slot.owner,
             slot.slot,
-            slot.variant,
-            stat
+            null,
+            stat,
+            qualityRoll
         )
     };
 }
@@ -12580,15 +12592,13 @@ function resolveVendorAction(test) {
         { owner: 'tansy', slot: 'gloves', variants: [null] },
         { owner: 'tansy', slot: 'chest', variants: [null] },
         { owner: 'tansy', slot: 'trousers', variants: [null] },
-        { owner: 'tansy', slot: 'headgear', variants: ['vitality', 'luck'] },
-        { owner: 'tansy', slot: 'boots', variants: ['vitality', 'luck'] },
-        { owner: 'tansy', slot: 'neck', variants: ['vitality', 'luck'] },
-        { owner: 'tansy', slot: 'ring1', variants: ['vitality', 'luck'] },
-        { owner: 'tansy', slot: 'ring2', variants: ['vitality', 'luck'] },
-        { owner: 'qtik', slot: 'ring1', variants: ['bulwark', 'vitality'] },
-        { owner: 'qtik', slot: 'ring2', variants: ['bulwark', 'vitality'] },
-        { owner: 'qtik', slot: 'amulet', variants: ['bulwark', 'vitality'] },
-        { owner: 'qtik', slot: 'wristCuffs', variants: ['bulwark', 'vitality'] }
+        { owner: 'tansy', slot: 'headgear', variants: [null] },
+        { owner: 'tansy', slot: 'boots', variants: [null] },
+        { owner: 'tansy', slot: 'ring1', variants: [null] },
+        { owner: 'tansy', slot: 'ring2', variants: [null] },
+        { owner: 'qtik', slot: 'ring1', variants: [null] },
+        { owner: 'qtik', slot: 'ring2', variants: [null] },
+        { owner: 'qtik', slot: 'wristCuffs', variants: [null] }
     ];
 
     const slotNames = {
@@ -12596,14 +12606,7 @@ function resolveVendorAction(test) {
         headgear: 'Headgear', boots: 'Boots', neck: 'Necklace',
         ring1: 'Ring 1', ring2: 'Ring 2', amulet: 'Amulet', wristCuffs: 'Wrist Cuffs'
     };
-    const variantTitle = variant => (
-        variant === 'luck'
-            ? 'Finesse'
-            : variant
-                ? variant[0].toUpperCase() + variant.slice(1)
-                : null
-    );
-
+const variantTitle = variant => (
     if (test.action === 'stock') {
         const state = test.state || {};
         const gear = state.crew?.gear || {};
@@ -12640,7 +12643,20 @@ function resolveVendorAction(test) {
                             fallback,
                             zone
                         ),
-                        bonus: lootBonus(definition.owner, definition.slot, variant, stat)
+                bonus: lootBonus(
+                    definition.owner,
+                    definition.slot,
+                    null,
+                    stat,
+                    2
+                ),
+                allocation: gearAllocation(
+                    definition.owner,
+                    definition.slot,
+                    stat,
+                    2
+                )
+
                     };
                 })
             };
@@ -12693,20 +12709,41 @@ function resolveVendorAction(test) {
         .filter(Boolean)
         .join(' ');
 
+    const qualityRoll = 2;
+    const allocation = gearAllocation(
+        test.owner,
+        test.slot,
+        stat,
+        qualityRoll
+    );
+
     const item = {
-        name: cosmeticStockName(state, gearCosmeticStockKey(test.owner, test.slot, variant), fallbackName, zone),
+        name: cosmeticStockName(
+            state,
+            gearCosmeticStockKey(test.owner, test.slot, null),
+            fallbackName,
+            zone
+        ),
         owner: test.owner,
         slot: test.slot,
-        variant,
+        variant: null,
         rarity: 'Common',
         rarityColor: LOOT_RARITY_INFO.common.color,
         rawStat: stat,
+        allocation,
+        qualityRoll,
         cost: price,
         sellValue: pawnValue,
         bound: false,
         classRestricted: false,
         tradeStreamEligible: false,
-        bonus: lootBonus(test.owner, test.slot, variant, stat),
+        bonus: lootBonus(
+            test.owner,
+            test.slot,
+            null,
+            stat,
+            qualityRoll
+        ),
         acquiredFrom: 'armory'
     };
 

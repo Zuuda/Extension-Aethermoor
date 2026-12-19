@@ -8398,7 +8398,7 @@ function gearItemSummary(item) {
             if (foe.hp <= 0) return;
             const passive = COMBAT_AFFLICTIONS[foe.passive];
             const label = battleFoeName(foe, index);
-            const role = combatFoeLabel(foe, index);
+            const role = combatFoeLabel({ ...foe, identity: null }, index);
             const button = el('button', {
                 type: 'button',
                 className: 'am-foe-select',
@@ -8784,12 +8784,28 @@ function gearItemSummary(item) {
         const currentStats = derived(state.crew);
         const comboForecast = el('div', { className: 'aethermoor-combat-forecast' });
         const refreshComboForecast = () => {
-            comboForecast.textContent = formatCombatComboPreview(
-                state,
-                qtikDown ? null : combatSelections.qtik,
-                tansyDown ? null : combatSelections.tansy,
-                combatSelections.target
-            );
+            const q = qtikDown ? null : combatSelections.qtik;
+            const t = tansyDown ? null : combatSelections.tansy;
+            const target = encounter.foes.find(f => f.id === combatSelections.target);
+            const brute = encounter.foes.some(f => f.hp > 0 && f.role === 'brute');
+            const notes = [];
+
+            if (q === 'stun' && target?.nextTelegraph) {
+                notes.push('Stun cancels the telegraph if it reaches this opponent.');
+            }
+            if (brute && target?.role !== 'brute' && q !== 'ice_patch' &&
+                !['visor', 'overrun'].includes(t)) {
+                notes.push('Guard may intercept the attack or Stun.');
+            }
+            if (q === 'ice_patch') notes.push('Opening enemy response interrupted. Guard and Cover disabled.');
+            if (q === 'bodyguard') notes.push('Protects Tansy and blocks Cleave splash.');
+            if (t === 'visor') notes.push('Bypasses Guard. Eligible disruptions grant Exposed.');
+
+            comboForecast.textContent = [
+                formatCombatComboPreview(state, q, t, combatSelections.target),
+                ...notes,
+                'Estimate assumes connecting strikes and unchanged defenses.'
+            ].join('\n');
         };
 
         const qtikPotions = makePotionChoiceGroup('qtik', state);

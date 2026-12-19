@@ -1118,12 +1118,13 @@ export function lootBonus(
      * structurally compatible. Ordinary generated gear now gets its
      * resolved hybrid allocation from the slot profile.
      */
-    const allocation = gearAllocation(
-        owner,
-        slot,
-        stat,
-        qualityRoll
-    );
+    const isKeystoneSlot =
+        (owner === 'tansy' && slot === 'neck') ||
+        (owner === 'qtik' && slot === 'amulet');
+
+    const allocation = isKeystoneSlot
+        ? legacyGearBonus(owner, slot, { stat, variant })
+        : gearAllocation(owner, slot, stat, qualityRoll);
 
     return {
         crewAtk: allocation.atk,

@@ -102,6 +102,7 @@ export function createAethermoorUi(api) {
         isInstanceRoomBlocked,
         findInstancePath,
         findRegionPath,
+        canSyncLocation,
         regionNodeDisplayLabel,
         shortestRoute,
         routeNodeId,
@@ -9463,6 +9464,7 @@ function gearItemSummary(item) {
 
             const addOption = (id, label) => {
                 if (!id || seen.has(id)) return;
+                if (!canSyncLocation(state, id)) return;
                 const alreadyHere =
                     state.currentLocationId === id &&
                     !state.currentJourney &&

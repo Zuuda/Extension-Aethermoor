@@ -602,6 +602,126 @@ export function createAethermoorUi(api) {
 .aethermoor-charsheet-stat-sub { color:#6e7f91; font-size:10px; margin-top:1px; }
 .aethermoor-doll-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-items:stretch; margin-top:8px; }
 .aethermoor-doll-slot { display:flex; flex-direction:column; justify-content:space-between; min-height:68px; padding:7px 8px; background:#12161c; border:1px solid #2b3542; border-radius:2px; box-sizing:border-box; }
+
+.aethermoor-crew-rosters {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:12px;
+    margin-top:8px;
+}
+
+.aethermoor-gear-roster {
+    min-width:0;
+    padding:10px;
+    background:#12161c;
+    border:1px solid #2b3542;
+    border-top:2px solid #4da6ff;
+}
+
+.aethermoor-gear-roster[data-owner="qtik"] {
+    border-top-color:#38bdf8;
+}
+
+.aethermoor-gear-roster-header {
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    gap:8px;
+    padding-bottom:7px;
+    margin-bottom:3px;
+    border-bottom:1px solid #2b3542;
+}
+
+.aethermoor-gear-roster-title {
+    color:#ffffff;
+    font:700 12px/1.3 Consolas,monospace;
+    letter-spacing:.6px;
+}
+
+.aethermoor-gear-roster-count {
+    color:#6e7f91;
+    font:10px Consolas,monospace;
+}
+
+.aethermoor-gear-row {
+    display:grid;
+    grid-template-columns:minmax(72px, .7fr) minmax(0, 2fr) minmax(92px, 1fr);
+    gap:8px;
+    align-items:center;
+    min-width:0;
+    padding:8px 0;
+    border-bottom:1px solid #1f2730;
+}
+
+.aethermoor-gear-row:last-child {
+    border-bottom:0;
+}
+
+.aethermoor-gear-row[data-empty="true"] {
+    opacity:.58;
+}
+
+.aethermoor-gear-slot {
+    color:#9caab8;
+    font:10px/1.35 Consolas,monospace;
+    text-transform:uppercase;
+    letter-spacing:.45px;
+}
+
+.aethermoor-gear-item {
+    min-width:0;
+}
+
+.aethermoor-gear-name {
+    min-width:0;
+    overflow-wrap:anywhere;
+    color:#ffffff;
+    font-size:11px;
+    font-weight:700;
+    line-height:1.3;
+}
+
+.aethermoor-gear-meta {
+    margin-top:2px;
+    color:#6e7f91;
+    font:10px/1.3 Consolas,monospace;
+}
+
+.aethermoor-gear-bonuses {
+    color:#4ade80;
+    font:10px/1.4 Consolas,monospace;
+    text-align:right;
+    overflow-wrap:anywhere;
+}
+
+.aethermoor-gear-trinket {
+    margin-top:2px;
+    color:#ffd166;
+    font-size:10px;
+    line-height:1.3;
+    overflow-wrap:anywhere;
+}
+
+.aethermoor-gear-empty {
+    color:#6e7f91;
+    font:10px Consolas,monospace;
+}
+
+@media (max-width:760px) {
+    .aethermoor-crew-rosters {
+        grid-template-columns:1fr;
+    }
+
+    .aethermoor-gear-row {
+        grid-template-columns:72px minmax(0,1fr);
+    }
+
+    .aethermoor-gear-bonuses {
+        grid-column:2;
+        text-align:left;
+    }
+}
+
 .aethermoor-doll-slot[data-empty="true"] { background:#0e1217; border:1px dashed #2b3542; opacity:0.72; }
 .aethermoor-doll-slot[data-passive="true"] { background:#141920; border:1px solid #2b3542; border-left:2px solid #38bdf8; }
 .aethermoor-doll-slot.aethermoor-doll-highlight { border-color:#ffd166 !important; opacity:1; box-shadow:0 0 0 1px #ffd166, 0 0 12px rgba(255,209,102,0.28); }
@@ -3333,24 +3453,115 @@ function gearItemSummary(item) {
             })
         );
 
+        function makeGearRoster(owner, slots) {
+            const ownerGear = gear[owner] || {};
+            const filled = slots.filter(slot => {
+                const item = ownerGear[slot];
+                return gearItemStat(item) > 0;
+            }).length;
 
-        const tansyLayout = [
-            ['neck', 'headgear', null],
-            ['weapon', 'chest', 'gloves'],
-            ['ring1', 'trousers', 'ring2'],
-            [null, 'boots', null]
-        ];
-        const qtikLayout = [
-            [null, 'amulet', null],
-            ['wristCuffs', 'CORE', null],
-            ['ring1', null, 'ring2']
-        ];
+            const rows = slots.map(slot => {
+                const item = ownerGear[slot] || null;
+                const stat = gearItemStat(item);
+                const filled = stat > 0;
+                const rarityColor = filled ? gearRarityColor(item) : '#6e7f91';
+                const allocationText = filled
+                    ? gearAllocationText(item)
+                    : 'Empty slot';
 
-        const titleText = `System Log // Character Sheet · Level ${level} (${crew.xp}/${nextXp(level)} XP)`;
+                const itemName = filled
+                    ? (item.name || formatGearLabel({ ...item, stat }))
+                    : 'Empty';
+
+                const meta = filled
+                    ? [
+                        `S${stat}`,
+                        item.rarity || 'Common',
+                        item.bound === true ? 'Bound' : 'Unbound'
+                    ].join(' · ')
+                    : 'No equipment';
+
+                const trinket = filled && item.trinket?.name
+                    ? el('div', {
+                        className: 'aethermoor-gear-trinket',
+                        text: `★ ${item.trinket.name}`
+                    })
+                    : null;
+
+                const row = el('div', {
+                    className: 'aethermoor-gear-row',
+                    dataset: {
+                        empty: String(!filled),
+                        owner,
+                        slot
+                    },
+                    style: {
+                        borderLeft: `2px solid ${rarityColor}`,
+                        paddingLeft: '7px'
+                    },
+                    title: filled
+                        ? [
+                            formatGearLabel({ ...item, stat }),
+                            `${gearOwnerLabel(owner)} · ${gearDisplaySlot(slot)}`,
+                            `${item.rarity || 'Common'} · Stat ${stat}`,
+                            `Bonuses: ${allocationText}`,
+                            item.trinket?.name
+                                ? `Keystone: ${item.trinket.name} — ${item.trinket.summary}`
+                                : null,
+                            `Pawn value: ${item.sellValue ?? stat * 2}s`
+                        ].filter(Boolean).join('\n')
+                        : `${gearOwnerLabel(owner)} · ${gearDisplaySlot(slot)}\nEmpty slot`
+                },
+                    el('div', {
+                        className: 'aethermoor-gear-slot',
+                        text: gearDisplaySlot(slot)
+                    }),
+                    el('div', { className: 'aethermoor-gear-item' },
+                        el('div', {
+                            className: 'aethermoor-gear-name',
+                            style: { color: rarityColor },
+                            text: itemName
+                        }),
+                        el('div', {
+                            className: 'aethermoor-gear-meta',
+                            text: meta
+                        }),
+                        trinket
+                    ),
+                    el('div', {
+                        className: 'aethermoor-gear-bonuses',
+                        text: allocationText
+                    })
+                );
+
+                return row;
+            });
+
+            return el('section', {
+                className: 'aethermoor-gear-roster',
+                dataset: { owner }
+            },
+                el('div', { className: 'aethermoor-gear-roster-header' },
+                    el('div', {
+                        className: 'aethermoor-gear-roster-title',
+                        text: `${gearOwnerLabel(owner).toUpperCase()} · EQUIPMENT`
+                    }),
+                    el('div', {
+                        className: 'aethermoor-gear-roster-count',
+                        text: `${filled}/${slots.length} equipped`
+                    })
+                ),
+                ...rows
+            );
+        }
+
+        const titleText =
+            `System Log // Character Sheet · Level ${level} ` +
+            `(${crew.xp}/${nextXp(level)} XP)`;
+
         let panel = existingPanel;
         let body;
         let close;
-
         if (panel) {
             panel.classList.add('aethermoor-charsheet-window');
             const titleNode = panel.querySelector('.aethermoor-shop-title');
@@ -3553,39 +3764,44 @@ function gearItemSummary(item) {
             bagScroll.appendChild(bagGrid);
         }
 
-        const topSection = el('div', { className: 'aethermoor-charsheet-top' },
-            el('div', { className: 'aethermoor-charsheet-stats' },
-                statCards.map(c => el('div', {
-                    className: 'aethermoor-charsheet-stat',
-                    style: { borderLeftColor: c.accent },
-                    title: c.tooltip
-                },
-                    el('div', { className: 'aethermoor-charsheet-stat-top' },
-                        el('span', { className: 'aethermoor-charsheet-stat-label', text: c.label }),
-                        el('span', { className: 'aethermoor-charsheet-stat-value', text: c.value })
+        const topSection = el(
+            'div',
+            { className: 'aethermoor-charsheet-top' },
+
+            el(
+                'div',
+                { className: 'aethermoor-charsheet-stats' },
+                statCards.map(c => el(
+                    'div',
+                    {
+                        className: 'aethermoor-charsheet-stat',
+                        style: { borderLeftColor: c.accent },
+                        title: c.tooltip
+                    },
+                    el(
+                        'div',
+                        { className: 'aethermoor-charsheet-stat-top' },
+                        el('span', {
+                            className: 'aethermoor-charsheet-stat-label',
+                            text: c.label
+                        }),
+                        el('span', {
+                            className: 'aethermoor-charsheet-stat-value',
+                            text: c.value
+                        })
                     ),
-                    el('div', { className: 'aethermoor-charsheet-stat-sub', text: c.sub })
+                    el('div', {
+                        className: 'aethermoor-charsheet-stat-sub',
+                        text: c.sub
+                    })
                 ))
             ),
-            el('div', { className: 'aethermoor-trade-columns' },
-                el('section', { className: 'aethermoor-trade-column' },
-                    el('h3', { text: 'TANSY · PAPER DOLL (9 SLOTS)' }),
-                    el('div', { className: 'aethermoor-doll-grid' },
-                        tansyLayout.flat().map(cell =>
-                            cell === null ? makeSilhouetteCell('#f9a8d4') : makeSlotBox('tansy', cell)
-                        )
-                    )
-                ),
-                el('section', { className: 'aethermoor-trade-column' },
-                    el('h3', { text: "Q'TIK · PAPER DOLL (4 SLOTS)" }),
-                    el('div', { className: 'aethermoor-doll-grid' },
-                        qtikLayout.flat().map(cell =>
-                            cell === null ? makeSilhouetteCell('#38bdf8')
-                            : cell === 'CORE' ? titanCore
-                            : makeSlotBox('qtik', cell)
-                        )
-                    )
-                )
+
+            el(
+                'div',
+                { className: 'aethermoor-crew-rosters' },
+                makeGearRoster('tansy', TANSY_SLOTS),
+                makeGearRoster('qtik', QTIK_SLOTS)
             )
         );
 

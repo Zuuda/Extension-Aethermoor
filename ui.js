@@ -7986,10 +7986,11 @@ function gearItemSummary(item) {
                     'On rolls 2–6, ' +
                     `pierces up to ${vitalsPierce} target DEF based on current summons.`,
                 overrun:
-                    'AoE weasel swarm. Hits all living foes each exchange (60% of ' +
-                    'ATK − DEF + roll; halved on backline foes while an unstunned ' +
-                    'Brute lives unless Ice Patch is active). Excess damage spills forward.',
-
+                    'Simultaneous swarm attack against every living opponent. ' +
+                    'Deals 60% of ATK minus target DEF, plus the attack roll ' +
+                    'on connecting strikes. An unstunned Bruiser halves damage ' +
+                    'against protected allies for that exchange unless Ice Patch ' +
+                    'is active. Excess damage transfers to the weakest survivors.',
                 recall:
                     'Withdraws loose Shadow-Weasels from the attack and protects ' +
                     'them from Carapace and Sweeping Cleave destruction. ' +

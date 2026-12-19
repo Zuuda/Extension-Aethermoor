@@ -2400,7 +2400,8 @@ export function createAethermoorUi(api) {
             text: confirmText,
             onClick: () => onConfirm(confirm, panel)
         });
-            close = el('button', {
+        const close = el('button', {
+
                 type: 'button',
                 className: 'aethermoor-panel-close',
                 text: 'Close',
@@ -2569,6 +2570,11 @@ export function createAethermoorUi(api) {
         checked: false,
         onChange: () => {
             allowKeystoneSales = keystoneCheckbox.checked;
+            if (!allowKeystoneSales) {
+                for (const [key, sale] of selectedSales) {
+                    if (sale.isKeystone) selectedSales.delete(key);
+                }
+            }
             refresh();
         }
     });
@@ -2748,6 +2754,8 @@ export function createAethermoorUi(api) {
                 } else {
                     selectedSales.set(key, {
                         ...choice,
+                        name: item.name || label,
+                        isKeystone,
                         proceeds
                     });
                 }
@@ -3913,6 +3921,8 @@ function gearItemSummary(item) {
                 className: 'aethermoor-bag-grid'
             });
             const bagCards = [];
+
+            for (const [index, item] of bag.entries()) {
                 const equippable = Boolean(
                     item.owner && item.slot && item.classRestricted !== true &&
                     ['tansy', 'qtik'].includes(item.owner)

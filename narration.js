@@ -2226,6 +2226,37 @@ export function avoidEncounterNarrationPacket(encounter) {
     ].join('\n');
 }
 
+function combatRecipientText(turn, labels) {
+    const record = turn?.recipients;
+    if (!record || turn.actions?.flee) return '';
+
+    const name = id => labels.get(id) || 'an opponent';
+    const parts = [];
+
+    if (record.stun) {
+        parts.push(record.interceptedStun
+            ? `${name(record.stun)} intercepted Q'tik's Stun intended for ${name(record.intended)}. Only ${name(record.stun)} was stunned.`
+            : `Q'tik stunned ${name(record.stun)}.`
+        );
+    }
+
+    const attacks = (record.attacks || []).filter(a => a.target);
+    const sequence = attacks.filter((a, i) =>
+        i === 0 || a.target !== attacks[i - 1].target
+    );
+
+    if (sequence.length) {
+        const targets = sequence.map(a => name(a.target)).join(' → ');
+        const area = attacks.some(a => a.area);
+        parts.push(area
+            ? `Overrun swept the formation. Primary focus: ${targets}.`
+            : `Resolved attack focus: ${targets}.`
+        );
+    }
+
+    return parts.join(' ');
+}
+
 export function combatNarrationPacket(result, actions) {
     if (actions?.flee === true) {
         return [
@@ -2296,7 +2327,7 @@ export function combatNarrationPacket(result, actions) {
 
     const lines = [
         'Dramatize this combat turn in motion—show Q’tik’s and Tansy’s real actions, skills, and kit without inventing extra attacks, injuries, enemy behavior, or outcomes.',
-        `- **Actions:** ${actions?.qtik ? `Q'tik: ${qtikLabel}` : "Q'tik: down (0 HP)"}; ${actions?.tansy ? `Tansy: ${tansyLabel}` : 'Tansy: down (0 HP)'}${actions?.target ? ` → ${foeName(actions.target)}` : ''}.`
+        `- **Actions:** ${actions?.qtik ? `Q'tik: ${qtikLabel}` : "Q'tik: down (0 HP)"}; ${actions?.tansy ? `Tansy: ${tansyLabel}` : 'Tansy: down (0 HP)'}.`
     ];
 
     if (result.death) {
@@ -2315,8 +2346,12 @@ export function combatNarrationPacket(result, actions) {
     const narrativeTurn =
         result.state?.encounter?.narrativeTurns?.at(-1);
 
+    const recipients = combatRecipientText(narrativeTurn, foeNames);
+    if (recipients) lines.push(`- **Resolution:** ${recipients}`);
+
     if (narrativeTurn?.summary) {
         lines.push(`- **Turn beat:** ${narrativeTurn.summary}`);
+
     } else {
         const notableBeats = (narrativeTurn?.exchanges || [])
             .flatMap(exchange => exchange.events || []);
@@ -2425,9 +2460,8 @@ function summarizeLegacyTurn(turn) {
 
 export function combatRecapParts(receipt, state = null) {
     const unlocked = receipt?.unlockedAchievements || [];
-    const rosterLabels = Array.isArray(receipt?.foeRoster) && receipt.foeRoster.length > 0
-        ? [...narrativeFoeLabels(receipt.foeRoster).values()]
-        : [];
+    const foeNames = narrativeFoeLabels(receipt?.foeRoster || []);
+    const rosterLabels = [...foeNames.values()];
 
     const battleLines = [
         'Dramatize this completed fight beat-by-beat from the crew’s decision to engage—choreograph Q’tik’s and Tansy’s real skills, teamwork, and kit in motion rather than skipping straight to the enemy’s collapse.',
@@ -2442,11 +2476,11 @@ export function combatRecapParts(receipt, state = null) {
         if (turn.actions?.flee === true) {
             battleLines.push(`- **Turn ${turn.turn}** (Flee failed): ${beat}`);
         } else {
-            const targetPart = turn.actions?.target
-                ? ` → ${turn.actions.target}`
-                : '';
+            const recipients = combatRecipientText(turn, foeNames);
             battleLines.push(
-                `- **Turn ${turn.turn}** (Q'tik: ${turn.actions.qtik}; Tansy: ${turn.actions.tansy}${targetPart}): ${beat}`
+                `- **Turn ${turn.turn}** (Q'tik: ${turn.actions.qtik}; Tansy: ${turn.actions.tansy}):`,
+                ...(recipients ? [`  ${recipients}`] : []),
+                `  ${beat}`
             );
         }
     }

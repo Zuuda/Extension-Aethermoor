@@ -12480,6 +12480,13 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
     assert(stateInput && typeof stateInput === 'object', 'gear equip requires state');
     const state = clone(stateInput);
 
+    // Keystone choice and equipment are committed when combat begins.
+    // Spotted encounters still allow preparation before engagement.
+    assert(
+        state.encounter?.status !== 'active',
+        'Equipment cannot be changed during active combat.'
+    );
+
     assert(
         state.crew && state.inventory && Array.isArray(state.inventory.bagReserves),
         'Gear equip requires crew and inventory.bagReserves'

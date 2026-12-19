@@ -5495,64 +5495,129 @@ function resolveTurn({ state, actions, rolls }) {
             let totalApplied = 0;
             let bruteCoverApplied = false;
 
-            for (let targetIndex = 0; targetIndex < stompTargets.length; targetIndex++) {
-                const primaryTarget = stompTargets[targetIndex];
-                if (primaryTarget.hp <= 0) continue;
+            /*
+             * Overrun is simultaneous within an exchange.
+             * Freeze defenses and Cover before removing any opponent.
+             * Every living target contributes one locked strike, even
+             * if another strike would otherwise kill it through spillover.
+             */
+            const bruteCoverActive =
+                !patchActive &&
+                stompTargets.some(foe =>
+                    foe.role === 'brute' &&
+                    foe.id !== stunTargetId
+                );
 
-                const isPrimary = primaryTarget.id === target.id;
-                const baseAoE = Math.max(0, Math.floor((effectiveAttack - enemyDefense(primaryTarget, isPrimary)) * aoeFactor));
-                let attempted = p === 1 ? Math.max(1, Math.floor(baseAoE / 2)) : baseAoE + p;
+            const strikes = stompTargets.map(foe => {
+                const isPrimary = foe.id === target.id;
+                const defense = enemyDefense(foe, isPrimary);
+                const baseAoE = Math.max(
+                    0,
+                    Math.floor((effectiveAttack - defense) * aoeFactor)
+                );
+
+                let attempted = p === 1
+                    ? Math.max(1, Math.floor(baseAoE / 2))
+                    : baseAoE + p;
+
                 if (isPrimary) {
                     attempted += fireDamage;
-                    if (p !== 1) attempted += vitalsBonus + exposedBonus;
+                    if (p !== 1) {
+                        attempted += vitalsBonus + exposedBonus;
+                    }
                 }
 
-                // Living unstunned Brutes halve AoE damage to backline allies unless stripped by Ice Patch.
-                const bruteCoverActive =
-                    !patchActive &&
-                    live(s).some(foe => foe.role === 'brute' && foe.id !== stunTargetId);
-
-                if (bruteCoverActive && primaryTarget.role !== 'brute') {
+                if (bruteCoverActive && foe.role !== 'brute') {
                     attempted = Math.floor(attempted * 0.5);
                     bruteCoverApplied = true;
                 }
 
-                attempted = Math.max(1, Number(attempted));
-                assert(Number.isFinite(attempted), `Overrun damage is invalid against ${primaryTarget.id}`);
+                attempted = Math.max(1, attempted);
+
+                assert(
+                    Number.isFinite(attempted),
+                    `Overrun damage is invalid against ${foe.id}`
+                );
+
                 totalAttempted += attempted;
+                return { foe, attempted };
+            });
 
-                let remaining = attempted;
-                let spillIndex = targetIndex;
-                while (remaining > 0) {
-                    while (spillIndex < stompTargets.length && stompTargets[spillIndex].hp <= 0) spillIndex++;
-                    const spillTarget = stompTargets[spillIndex];
-                    if (!spillTarget) break;
+            const excess = [];
 
-                    const applied = Math.min(spillTarget.hp, remaining);
-                    spillTarget.hp -= applied;
-                    remaining -= applied;
-                    totalApplied += applied;
-                    hits.push({
-                        id: spillTarget.id,
-                        damage: applied,
-                        hp: spillTarget.hp,
-                        overkillAfterHit: remaining,
-                        source: primaryTarget.id
+            function applyOverrunHit(foe, amount, sourceId) {
+                const applied = Math.min(foe.hp, amount);
+                const remaining = amount - applied;
+
+                if (applied <= 0) return remaining;
+
+                foe.hp -= applied;
+                totalApplied += applied;
+
+                hits.push({
+                    id: foe.id,
+                    damage: applied,
+                    hp: foe.hp,
+                    overkillAfterHit: remaining,
+                    source: sourceId
+                });
+
+                if (foe.hp === 0) {
+                    kills.push({
+                        id: foe.id,
+                        level: foe.level,
+                        role: foe.role
                     });
+                }
 
-                    if (spillTarget.hp === 0) {
-                        kills.push({ id: spillTarget.id, level: spillTarget.level, role: spillTarget.role });
-                        spillIndex++;
-                    } else {
-                        break;
-                    }
+                return remaining;
+            }
+
+            // Resolve each opponent's own strike before transferring excess.
+            for (const strike of strikes) {
+                const remaining = applyOverrunHit(
+                    strike.foe,
+                    strike.attempted,
+                    strike.foe.id
+                );
+
+                if (remaining > 0) {
+                    excess.push({
+                        sourceId: strike.foe.id,
+                        amount: remaining
+                    });
                 }
             }
+
+            // Match ordinary spillover priority: lowest surviving HP.
+            // No additional combat RNG is consumed.
+            for (const spill of excess) {
+                let remaining = spill.amount;
+
+                while (remaining > 0) {
+                    const survivor = lowestHpFoe();
+                    if (!survivor) break;
+
+                    remaining = applyOverrunHit(
+                        survivor,
+                        remaining,
+                        spill.sourceId
+                    );
+                }
+            }
+
             if (bruteCoverApplied) {
                 effects.push('Brute Guard halved AoE damage to backline foes');
             }
+
             damage = totalAttempted;
-            assert(Number.isFinite(totalApplied), 'Overrun applied damage is not finite');
+
+            assert(
+                Number.isFinite(totalApplied) &&
+                totalApplied <= totalAttempted,
+                'Overrun applied damage exceeds its locked attack budget'
+            );
+
         } else if (!fleeing) {
             const baseHit = Math.max(1, effectiveAttack - targetDefense + p + vitalsBonus);
             const physicalDamage = p === 1 ? 1 : baseHit;

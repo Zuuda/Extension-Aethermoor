@@ -5806,8 +5806,9 @@ function resolveTurn({ state, actions, rolls }) {
             }
         }
 
-        // Deterministic Visor Exposed: triggers whenever Visor disrupts a target (or on enemy roll 1).
-        if (actions.tansy === 'visor' && (visorDisruptedThisExchange || e === 1)) {
+        // Exposed rewards an actual Visor disruption.
+        if (actions.tansy === 'visor' && visorDisruptedThisExchange) {
+
             encounter.exposed = crewStats.luk;
             effects.push(`Target exposed for +${crewStats.luk} damage`);
         }
@@ -12104,11 +12105,27 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
         assert(requestedSlot === item.slot, `Item cannot be equipped in ${requestedSlot}`);
     }
 
-    if (item.owner === 'tansy' && MODULAR_TANSY.has(targetSlot)) {
-        assert(['vitality', 'luck'].includes(item.variant), `Tansy ${targetSlot} requires vitality or luck variant`);
-    }
-    if (item.owner === 'qtik') {
-        assert(['vitality', 'bulwark'].includes(item.variant), `Q'tik ${targetSlot} requires vitality or bulwark variant`);
+    if (item.trinket?.id) {
+        const expectedSlot = item.owner === 'tansy' ? 'neck' : 'amulet';
+        const variants = item.owner === 'tansy'
+            ? ['vitality', 'luck']
+            : ['vitality', 'bulwark'];
+
+        assert(targetSlot === expectedSlot, 'Invalid Keystone slot');
+        assert(variants.includes(item.variant), 'Invalid Keystone tuning');
+    } else {
+        assert(
+            targetSlot !== 'neck' && targetSlot !== 'amulet',
+            'This slot requires a Keystone Trinket'
+        );
+        assert(
+            item.allocation &&
+            ['atk', 'def', 'hp', 'luk'].every(key =>
+                Number.isInteger(item.allocation[key]) &&
+                item.allocation[key] >= 0
+            ),
+            'Ordinary gear requires a valid saved allocation'
+        );
     }
 
     const oldDerived = derived(state.crew);
@@ -12863,6 +12880,7 @@ function resolveVendorReforge(test) {
     item.bound = true;
     item.tradeStreamEligible = false;
     item.bonus = lootBonus(item.owner, item.slot, item.variant, targetStat);
+    item.allocation = clone(item.bonus.allocation);
     item.reforgedAtZone = state.zone;
 
     if (test.location === 'worn') {

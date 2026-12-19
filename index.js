@@ -9916,7 +9916,9 @@ function makeQuestSalvage(state, zone, slotRoll, row) {
     const fallbackName =
         `${material}${variantName} ${slotNames[slot.slot]}`;
 
-    const qualityRoll = 2;
+    const qualityRoll = 1 + worldHash(
+        `${state.world.seed}:salvage:${zone}:${slotRoll}:${state.rngState}`
+    ) % 4;
     const allocation = gearAllocation(
         slot.owner,
         slot.slot,
@@ -17687,8 +17689,27 @@ async function runStoredMechanic(args) {
         assert(!batch || oneCase.state === undefined,
             'State is stored by the extension; omit case.state');
 
+        const inventoryOperation = oneCase && (
+            oneCase.kind === 'gear' ||
+            oneCase.kind === 'trade' ||
+            (oneCase.kind === 'vendor' &&
+                ['buy', 'commit', 'reforge'].includes(oneCase.action))
+        );
+
+        if (inventoryOperation) {
+            const guard = oneCase.inventoryGuard;
+            assert(
+                guard &&
+                guard.revision === stored.revision &&
+                guard.worldSeed === stored.state.world.seed &&
+                guard.metadata === metadata,
+                'Inventory or campaign changed. Reopen this view and select the item again.'
+            );
+        }
+
         const savedState = clone(stored.state);
         const input = batch
+
             ? {
                 ...args,
                 cases: [{

@@ -530,11 +530,19 @@ export const ORDINARY_GEAR_PROFILES = {
         ring1: {
             luk: 1,
             hp: 2
+        },
+        ring2: {
+            luk: 1,
+            hp: 2
         }
     },
 
     qtik: {
         ring1: {
+            def: 2,
+            hp: 5
+        },
+        ring2: {
             def: 2,
             hp: 5
         },

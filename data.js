@@ -1001,7 +1001,8 @@ export const QUEST_PROBLEM_LENSES = [
         id: 'stealth_timing',
         label: 'Patrolled / Watched Ground',
         guidance:
-            'A live patrol, lookout, or territorial threat controls the approach. Slipping past on timing, drawing their attention away, or using cover gets the crew in and out cleanly. If the crew blows a warning and chooses to fight instead of pivoting, emit <AETHERMOOR:REQUEST_ENCOUNTER> rather than narrating a free kill.'
+            'A live patrol, lookout, or territorial threat controls the approach. Slipping past on timing, drawing their attention away, or using cover can get the crew in and out cleanly. If the crew chooses to fight, request a real encounter inside <plan> using <AETHERMOOR:REQUEST_ENCOUNTER type="normal_pack" /> for a group or <AETHERMOOR:REQUEST_ENCOUNTER type="elite" /> for one significant opponent. Do not narrate a free kill.'
+
     },
     {
         id: 'field_deduction',

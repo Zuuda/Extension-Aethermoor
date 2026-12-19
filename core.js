@@ -349,12 +349,22 @@ export function gearAllocation(
         allocation[key] -= trade;
         allocation.hp += trade ? Math.round(trade * exchange) : hpStep;
     } else if (qualityRoll === 3) {
-        const trade = Math.min(shift, Math.floor((hp - 1) / exchange));
-        allocation[key] += trade;
-        allocation.hp = trade
-            ? Math.max(1, hp - Math.round(trade * exchange))
-            : Math.max(1, hp - hpStep);
+        // A primary-stat finish must never charge an HP cost
+        // unless the corresponding improvement can be granted.
+        const trade = Math.min(
+            shift,
+            Math.floor((hp - 1) / exchange)
+        );
+
+        if (trade > 0) {
+            allocation[key] += trade;
+            allocation.hp = Math.max(
+                1,
+                hp - Math.round(trade * exchange)
+            );
+        }
     } else if (qualityRoll === 4) {
+
         allocation[key] = Math.max(primary, Math.round(primary * multiplier));
         allocation.hp += hpStep;
         if (allocation[key] === primary && primary < 3) allocation.hp++;

@@ -1548,11 +1548,14 @@ export function createAethermoorUi(api) {
                     bonusText ? ` — ${bonusText}` : ''
                 )
                 : null,
-            el('div', { className: 'aethermoor-contract-popup-actions' }, accept, decline, later)
+            el('div', {
+                className: 'aethermoor-contract-popup-actions'
+            }, accept, isMsq ? null : decline, later)
         );
 
         document.body.appendChild(popup);
         accept.focus();
+
     }
 
     async function showAethermoorShadowImprintPopup(
@@ -1839,6 +1842,26 @@ export function createAethermoorUi(api) {
                 label,
                 'quest',
                 async () => {
+                    if (['cancel', 'fail', 'decline'].includes(action)) {
+                        const isClimax = quest.isMsq === true && (
+                            quest.msq?.isClimax === true ||
+                            quest.msq?.phase === 'finale'
+                        );
+
+                        const consequence = isClimax
+                            ? 'This permanently ends the regional storyline in failure. The regional Boss will no longer be available through this chapter.'
+                            : quest.isMsq === true
+                                ? 'This permanently fails the chapter and advances the regional story with negative consequences.'
+                                : 'This closes the contract without granting its rewards.';
+
+                        const confirmed = window.confirm(
+                            `${label}: "${quest.title}"?\n\n` +
+                            `${consequence}\n\nThis cannot be undone.`
+                        );
+
+                        if (!confirmed) return;
+                    }
+
                     button.disabled = true;
 
                     try {
@@ -2164,8 +2187,16 @@ export function createAethermoorUi(api) {
                 className: 'aethermoor-action-row aethermoor-action-row-danger'
             });
 
-            addQuestAction(dangerRow, quest, 'Cancel Quest', 'cancel');
-            addQuestAction(dangerRow, quest, 'Fail Quest', 'fail');
+            if (!isMsq) {
+                addQuestAction(dangerRow, quest, 'Cancel Quest', 'cancel');
+            }
+
+            addQuestAction(
+                dangerRow,
+                quest,
+                isMsq ? 'Record Story Failure' : 'Fail Quest',
+                'fail'
+            );
 
             const canManuallySolve =
                 !isMsq &&
@@ -2256,7 +2287,10 @@ export function createAethermoorUi(api) {
                 msqReady ? 'Accept (Offer on Next Reply)' : 'Accept Quest',
                 'accept'
             );
-            addQuestAction(row, quest, 'Decline Quest', 'decline');
+            if (!isMsq) {
+                addQuestAction(row, quest, 'Decline Quest', 'decline');
+            }
+
             body.appendChild(row);
             container.appendChild(drawer);
         }

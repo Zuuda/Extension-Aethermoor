@@ -486,6 +486,7 @@ export function rollTrinketFromState(
         bound: true,
         classRestricted: false,
         tradeStreamEligible: false,
+        allocation: legacyGearBonus(owner, slot, { stat: rawStat, variant }),
         bonus: lootBonus(owner, slot, variant, rawStat),
         trinket: {
             id: def.id,

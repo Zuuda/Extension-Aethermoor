@@ -4113,6 +4113,20 @@ function applyConsumableItem(state, item, recipient) {
 
     // Stamp immunity with the current turn so it covers all three exchanges
     // and expires automatically on the next resolveTurn increment.
+    const cleansed = [];
+
+    for (const foe of encounter.foes) {
+        const hex = Number(encounter.hexStacks?.[foe.id] || 0);
+        const passive = Number(foe.passiveStacks || 0);
+
+        if (hex > 0) {
+            cleansed.push({ id: foe.id, type: 'hex', stacks: hex });
+        }
+        if (passive > 0 && foe.passive) {
+            cleansed.push({ id: foe.id, type: foe.passive, stacks: passive });
+        }
+    }
+
     let stacksRemoved = Object.values(encounter.hexStacks || {})
         .reduce((total, stacks) => total + Number(stacks), 0);
     encounter.hexStacks = {};
@@ -4126,7 +4140,7 @@ function applyConsumableItem(state, item, recipient) {
 
     return {
         item, itemName, recipient, effect: 'cleanse', scope: 'crew',
-        stacksRemoved, immunityTurn: encounter.turn,
+        stacksRemoved, cleansed, immunityTurn: encounter.turn,
         note: 'All Hex and Elite/Boss passive stacks cleared; new applications blocked for this turn.',
         potionsUsed: encounter.potionsUsed
     };
@@ -4847,13 +4861,13 @@ function combatNarrativeTurn(
             } else if ((m = /^(\S+) (armor_sunder|grave_chill|withering_lethargy|serrated_bleed) stack \d+$/.exec(effect))) {
                 const passiveNames = {
                     armor_sunder: 'Armor Sunder',
-                    grave_chill: 'Grave Chill',
+                    grave_chill: 'Grave Rot',
                     withering_lethargy: 'Withering Lethargy',
                     serrated_bleed: 'Serrated Bleed'
                 };
                 notes.add(`${foeName(m[1])} inflicted ${passiveNames[m[2]] || m[2]}`);
             } else if (effect.startsWith('Negative regeneration dealt')) {
-                notes.add("Grave-Chill sapped Q'tik's vitality");
+                notes.add("Grave Rot dealt necrotic damage to Q'tik");
             } else if (effect.startsWith('Cleansing immunity blocked')) {
                 notes.add('Cleansing Tonic blocked enemy afflictions');
             }
@@ -4866,7 +4880,7 @@ function combatNarrativeTurn(
     if (actions.flee === true) {
         parts.push('Attempted to flee but failed');
     } else if (killedOrder.length > 0 && woundedOnly.length > 0) {
-        parts.push(`Focused down and defeated ${killedOrder.join(', ')} (spillover struck ${woundedOnly.join(', ')})`);
+        parts.push(`Defeated ${killedOrder.join(', ')}; also struck ${woundedOnly.join(', ')}`);
     } else if (killedOrder.length > 0) {
         parts.push(`Defeated ${killedOrder.join(', ')}`);
     } else if (woundedOnly.length > 0) {
@@ -5146,6 +5160,22 @@ function resolveTurn({ state, actions, rolls }) {
     const itemUse = {};
     const vitalityEvents = [];
     const defenseEvents = [];
+    const afflictionEvents = [];
+
+    function recordAffliction(exchange, foe, type, action, before, after) {
+        const tier = enemyTier(foe.level);
+        const unit = type === 'serrated_bleed' ? tier : 2 * tier;
+
+        afflictionEvents.push({
+            exchange,
+            source: foe.id,
+            type,
+            action,
+            before,
+            after,
+            penalty: after * unit
+        });
+    }
 
     function recordVitality(exchange, owner, source, before, after) {
         if (before === after) return;
@@ -5246,6 +5276,23 @@ function resolveTurn({ state, actions, rolls }) {
     for (const [owner, use] of Object.entries(itemUse)) {
         if (use.effect === 'heal') {
             recordVitality(0, owner, 'potion', use.hp - use.healed, use.hp);
+        }
+
+        if (use.effect === 'cleanse') {
+            for (const removed of use.cleansed || []) {
+                const foe = encounter.foes.find(f => f.id === removed.id);
+                if (foe) {
+                    recordAffliction(
+                        0, foe, removed.type, 'tonic', removed.stacks, 0
+                    );
+                }
+            }
+            afflictionEvents.push({
+                exchange: 0,
+                action: 'immunity',
+                owner,
+                stacksRemoved: use.stacksRemoved
+            });
         }
     }
 
@@ -5706,11 +5753,14 @@ function resolveTurn({ state, actions, rolls }) {
                     }
                 } else if (foe.role === 'hexer') {
                     if (encounter.debuffImmunityTurn === encounter.turn) {
+                        recordAffliction(ex + 1, foe, 'hex', 'blocked', 0, 0);
                         effects.push(`Cleansing immunity blocked ${foe.id}'s Hex`);
                         continue;
                     }
                     const stacks = (effE === 6 ? 2 : 1) + telegraphExtraDebuffStacks;
-                    encounter.hexStacks[foe.id] = Number(encounter.hexStacks[foe.id] || 0) + stacks;
+                    const before = Number(encounter.hexStacks[foe.id] || 0);
+                    encounter.hexStacks[foe.id] = before + stacks;
+                    recordAffliction(ex + 1, foe, 'hex', 'applied', before, before + stacks);
                     effects.push(`${foe.id} added ${stacks} hex stack(s)`);
                 }
             }
@@ -5720,6 +5770,7 @@ function resolveTurn({ state, actions, rolls }) {
                 for (const foe of eliteBossFoes) {
                     if (foe.hp <= 0 || foe.id === stunnedFoeId || !foe.passive) continue;
                     if (encounter.debuffImmunityTurn === encounter.turn) {
+                        recordAffliction(ex + 1, foe, foe.passive, 'blocked', 0, 0);
                         effects.push(`Cleansing immunity blocked ${foe.id}'s passive stacks`);
                         continue;
                     }
@@ -5727,7 +5778,11 @@ function resolveTurn({ state, actions, rolls }) {
                         effects.push(`Visor disrupted ${foe.id}'s passive`);
                         continue;
                     }
-                    foe.passiveStacks = Number(foe.passiveStacks || 0) + stacks;
+                    const before = Number(foe.passiveStacks || 0);
+                    foe.passiveStacks = before + stacks;
+                    recordAffliction(
+                        ex + 1, foe, foe.passive, 'applied', before, foe.passiveStacks
+                    );
                     effects.push(`${foe.id} ${foe.passive} stack ${foe.passiveStacks}`);
                 }
             }
@@ -5925,7 +5980,12 @@ function resolveTurn({ state, actions, rolls }) {
             id => livingIds.has(id) && encounter.hexStacks[id] > 0
         );
         if (hex) {
+            const foe = encounter.foes.find(entry => entry.id === hex);
+            const before = encounter.hexStacks[hex];
             encounter.hexStacks[hex] -= 1;
+            if (foe) {
+                recordAffliction('end', foe, 'hex', 'mender', before, before - 1);
+            }
             if (encounter.hexStacks[hex] === 0) delete encounter.hexStacks[hex];
             turnEffects.push('Shadow-Mender cleansed one Hexer stack');
         } else {
@@ -5933,7 +5993,13 @@ function resolveTurn({ state, actions, rolls }) {
                 foe => foe.hp > 0 && Number(foe.passiveStacks || 0) > 0
             );
             if (passiveFoe) {
+                const before = passiveFoe.passiveStacks;
                 passiveFoe.passiveStacks -= 1;
+                recordAffliction(
+                    'end', passiveFoe, passiveFoe.passive,
+                    'mender', before, passiveFoe.passiveStacks
+                );
+
                 turnEffects.push(`Shadow-Mender cleansed one ${passiveFoe.id} passive stack`);
             }
         }
@@ -5945,6 +6011,34 @@ function resolveTurn({ state, actions, rolls }) {
     );
     narrativeTurn.vitalityEvents = vitalityEvents;
     narrativeTurn.defenseEvents = defenseEvents;
+    narrativeTurn.afflictionEvents = afflictionEvents;
+
+    narrativeTurn.foeCondition = encounter.foes.map(foe => ({
+        id: foe.id,
+        hp: foe.hp,
+        maxHp: foe.maxHp,
+        level: foe.level
+    }));
+
+    narrativeTurn.crewCondition = {
+        qtikHp: c.qtik.hp,
+        qtikMaxHp: crewStats.qtikMaxHp,
+        tansyHp: c.tansy.hp,
+        tansyMaxHp: crewStats.tansyMaxHp,
+        weasels: c.weasels.active,
+        weaselsDestroyed,
+        weaselsRestored: momentum?.restored || 0
+    };
+
+    narrativeTurn.afflictionTotals = {
+        attackLoss: currentHexPenalty() + passiveAttackPenalty(encounter),
+        defenseLoss: currentHexPenalty() + passiveDefensePenalty(encounter),
+        regenLoss: passiveRegenPenalty(encounter),
+        bleedBonus: passiveBleedBonus(encounter),
+        effectiveRegen: crewStats.regen - passiveRegenPenalty(encounter)
+    };
+
+    narrativeTurn.exchangesResolved = logs.length;
 
     narrativeTurn.damageEvents = logs.flatMap(log =>
         (log.hits || [])
@@ -6116,8 +6210,10 @@ function resolveTurn({ state, actions, rolls }) {
             foeRoster: encounter.foes.map(foe => ({
                 id: foe.id,
                 role: foe.role,
-                level: foe.level
+                level: foe.level,
+                maxHp: foe.maxHp
             })),
+
             xp: encounterRewards.xp,
             silver: encounterRewards.silver,
             loot: clone(encounterRewards.loot),

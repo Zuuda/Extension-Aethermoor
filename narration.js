@@ -3251,14 +3251,20 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
 
 export function civilianExpensePacket() {
     return [
-        'CIVILIAN SILVER STANDARD (reference):',
-        '- Silver (s) is the only coin: whole integers, 1s minimum, never coppers, gold, or decimals.',
-        '- Meals: 1s breakfast/stew portion, 2s house supper (3s for a prime roast or upscale dish), 1s bundled table extras (olives, cheese, dessert, extra pitcher), 2s hot bath — multiply per plate. Bread and a house drink come with any meal; small inns run a Daily Kitchen (one breakfast pot and one nightly supper), and richer towns offer pricier specialties on request.',
-        '- Room prices are handled by the extension UI (common 1s / private 2s / luxurious 5s) — never charge them via the expense tag.',
-        '- When the crew orders or pays for food, drinks, a bath, or civilian extras in prose (never for Blacksmith, Herbalist, or inn rooms), emit once inside <plan>:',
+        'CIVILIAN SILVER STANDARD:',
+        '- Silver is the only coin. Whole numbers, minimum 1s. Ordinary prices do not scale with region or crew level.',
+        '- Breakfast or midday stew: 1s per serving. House supper: 2s per serving. Prime roast or upscale specialty: 3s per serving.',
+        '- Every meal includes bread and one house drink. Never charge separately for those inclusions.',
+        '- Optional shared table extras: 1s per bundle, not per diner. Hot bath: 2s per tub.',
+        '- Count servings actually ordered, not party members. Examples: two breakfasts = 2s; four breakfasts = 4s; four house suppers plus shared extras = 9s.',
+        '- Small inns serve a regional breakfast pot and nightly house supper. Larger establishments may offer richer specialties.',
+        '- Rooms are paid through the UI: common 1s, private 2s, luxurious 5s. Never include lodging, Blacksmith or Herbalist purchases in civilian expenses.',
+        '- Charge once when an order is confirmed or paid, never again when served, consumed, recalled or mentioned at departure. Asking about prices is free.',
+        '- For a new civilian expense emit one itemized total inside <plan>. The amount must match the price stated in prose and cannot exceed available silver.',
         '  <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" />'
     ].join('\n');
 }
+
 export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) {
     const lines = [];
 

@@ -12778,13 +12778,12 @@ function resolveVendorAction(test) {
         .join(' ');
 
     const qualityRoll = 2;
-    const isKeystoneSlot =
-        (owner === 'tansy' && slot === 'neck') ||
-        (owner === 'qtik' && slot === 'amulet');
-
-    const allocation = isKeystoneSlot
-        ? legacyGearBonus(owner, slot, { stat, variant })
-        : gearAllocation(owner, slot, stat, qualityRoll);
+    const allocation = gearAllocation(
+        test.owner,
+        test.slot,
+        stat,
+        qualityRoll
+    );
 
     const item = {
         name: cosmeticStockName(

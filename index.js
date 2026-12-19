@@ -4913,7 +4913,8 @@ function combatNarrativeTurn(
             : {
                 qtik: actions.qtik ? formatAction('qtik', actions.qtik) : 'Down (0 HP)',
                 tansy: actions.tansy ? formatAction('tansy', actions.tansy) : 'Down (0 HP)',
-                target: labels.get(actions.target) || null
+                target: null
+
             },
         summary
     };
@@ -5856,7 +5857,24 @@ function resolveTurn({ state, actions, rolls }) {
     }
 
     encounter.narrativeTurns ||= [];
-    encounter.narrativeTurns.push(combatNarrativeTurn(encounter, actions, logs, kills, itemUse, turnEffects));
+    const narrativeTurn = combatNarrativeTurn(
+        encounter, actions, logs, kills, itemUse, turnEffects
+    );
+
+    narrativeTurn.recipients = {
+        intended: actions.target || null,
+        stun: stunTargetId,
+        interceptedStun: Boolean(
+            stunTargetId && stunTargetId !== actions.target
+        ),
+        attacks: logs.map(log => ({
+            exchange: log.exchange,
+            target: fleeing ? null : log.target,
+            area: actions.tansy === 'overrun'
+        }))
+    };
+
+    encounter.narrativeTurns.push(narrativeTurn);
 
     const fallenThisTurn = ['qtik', 'tansy'].filter(
         owner => (owner === 'qtik' ? !qtikDownAtStart : !tansyDownAtStart) && c[owner].hp === 0

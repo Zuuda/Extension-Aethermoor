@@ -2797,27 +2797,62 @@ export function createAethermoorUi(api) {
         }
     }
 
-    function inventorySlotDiff(gear, item, compareSlot) {
-        const candidateBonus = gearBonus(item.owner, compareSlot, { stat: item.rawStat, variant: item.variant });
-        const wornBonus = gearBonus(item.owner, compareSlot, gear[item.owner]?.[compareSlot] || null);
-        const diffs = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'HP'], ['luk', 'FIN']]
-            .map(([key, label]) => ({ diff: Number(candidateBonus[key] || 0) - Number(wornBonus[key] || 0), label }))
-            .filter(entry => entry.diff !== 0);
+function inventorySlotDiff(gear, item, compareSlot) {
+    const candidateBonus = gearBonus(
+        item.owner,
+        compareSlot,
+        item
+    );
 
-        if (diffs.length === 0) {
-            return { text: 'Equal to worn gear', className: 'aethermoor-inventory-neutral', isUpgrade: false };
-        }
-        const isUpgrade = diffs.every(e => e.diff >= 0) && diffs.some(e => e.diff > 0);
+    const wornBonus = gearBonus(
+        item.owner,
+        compareSlot,
+        gear[item.owner]?.[compareSlot] || null
+    );
+
+    const diffs = [
+        ['atk', 'ATK'],
+        ['def', 'DEF'],
+        ['hp', 'MaxHP'],
+        ['luk', 'FIN']
+    ]
+        .map(([key, label]) => ({
+            diff:
+                Number(candidateBonus[key] || 0) -
+                Number(wornBonus[key] || 0),
+            label
+        }))
+        .filter(entry => entry.diff !== 0);
+
+    if (diffs.length === 0) {
         return {
-            text: diffs.map(e => `${e.diff > 0 ? '+' : ''}${e.diff} ${e.label}`).join(' · '),
-            className: isUpgrade
-                ? 'aethermoor-inventory-gain'
-                : diffs.every(e => e.diff <= 0)
-                    ? 'aethermoor-inventory-loss'
-                    : 'aethermoor-inventory-neutral',
-            isUpgrade
+            text: 'Equal to worn gear',
+            className: 'aethermoor-inventory-neutral',
+            isUpgrade: false,
+            hasTradeoff: false
         };
     }
+
+    const positive = diffs.filter(entry => entry.diff > 0);
+    const negative = diffs.filter(entry => entry.diff < 0);
+    const isUpgrade = positive.length > 0 && negative.length === 0;
+    const isDowngrade = negative.length > 0 && positive.length === 0;
+
+    return {
+        text: diffs
+            .map(entry =>
+                `${entry.diff > 0 ? '+' : ''}${entry.diff} ${entry.label}`
+            )
+            .join(' · '),
+        className: isUpgrade
+            ? 'aethermoor-inventory-gain'
+            : isDowngrade
+                ? 'aethermoor-inventory-loss'
+                : 'aethermoor-inventory-neutral',
+        isUpgrade,
+        hasTradeoff: positive.length > 0 && negative.length > 0
+    };
+}
 
     async function renderInventoryTab(host) {
         const snapshot = await loadTabSnapshot(host, 'INVENTORY', 'world');
@@ -3078,6 +3113,70 @@ export function createAethermoorUi(api) {
             saveSuppliesButton
         ));
     }
+
+    function gearAllocationEntries(item) {
+    const allocation = item?.allocation || {};
+    const entries = [];
+
+    const labels = [
+        ['atk', 'ATK'],
+        ['def', 'DEF'],
+        ['hp', 'MaxHP'],
+        ['luk', 'FIN']
+    ];
+
+    for (const [key, label] of labels) {
+        const value = Number(allocation[key] || 0);
+        if (value > 0) {
+            entries.push({ key, label, value });
+        }
+    }
+
+    return entries;
+}
+
+function gearAllocationText(item, separator = ' · ') {
+    return gearAllocationEntries(item)
+        .map(entry => `+${entry.value} ${entry.label}`)
+        .join(separator);
+}
+
+function gearItemStat(item) {
+    return Number(item?.stat ?? item?.rawStat ?? 0);
+}
+
+function gearRarityColor(item) {
+    const rarityKey =
+        String(item?.rarity || 'common').toLowerCase();
+
+    return (
+        item?.rarityColor ||
+        LOOT_RARITY_INFO[rarityKey]?.color ||
+        '#ffffff'
+    );
+}
+
+function gearOwnerLabel(owner) {
+    return owner === 'qtik' ? "Q'tik" : 'Tansy';
+}
+
+function gearDisplaySlot(slot) {
+    if (slot === 'ring1') return 'Ring 1';
+    if (slot === 'ring2') return 'Ring 2';
+    return GEAR_SLOT_LABELS[slot] || slot;
+}
+
+function gearItemSummary(item) {
+    const stat = gearItemStat(item);
+    const allocation = gearAllocationText(item);
+
+    return [
+        stat > 0 ? `S${stat}` : null,
+        allocation || null,
+        item?.bound === true ? 'Bound' : 'Unbound'
+    ].filter(Boolean).join(' · ');
+}
+
     async function openAethermoorCharacterSheetWindow(inPlace = false) {
         addAethermoorPanelStyles();
         const metadata = getContext().chatMetadata;
@@ -3176,10 +3275,10 @@ export function createAethermoorUi(api) {
 
             const rarityKey = String(raw.rarity || 'common').toLowerCase();
             const rarityColor = raw.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#ffffff';
-            const bonus = gearBonus(owner, slot, { ...raw, stat });
-            const parts = [['atk', 'ATK'], ['def', 'DEF'], ['hp', 'MaxHP'], ['luk', 'FIN']]
-                .filter(([k]) => Number(bonus[k]) > 0)
-                .map(([k, lbl]) => `+${bonus[k]} ${lbl}`);
+        const parts = gearAllocationEntries({
+            ...raw,
+            stat
+        }).map(entry => `+${entry.value} ${entry.label}`);
 
             let trinketTip = '';
             if (raw.trinket?.name) {

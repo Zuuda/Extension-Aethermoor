@@ -180,6 +180,26 @@ export function createAethermoorUi(api) {
             }
         }
 
+        const previouslyEarned = new Set(
+            before?.crew?.achievements || []
+        );
+        const currentlyEarned = new Set(
+            after?.crew?.achievements || []
+        );
+
+        const newAchievements = AETHERMOOR_ACHIEVEMENTS.filter(
+            achievement =>
+                currentlyEarned.has(achievement.id) &&
+                !previouslyEarned.has(achievement.id)
+        );
+
+        if (newAchievements.length > 0) {
+            notices.push({
+                type: 'achievements',
+                achievements: newAchievements
+            });
+        }
+
         for (const quest of newJournal.offered) {
             if (!oldOffers.has(quest.id) && !skipOffers.has(quest.id)) {
                 notices.push({
@@ -287,6 +307,8 @@ export function createAethermoorUi(api) {
                     ...notice,
                     fromQueue: true
                 });
+            } else if (notice.type === 'achievements') {
+                showAethermoorAchievementPopup(notice.achievements);
             } else if (notice.type === 'offered') {
                 await showAethermoorContractOffer(
                     notice.questId,
@@ -1002,6 +1024,123 @@ export function createAethermoorUi(api) {
             .filter(([, value]) => Number(value) > 0)
             .map(([key, value]) => `+${value} ${SALVAGE_BONUS_LABELS[key] || key}`)
             .join(', ');
+    }
+
+    function showAethermoorAchievementPopup(achievements) {
+        addAethermoorPanelStyles();
+
+        if (!achievements?.length) {
+            finishAethermoorContractNotification();
+            return;
+        }
+
+        const gold = '#fbbf24';
+        const heading = achievements.length === 1
+            ? 'System Log // Achievement Unlocked'
+            : 'System Log // Achievements Unlocked';
+
+        const close = el('button', {
+            type: 'button',
+            text: 'Close',
+            onClick: finishAethermoorContractNotification
+        });
+
+        const list = el('div', {
+            style: {
+                overflowY: 'auto',
+                minHeight: '0',
+                paddingRight: '5px'
+            }
+        });
+
+        for (const achievement of achievements) {
+            list.appendChild(el('div', {
+                style: {
+                    padding: '10px 2px',
+                    borderBottom: '1px solid #2b3542'
+                }
+            },
+                el('div', {
+                    style: {
+                        color: gold,
+                        fontSize: '14px',
+                        fontWeight: '700'
+                    },
+                    text: `★ ${achievement.title}`
+                }),
+                el('div', {
+                    style: {
+                        color: '#d0d7de',
+                        marginTop: '4px',
+                        fontSize: '12px'
+                    },
+                    text: achievement.requirement
+                }),
+                el('div', {
+                    style: {
+                        color: '#9caab8',
+                        fontStyle: 'italic',
+                        marginTop: '5px',
+                        fontSize: '12px',
+                        lineHeight: '1.5'
+                    },
+                    text: achievement.blurb
+                }),
+                el('div', {
+                    style: {
+                        color: '#4ade80',
+                        marginTop: '7px',
+                        font: '700 12px/1.4 Consolas,monospace'
+                    },
+                    text: formatAchievementBonus(achievement.bonus)
+                })
+            ));
+        }
+
+        const popup = el('section', {
+            id: 'aethermoor_contract_popup',
+            className: 'aethermoor-contract-popup',
+            style: {
+                borderLeftColor: gold,
+                maxHeight: 'min(80vh, 680px)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflowWrap: 'anywhere'
+            },
+            attrs: {
+                role: 'dialog',
+                'aria-label': heading
+            }
+        },
+            el('div', {
+                className: 'aethermoor-contract-popup-header'
+            },
+                el('b', {
+                    className: 'aethermoor-contract-popup-heading',
+                    style: { color: gold },
+                    text: heading
+                }),
+                el('b', {
+                    style: { color: gold },
+                    text: `×${achievements.length}`
+                })
+            ),
+            list,
+            el('div', {
+                style: {
+                    color: '#9caab8',
+                    marginTop: '10px'
+                },
+                text: 'Permanent bonuses applied.'
+            }),
+            el('div', {
+                className: 'aethermoor-contract-popup-actions',
+                style: { justifyContent: 'flex-end' }
+            }, close)
+        );
+
+        document.body.appendChild(popup);
+        close.focus();
     }
 
     function showAethermoorContractProgress(notice) {
@@ -3290,11 +3429,13 @@ function inventorySlotDiff(gear, item, compareSlot) {
     const isDowngrade = negative.length > 0 && positive.length === 0;
 
     return {
+        diffs,
         text: diffs
             .map(entry =>
                 `${entry.diff > 0 ? '+' : ''}${entry.diff} ${entry.label}`
             )
             .join(' · '),
+
         className: isUpgrade
             ? 'aethermoor-inventory-gain'
             : isDowngrade
@@ -3304,6 +3445,31 @@ function inventorySlotDiff(gear, item, compareSlot) {
         hasTradeoff: positive.length > 0 && negative.length > 0
     };
 }
+
+    function makeGearDiff(result, prefix = '') {
+        const line = el('span', {
+            className: 'aethermoor-bag-card-diff aethermoor-inventory-neutral'
+        });
+
+        if (prefix) line.append(prefix);
+
+        if (!result.diffs?.length) {
+            line.append(result.text);
+            return line;
+        }
+
+        result.diffs.forEach(({ diff, label }, index) => {
+            if (index > 0) line.append(' · ');
+            line.appendChild(el('span', {
+                className: diff > 0
+                    ? 'aethermoor-inventory-gain'
+                    : 'aethermoor-inventory-loss',
+                text: `${diff > 0 ? '+' : ''}${diff} ${label}`
+            }));
+        });
+
+        return line;
+    }
 
     async function renderInventoryTab(host) {
         const snapshot = await loadTabSnapshot(host, 'INVENTORY', 'world');
@@ -4100,7 +4266,7 @@ function gearItemSummary(item) {
                             onMouseenter: () => setSlotHighlight(item.owner, 'ring1', true),
                             onMouseleave: () => setSlotHighlight(item.owner, 'ring1', false)
                         },
-                            el('span', { className: `aethermoor-bag-card-diff ${d1.className}`, text: `R1: ${d1.text}` }),
+                            makeGearDiff(d1, 'R1: '),
                             makeEquipButton('Equip R1', 'ring1', `Replace Ring 1 (${r1Name})`)
                         ),
                         el('div', {
@@ -4108,7 +4274,7 @@ function gearItemSummary(item) {
                             onMouseenter: () => setSlotHighlight(item.owner, 'ring2', true),
                             onMouseleave: () => setSlotHighlight(item.owner, 'ring2', false)
                         },
-                            el('span', { className: `aethermoor-bag-card-diff ${d2.className}`, text: `R2: ${d2.text}` }),
+                            makeGearDiff(d2, 'R2: '),
                             makeEquipButton('Equip R2', 'ring2', `Replace Ring 2 (${r2Name})`)
                         )
                     );
@@ -4119,7 +4285,7 @@ function gearItemSummary(item) {
 
                     footer.appendChild(
                         el('div', { className: 'aethermoor-bag-card-row' },
-                            el('span', { className: `aethermoor-bag-card-diff ${diff.className}`, text: diff.text }),
+                            makeGearDiff(diff),
                             isRing
                                 ? makeEquipButton('Equip', targetSlot, `Equip in empty ${targetSlot === 'ring1' ? 'Ring 1' : 'Ring 2'} slot`)
                                 : makeEquipButton('Equip', targetSlot)

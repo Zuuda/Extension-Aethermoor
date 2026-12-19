@@ -8500,7 +8500,7 @@ function gearItemSummary(item) {
         const roleText = {
             brute: 'Guards other opponents against direct attacks and Stun. Reduces Overrun damage against protected allies.',
             archer: `Threatens the backline for ${3 * tier + foe.level} damage. A spike doubles that damage.`,
-            mender: `Restores up to ${10 * tier} HP to a wounded ally while a Brute survives. Otherwise resorts to weak melee attacks.`,
+            mender: `Restores up to ${10 * tier} HP to a wounded ally while a Bruiser, Elite or Boss survives. Otherwise resorts to weak melee attacks.`,
             hexer: `Applies Hex, reducing crew ATK and frontline DEF by ${2 * tier} per stack.`,
             buffer: `Bolsters the formation with +${3 * tier} DEF and increases frontline pressure.`,
             elite: 'A powerful opponent with a stacking passive and telegraphed abilities.',

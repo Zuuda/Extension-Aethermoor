@@ -12106,6 +12106,9 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
         ...item,
         slot: targetSlot,
         stat: item.rawStat,
+        allocation: item.allocation
+            ? clone(item.allocation)
+            : gearBonus(item.owner, targetSlot, item),
         bound: true,
         classRestricted: false,
         tradeStreamEligible: false
@@ -12126,7 +12129,19 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
             classRestricted: false,
             tradeStreamEligible: false,
             sellValue: oldItem.sellValue ?? 2 * oldItem.stat,
-            bonus: lootBonus(item.owner, targetSlot, oldItem.variant || null, oldItem.stat)
+            allocation: oldItem.allocation
+                ? clone(oldItem.allocation)
+                : gearBonus(
+                    item.owner,
+                    targetSlot,
+                    oldItem
+                ),
+            bonus: oldItem.bonus || lootBonus(
+                item.owner,
+                targetSlot,
+                oldItem.variant || null,
+                oldItem.stat
+            )
         });
     }
 

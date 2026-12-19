@@ -1223,21 +1223,13 @@ const NARRATIVE_FOE_ROLE_NAMES = {
 
 export function narrativeFoeLabels(foes = []) {
     const list = Array.isArray(foes) ? foes : [];
-    const totals = {};
-    for (const foe of list) {
-        const role = foe?.role || 'foe';
-        totals[role] = (totals[role] || 0) + 1;
-    }
-
-    const seen = {};
     const map = new Map();
+
     list.forEach((foe, index) => {
-        const role = foe?.role || 'foe';
-        const base = NARRATIVE_FOE_ROLE_NAMES[role] || narrativeFoeLabel(foe, index);
-        seen[role] = (seen[role] || 0) + 1;
-        const label = totals[role] > 1 ? `${base} ${seen[role]}` : base;
-        if (foe?.id) map.set(foe.id, label);
+        if (!foe?.id) return;
+        map.set(foe.id, foe.identity || `Opponent [${index + 1}]`);
     });
+
     return map;
 }
 
@@ -1252,9 +1244,15 @@ const NARRATIVE_ROLE_CUES = {
 };
 
 export function discoveryNarrationPacket(encounter, state = null) {
-    const labels = narrativeFoeLabels(encounter.foes);
+    const missingNames = Object.fromEntries(
+        encounter.foes.flatMap((foe, index) =>
+            foe.identity ? [] : [[String(index + 1), 'Short descriptive identity']]
+        )
+    );
+
     const foes = encounter.foes.map((foe, index) => {
-        const label = labels.get(foe.id) || narrativeFoeLabel(foe, index);
+        const label = `[${index + 1}]` +
+            (foe.identity ? ` ${foe.identity}` : '');
         const cue = NARRATIVE_ROLE_CUES[foe.role];
         const passive = COMBAT_AFFLICTIONS[foe.passive];
 
@@ -1279,7 +1277,14 @@ export function discoveryNarrationPacket(encounter, state = null) {
         `Spotted (NOT engaged) in ${regionLabel} — ${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
         'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a construct pack’s Mender can be a repair drone; a warped pack’s Skirmisher can be a fast flanker). Keep the opponent count consistent.',
         ecologyLine,
-        'Give each opponent a distinct, recognizable fictional identity. Use its appearance, species or established description in prose, not labels such as Bruiser, Skirmisher or Mender. The crew can inspect enemy levels, health and passive properties through the System; do not claim an affliction has already been applied.',
+        'Bracketed numbers are private tracking references. Never use them in prose. Preserve any established opponent identities exactly.',
+        'The crew can inspect enemy levels, health and passive properties through the System. Do not claim an affliction has already been applied.',
+        ...(Object.keys(missingNames).length ? [
+            'Give each unnamed opponent a short, distinct descriptive identity matching its appearance in this scene. Prefer recognizable physical descriptions or species names over grand proper names. Never use mechanical combat roles as names.',
+            'Use the same identities naturally in prose and register them inside <plan> using the exact numbered keys below. Each value must be 3–60 characters. No stats or numbering in the names.',
+            `<AETHERMOOR:FOE_NAMES encounter="${encounter.id}">${JSON.stringify(missingNames)}</AETHERMOOR:FOE_NAMES>`
+        ] : []),
+
         ...(encounter.type === 'normal_pack' &&
             encounter.packTactic?.id &&
             encounter.packTactic.id !== 'none'

@@ -2348,12 +2348,22 @@ export function createAethermoorUi(api) {
             text: confirmText,
             onClick: () => onConfirm(confirm, panel)
         });
-        const close = el('button', {
-            type: 'button',
-            className: 'aethermoor-panel-close',
-            text: 'Cancel',
-            onClick: () => panel.remove()
-        });
+            close = el('button', {
+                type: 'button',
+                className: 'aethermoor-panel-close',
+                text: 'Close',
+                onClick: () => {
+                    panel.remove();
+
+                    if (
+                        aethermoorCharacterSheetViewKey?.metadata ===
+                        getContext().chatMetadata
+                    ) {
+                        aethermoorCharacterSheetViewKey = null;
+                    }
+                }
+            });
+
         const header = el('div', { className: 'aethermoor-shop-header' },
             el('b', { className: 'aethermoor-shop-title', text: titleText }),
             el('div', { className: 'aethermoor-shop-header-actions' }, confirm, close)
@@ -3026,10 +3036,20 @@ function inventorySlotDiff(gear, item, compareSlot) {
         const sheetSection = makeAethermoorSection('CHARACTER SHEET & GEAR', sheetSummary, 'world');
         sheetSection.appendChild(makeAethermoorAction('Open Character Sheet & Gear', 'world', async () => {
             const existing = document.getElementById('aethermoor_charsheet_window');
+
             if (existing) {
                 existing.remove();
+
+                if (
+                    aethermoorCharacterSheetViewKey?.metadata ===
+                    getContext().chatMetadata
+                ) {
+                    aethermoorCharacterSheetViewKey = null;
+                }
+
                 return;
             }
+
             try {
                 await openAethermoorCharacterSheetWindow();
             } catch (error) {
@@ -3302,8 +3322,11 @@ function gearItemSummary(item) {
         const metadata = getContext().chatMetadata;
         const snapshot = await readStoredCombatState();
         assert(getContext().chatMetadata === metadata, 'Chat changed before the character sheet could open');
-
         const state = snapshot.state;
+        aethermoorCharacterSheetViewKey = {
+            metadata,
+            revision: snapshot.revision
+        };
         const crew = state.crew;
         const stats = derived(crew);
         const shadows = shadowMechanics(crew);
@@ -6101,6 +6124,7 @@ function gearItemSummary(item) {
     let aethermoorCampaignRefreshTimer = null;
     let aethermoorCampaignRefreshBusy = false;
     let aethermoorCampaignViewKey = null;
+    let aethermoorCharacterSheetViewKey = null;
     let aethermoorCombatViewKey = null;
     let aethermoorCombatLogEntries = [];
     let aethermoorCombatLogEncounterId = null;
@@ -6478,20 +6502,32 @@ function gearItemSummary(item) {
                 });
         }, 500);
     }
-
     function registerAethermoorCampaignAutoRefresh() {
         if (aethermoorCampaignRefreshTimer !== null) return;
 
         aethermoorCampaignRefreshTimer = setInterval(() => {
-            if (
-                !aethermoorPanelOpen ||
-                aethermoorPanelElement?.hidden ||
-                !['world', 'inventory', 'shops', 'achievements', 'aethernet']
-                    .includes(aethermoorActiveTab) ||
-                aethermoorCampaignRefreshBusy ||
-                !aethermoorTabViews
-            ) {
+            const sheet = document.getElementById(
+                'aethermoor_charsheet_window'
+            );
 
+            const panelNeedsRefresh =
+                aethermoorPanelOpen &&
+                !aethermoorPanelElement?.hidden &&
+                [
+                    'world',
+                    'inventory',
+                    'shops',
+                    'achievements',
+                    'aethernet'
+                ].includes(aethermoorActiveTab) &&
+                Boolean(aethermoorTabViews);
+
+            const sheetNeedsRefresh = Boolean(sheet);
+
+            if (
+                (!panelNeedsRefresh && !sheetNeedsRefresh) ||
+                aethermoorCampaignRefreshBusy
+            ) {
                 return;
             }
 
@@ -6500,31 +6536,57 @@ function gearItemSummary(item) {
 
             if (!stored?.state) return;
 
-            if (
-                aethermoorCampaignViewKey?.metadata === metadata &&
-                aethermoorCampaignViewKey?.revision === stored.revision
-            ) {
+            const panelIsCurrent =
+                !panelNeedsRefresh ||
+                (
+                    aethermoorCampaignViewKey?.metadata === metadata &&
+                    aethermoorCampaignViewKey?.revision === stored.revision
+                );
+
+            const sheetIsCurrent =
+                !sheetNeedsRefresh ||
+                (
+                    aethermoorCharacterSheetViewKey?.metadata === metadata &&
+                    aethermoorCharacterSheetViewKey?.revision === stored.revision
+                );
+
+            if (panelIsCurrent && sheetIsCurrent) {
                 return;
             }
 
             aethermoorCampaignRefreshBusy = true;
 
-            const host = aethermoorTabViews[aethermoorActiveTab];
+            const tasks = [];
 
-            const refresh =
-                aethermoorActiveTab === 'inventory'
-                    ? renderInventoryTab(host)
-                    : aethermoorActiveTab === 'shops'
-                        ? renderShopsTab(host)
-                        : aethermoorActiveTab === 'achievements'
-                            ? renderAchievementsTab(host)
-                            : aethermoorActiveTab === 'aethernet'
-                                ? renderAetherNetTab(host)
-                                : renderWorldTab(host);
+            if (!panelIsCurrent) {
+                const host = aethermoorTabViews[aethermoorActiveTab];
 
-            Promise.resolve(refresh)
+                const refresh =
+                    aethermoorActiveTab === 'inventory'
+                        ? renderInventoryTab(host)
+                        : aethermoorActiveTab === 'shops'
+                            ? renderShopsTab(host)
+                            : aethermoorActiveTab === 'achievements'
+                                ? renderAchievementsTab(host)
+                                : aethermoorActiveTab === 'aethernet'
+                                    ? renderAetherNetTab(host)
+                                    : renderWorldTab(host);
+
+                tasks.push(refresh);
+            }
+
+            if (!sheetIsCurrent && sheet?.isConnected) {
+                tasks.push(
+                    openAethermoorCharacterSheetWindow(true)
+                );
+            }
+
+            Promise.all(tasks)
                 .catch(error => {
-                    reportAethermoorError(error, 'Campaign tab refresh failed');
+                    reportAethermoorError(
+                        error,
+                        'Campaign view refresh failed'
+                    );
                 })
                 .finally(() => {
                     aethermoorCampaignRefreshBusy = false;
@@ -7724,6 +7786,7 @@ function gearItemSummary(item) {
                 clearAethermoorQueuedInn();
                 aethermoorCombatLogEntries = [];
                 aethermoorCombatLogEncounterId = null;
+                aethermoorCharacterSheetViewKey = null;
                 combatSelections.target = null;
                 aethermoorActiveTab = 'world';
                 if (aethermoorPanelOpen) renderAethermoorTab('world');

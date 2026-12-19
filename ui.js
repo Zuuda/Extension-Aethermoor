@@ -5033,7 +5033,7 @@ function gearItemSummary(item) {
         const completedList = ensureQuestJournal(state).completed || [];
         const completedQuests = completedList.length;
         const completedSiteContracts = completedList.filter(
-            q => q?.contractType === 'site' || q?.rank === 'D'
+            q => q?.contractType === 'site'
         ).length;
 
         const investigatedRumors = Object.values(state.leads || {}).filter(

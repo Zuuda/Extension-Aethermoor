@@ -10,7 +10,9 @@ import {
     KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
     ORDINARY_GEAR_PROFILES,
-    GEAR_QUALITY_MULTIPLIERS
+    GEAR_QUALITY_MULTIPLIERS,
+    SKILL_TOME_CATALOG,
+    SKILL_TOME_PROFICIENCIES
 } from './data.js';
 
 export function worldHash(text) {
@@ -1299,9 +1301,37 @@ export function resolveLootSeed(test, state = null) {
         item.restriction = loot.restriction;
     }
 
-    // The Trade-Stream values skill tomes using S=10. Their
-    // NPC pawn value still follows the raw-stat gear rule.
     if (loot.slot === 'skill_tome') {
+        // Derive cosmetic identity without consuming another RNG roll.
+        const seed = [
+            state?.world?.seed || 0,
+            state?.rngState || 0,
+            test.zone,
+            test.source,
+            test.slotRoll,
+            test.rarityRoll ?? 0,
+            qualityRoll
+        ].join(':');
+
+        const categories = Object.keys(SKILL_TOME_CATALOG);
+        const categoryId = categories[
+            worldHash(`${seed}:tome-category`) % categories.length
+        ];
+        const category = SKILL_TOME_CATALOG[categoryId];
+        const skill = category.skills[
+            worldHash(`${seed}:tome-skill`) % category.skills.length
+        ];
+        const proficiency = SKILL_TOME_PROFICIENCIES[rarity];
+
+        item.tome = {
+            categoryId,
+            category: category.label,
+            skill,
+            proficiency
+        };
+
+        item.name = `${skill} · ${proficiency} Skill Tome`;
+        item.restriction = `${category.label} Skill Tome`;
         item.tradeStat = 10;
     }
 

@@ -13492,9 +13492,9 @@ function resolveCurrencyAction(test) {
         const prior = state.expenseSteps[test.stepId];
         if (prior) {
             return {
+                ...clone(prior),
                 ok: true,
                 created: false,
-                ...clone(prior),
                 state
             };
         }
@@ -17535,10 +17535,23 @@ const AETHERMOOR_METADATA_KEY = 'aethermoorV2';
  * or another chat's metadata. Serialize it with ordinary operations so
  * an in-flight save cannot restore the old campaign afterward.
  */
-async function resetAethermoorCampaign() {
+async function resetAethermoorCampaign(expectedMetadata = getContext().chatMetadata) {
+    const owner = captureAethermoorOwner();
+
+    assert(
+        owner.metadata === expectedMetadata,
+        'Chat changed. Reopen Debug in the intended campaign.'
+    );
+
     return queueAethermoor(async () => {
         const context = getContext();
         const metadata = context.chatMetadata;
+
+        assert(
+            aethermoorOwnerIsCurrent(owner),
+            'Chat or campaign changed. Reset cancelled.'
+        );
+
         const stored = metadata?.[AETHERMOOR_METADATA_KEY];
 
         assert(
@@ -17863,7 +17876,24 @@ function shortLocationLabel(state) {
         : (state.places?.[locId]?.label || zoneDisplayName(state, state.zone));
 }
 
-async function runStoredMechanic(args) {
+function captureAethermoorOwner() {
+    const metadata = getContext().chatMetadata;
+    return {
+        metadata,
+        worldSeed: metadata?.[AETHERMOOR_METADATA_KEY]?.state?.world?.seed ?? null
+    };
+}
+
+function aethermoorOwnerIsCurrent(owner) {
+    const metadata = getContext().chatMetadata;
+    return Boolean(
+        owner?.metadata &&
+        metadata === owner.metadata &&
+        (metadata[AETHERMOOR_METADATA_KEY]?.state?.world?.seed ?? null) === owner.worldSeed
+    );
+}
+
+async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
     return queueAethermoor(async () => {
         const context = getContext();
         const metadata = context.chatMetadata;
@@ -17871,6 +17901,11 @@ async function runStoredMechanic(args) {
         assert(
             metadata && typeof context.saveMetadata === 'function',
             'Open a chat with metadata saving available'
+        );
+
+        assert(
+            aethermoorOwnerIsCurrent(owner),
+            'Chat or campaign changed while waiting. Operation cancelled.'
         );
 
         let stored = metadata[AETHERMOOR_METADATA_KEY];

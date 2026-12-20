@@ -14710,6 +14710,14 @@ function resolveGmQuestProposal(test) {
     state.gmQuestProposals ||= { pending: null, suppressedZones: {} };
     ensureQuestJournal(state);
 
+    if (['accept', 'decline'].includes(test.action)) {
+        assert(
+            test.proposalId &&
+            state.gmQuestProposals.pending?.id === test.proposalId,
+            'This proposal changed. Reopen World to review the current proposal.'
+        );
+    }
+
     if (test.action === 'suppress') {
         state.gmQuestProposals.pending = null;
         if (state.gmQuestProposals.suppressedZones[state.zone] !== true) {
@@ -19433,8 +19441,21 @@ function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
 
 function composeAethermoorMemo(entries, state = null) {
     const candidates = Array.isArray(entries) ? entries.slice() : [];
-
     const hasCombat = candidates.some(entry => entry.type === 'combat');
+
+    // Combat recaps take priority over optional scene preparation.
+    // Omitted requests remain eligible on the next suitable reply.
+    // Never discard locked results or established continuity.
+    if (hasCombat) {
+        const deferTypes = new Set([
+            'zone_spine_request', 'cosmetic_naming',
+            'instance_theme_request', 'shop_briefing',
+            'npc_introduction_context', 'gm_proposal_context'
+        ]);
+        for (let i = candidates.length - 1; i >= 0; i--) {
+            if (deferTypes.has(candidates[i].type)) candidates.splice(i, 1);
+        }
+    }
     const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
 
     const isLockedResult = entry =>
@@ -20929,11 +20950,15 @@ globalThis.aethermoorMechanicsInterceptor =
                         );
                         flushedAny = true;
                     } catch (error) {
-                        reportAethermoorError(
-                            error,
-                            'Deferred quest completion failed',
-                            `pending-complete:${item.id}`
-                        );
+                        if (aethermoorOwnerIsCurrent(generationOwner)) {
+                            reportAethermoorError(
+                                error,
+                                'Quest confirmation failed. Queued movement preserved.',
+                                `pending-complete:${item.id}`
+                            );
+                        }
+                        if (typeof _abort === 'function') _abort(true);
+                        return;
                     }
                 }
 

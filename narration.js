@@ -11,6 +11,7 @@ import {
 
 import {
     worldChoice,
+    worldSelectionHash,
     nextXp,
     zoneDisplayName,
     SHADOW_UNLOCK_LEVEL,
@@ -908,6 +909,55 @@ function socialSeedNarrationLines(social) {
     ];
 }
 
+/*
+ * Environmental evidence is presentation, not a second travel event.
+ * Select it only after the actual discovery is established. A clue
+ * leads naturally into that discovery within the same reply, without
+ * requiring an additional player decision or inventing another lead.
+ */
+function environmentalDiscoveryGuidance(result, state) {
+    const guidance = {
+        hidden_cache:
+            'Let a small physical irregularity in the surroundings draw the Shadow-Weasels to the concealed cache.',
+        hidden_instance:
+            'Let some locally appropriate physical detail betray the concealed entrance before revealing it. Stop outside.',
+        wild_encounter:
+            'Let the crew notice evidence of the actual hostile presence before spotting the opponents. Do not begin combat.',
+        outdoor_elite:
+            'Let the surroundings convey the presence of something exceptionally formidable before revealing the established Elite.',
+        social_opportunity:
+            'Let an ordinary detail of somebody else’s activity become apparent before the travelers themselves come into view.',
+        point_of_interest:
+            'Let a change in the surroundings gradually draw attention toward the landmark before revealing its full significance.',
+        passing_vignette:
+            'An initially curious detail may resolve into an entirely ordinary and self-contained observation of local life.'
+    };
+
+    const cue = guidance[result.event];
+
+    if (
+        !cue ||
+        !result.stepId ||
+        result.outdoorEliteRevisit ||
+        result.borderRoad
+    ) return [];
+
+    const seed = state?.world?.seed || 0;
+    const value = worldSelectionHash(
+        `${seed}:environmental-introduction:${result.stepId}`
+    ) % 100;
+
+    if (value >= 40) return [];
+
+    return [
+        'ENVIRONMENTAL INTRODUCTION: ' + cue,
+        'Choose the detail yourself from the actual terrain, regional culture and discovery below. Keep it brief and natural. ' +
+        'Reveal the established result in THIS SAME REPLY as part of ordinary exploration. ' +
+        'Do not stop at the evidence, ask whether to investigate, invent a separate mystery, or require a deliberate action from either protagonist. ' +
+        'Preserve all subsequent decisions about engagement, conversation or entering a site.'
+    ];
+}
+
 export function travelNarrationPacket(result, state = null) {
     const effectiveState = state || result.state || null;
     const regionLabel = zoneDisplayName(effectiveState, result.zone);
@@ -943,6 +993,10 @@ export function travelNarrationPacket(result, state = null) {
             'Terrain alone creates no additional obstacle, discovery, encounter or mechanical travel requirement.'
         );
     }
+
+    lines.push(
+        ...environmentalDiscoveryGuidance(result, effectiveState)
+    );
 
     if (result.event === 'border_crossing') {
         const crossing = result.zoneTransition;

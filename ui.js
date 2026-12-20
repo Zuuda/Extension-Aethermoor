@@ -2111,12 +2111,21 @@ export function createAethermoorUi(api) {
             }
 
             if (returningWithCargo) {
+                const readyHere = Boolean(
+                    quest.deliveryReady &&
+                    state.currentLocationId === quest.turnIn?.locationId &&
+                    !state.currentJourney &&
+                    !state.activeInstanceId &&
+                    !['active', 'spotted'].includes(state.encounter?.status)
+                );
+
                 body.appendChild(
                     makeAethermoorSection(
-                        quest.deliveryReady
+                        readyHere
                             ? 'CARGO READY TO DELIVER'
                             : 'RETURN WITH THE CARGO',
-                        quest.deliveryReady
+                        readyHere
+
                             ? `Press "Finish Quest (Deliver on Next Reply)" right ` +
                                 `before sending your handover scene with ` +
                                 `${quest.turnIn.recipient} so completion, ` +

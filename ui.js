@@ -168,20 +168,16 @@ export function createAethermoorUi(api) {
             });
         }
 
+        // The completion popup already displays XP, silver, reputation
+        // and optional salvage. Do not duplicate the same quest reward
+        // in a separate loot popup.
         for (const quest of newJournal.completed) {
-            if (!oldCompleted.has(quest.id) && quest.salvage?.name) {
-                notices.push({
-                    type: 'loot',
-                    heading: quest.isMsq === true
-                        ? 'System Log // Main Story Salvage'
-                        : 'System Log // Contract Salvage',
-                    rightText: quest.title || 'Contract',
-                    accent: quest.isMsq === true ? '#c084fc' : '#d99b26',
-                    items: [clone(quest.salvage)],
-                    xp: Number(quest.payout?.xp || 0),
-                    silver: Number(quest.payout?.silver || 0)
-                });
-            }
+            if (oldCompleted.has(quest.id)) continue;
+
+            notices.push({
+                type: 'complete',
+                quest: clone(quest)
+            });
         }
 
         const previouslyEarned = new Set(
@@ -5876,10 +5872,12 @@ function gearItemSummary(item) {
                 'quest',
                 async () => {
                     openChest.disabled = true;
+                    const chestMetadata = getContext().chatMetadata;
                     try {
                         const output = await runStoredMechanic({
                             cases: [{
                                 name: 'open_instance_chest',
+
                                 kind: 'instance',
                                 action: 'open_chest',
                                 instanceId: instance.id
@@ -5889,18 +5887,24 @@ function gearItemSummary(item) {
                             output?.ok === true && output.results?.[0]?.ok !== false,
                             output?.results?.[0]?.error || 'Could not open chest'
                         );
-                        const chestResult = output.results?.[0]?.result || {};
-                        const savedRoom = output.state?.instances?.[instance.id]?.rooms?.[room.id];
-                        const loot = chestResult.loot || savedRoom?.chest?.loot || null;
-                        const bonusTrinket = chestResult.bonusTrinket || chestResult.trinket || null;
-                        await renderWorldTab(host);
-                        showAethermoorLootPopup({
-                            heading: 'System Log // Chest Opened',
-                            rightText: instance.label || 'Vault',
-                            accent: '#ffd166',
-                            loot,
-                            bonusTrinket
-                        });
+                        const chestResult = output.results?.[0]?.result;
+
+                        if (chestResult?.created && chestResult.loot) {
+                            aethermoorContractNotifications.push({
+                                type: 'loot',
+                                metadata: chestMetadata,
+                                heading: 'System Log // Chest Opened',
+                                rightText: instance.label || 'Vault',
+                                accent: '#ffd166',
+                                loot: clone(chestResult.loot)
+                            });
+                            void showNextAethermoorContractNotification();
+                        }
+
+                        if (getContext().chatMetadata === chestMetadata) {
+                            await renderWorldTab(host);
+                        }
+
                     } catch (error) {
                         openChest.disabled = false;
                         toastr.error(

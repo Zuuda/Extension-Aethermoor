@@ -1939,14 +1939,32 @@ export function createAethermoorUi(api) {
             }
 
             if (hasPendingCompletion) {
+                const isDiscovery =
+                    pendingCompletionEntry.kind === 'quest_event';
+
+                const needsReturn =
+                    quest.structureV2?.family === 'rescue_person' ||
+                    (
+                        quest.structureV2?.family === 'retrieve_item' &&
+                        quest.requiresDelivery !== false
+                    );
+
+                const pendingProgressOnly = isDiscovery && (
+                    needsReturn ||
+                    quest.currentGate?.step < quest.gates
+                );
+
                 body.appendChild(el('div', {
                     className: 'aethermoor-ui-text',
                     style: { color: '#4ade80' },
-                    text: 'Completion pending — rewards and System cards will land on your next reply (or click Complete Now).'
+                    text: pendingProgressOnly
+                        ? 'Discovery pending. The retained GM reply will be confirmed before your next move or reply. No quest payout yet.'
+                        : 'Completion pending. Rewards and System cards will be processed on your next reply.'
                 }));
 
                 const completeNow = makeAethermoorAction(
-                    'Complete Now',
+                    pendingProgressOnly ? 'Confirm Discovery Now' : 'Complete Now',
+
                     'quest',
                     async () => {
                         completeNow.disabled = true;
@@ -1971,8 +1989,11 @@ export function createAethermoorUi(api) {
                                 host,
                                 'world',
                                 flushCase,
-                                `Completed: ${quest.title}. System cards queued for your next reply.`
+                                pendingProgressOnly
+                                    ? `Discovery confirmed: ${quest.title}.`
+                                    : `Completed: ${quest.title}. System cards queued for your next reply.`
                             );
+
                         } finally {
                             completeNow.disabled = false;
                         }

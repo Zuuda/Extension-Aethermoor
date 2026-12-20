@@ -18466,13 +18466,20 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
 
         if (resolvesSpottedEncounter && nextState.encounter?.id) {
             for (let index = handoffQueue.length - 1; index >= 0; index--) {
+                const entry = handoffQueue[index];
+                if (entry.encounterId !== nextState.encounter.id) {
+                    continue;
+                }
+
+                // Only a comprehensive victory recap replaces previous
+                // combat turns. Escape and defeat retain pending history.
                 if (
+                    entry.subtype === 'encounter_spotted' ||
                     (
-                        handoffQueue[index].type === 'combat' ||
-                        handoffQueue[index].subtype === 'encounter_spotted'
-                    ) &&
-                    handoffQueue[index].encounterId ===
-                        nextState.encounter.id
+                        completedFightReceipt &&
+                        entry.type === 'combat' &&
+                        entry.subtype !== 'combat_attempt_ended'
+                    )
                 ) {
                     handoffQueue.splice(index, 1);
                 }
@@ -18658,6 +18665,9 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                 {
                     type: 'combat',
                     encounterId: nextState.encounter?.id,
+                    ...(['fled', 'dead'].includes(nextState.encounter?.status)
+                        ? { subtype: 'combat_attempt_ended' }
+                        : {}),
                     ...(fightLocation ? { location: fightLocation } : {}),
                     ...(combatOfferQuestId ? { offerQuestIds: [combatOfferQuestId] } : {}),
                     ...(completedFightParts
@@ -18731,8 +18741,12 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                     preservedLastTurnHandoff.entries.filter(
                         entry => !(
                             (
-                                entry.type === 'combat' ||
-                                entry.subtype === 'encounter_spotted'
+                                entry.subtype === 'encounter_spotted' ||
+                                (
+                                    completedFightReceipt &&
+                                    entry.type === 'combat' &&
+                                    entry.subtype !== 'combat_attempt_ended'
+                                )
                             ) &&
                             entry.encounterId === nextState.encounter.id
                         )
@@ -19913,14 +19927,32 @@ function extractAethermoorQuestEvents(text) {
  * assistant reply. Process each reply's protocol tags exactly once; a
  * second notification for identical text is a duplicate, not a new event.
  */
-const processedAssistantEventKeys = new Set();
+const processedAssistantEventsByChat = new WeakMap();
 
 async function processAethermoorAssistantEvents(data) {
+    const owner = captureAethermoorOwner();
+    if (!owner.metadata || owner.worldSeed === null) return;
+
     const message = getAssistantMessageText(data);
     if (!message) return;
 
+    const replyMeta = assistantReplyMetaForMessage(message);
+    if (!replyMeta) return;
+
+    let processedAssistantEventKeys =
+        processedAssistantEventsByChat.get(owner.metadata);
+
+    if (!processedAssistantEventKeys) {
+        processedAssistantEventKeys = new Set();
+        processedAssistantEventsByChat.set(
+            owner.metadata,
+            processedAssistantEventKeys
+        );
+    }
+
     const dedupeKey =
-        `${message.messageId ?? 'none'}:${worldHash(message.text)}`;
+        `${owner.worldSeed}:${replyMeta.replySlot}:` +
+        `${replyMeta.swipeId}:${worldHash(message.text)}`;
 
     if (processedAssistantEventKeys.has(dedupeKey)) return;
 
@@ -19951,13 +19983,27 @@ async function processAethermoorAssistantEvents(data) {
         ...rawEvents.filter(e => e.event === 'quest_label'),
         ...rawEvents.filter(e => e.event !== 'quest_label')
     ];
-    const replyMeta = assistantReplyMetaForMessage(message);
-    const replySlot = replyMeta?.replySlot ?? null;
-    const slotArg = replySlot !== null ? { replySlot } : {};
+    const replySlot = replyMeta.replySlot;
+    const slotArg = { replySlot };
 
     let expenseIndex = 0;
 
     for (const event of events) {
+        if (!aethermoorOwnerIsCurrent(owner)) return;
+
+        const retained = findAssistantMessageAtSlot(
+            getContext().chat,
+            replySlot
+        );
+
+        if (
+            !retained ||
+            retained.swipeId !== replyMeta.swipeId ||
+            retained.entry.mes !== message.text
+        ) {
+            return;
+        }
+
         try {
             let result;
             if (event.event === 'request_encounter') {
@@ -20186,7 +20232,9 @@ async function processAethermoorAssistantEvents(data) {
         }
     }
 
-    await burnDealtNamesFromReply(message.text);
+    if (aethermoorOwnerIsCurrent(owner)) {
+        await burnDealtNamesFromReply(message.text);
+    }
 }
 
 function findLastUserMessage(chat) {
@@ -21437,6 +21485,11 @@ async function consumeAethermoorHandoff(injected) {
 
     injected.consumePromise = queueAethermoor(async () => {
         if (injected.consumed) return;
+
+        assert(
+            getContext().chatMetadata === injected.metadata,
+            'Chat changed before handoff consumption. Saved entries were preserved.'
+        );
 
         const stored =
             injected.metadata?.[AETHERMOOR_METADATA_KEY];

@@ -216,6 +216,69 @@ import { createAethermoorUi } from './ui.js';
  *      skills persist while ordinary equipment is eventually replaced.
  *    - Regional progression is forward-only by design. Historical
  *      world records preserve continuity, not a promise of return travel.
+ *
+ * 10. INTENTIONAL ENCOUNTER PROGRESSION AND ROLE DESIGN:
+ *    - Ordinary trash mobs are NOT intended to threaten Q'tik
+ *      consistently. Her ability to shrug off ordinary physical
+ *      pressure is intentional. Do not repeatedly flag this as a
+ *      balance defect or reduce her DEF/regen to force trash parity.
+ *    - Trash primarily pressures Tansy's persistent Shadow-Veil.
+ *      Elite/Boss afflictions and tactical combinations threaten Q'tik.
+ *    - Future encounter progression under consideration:
+ *      3 ordinary mobs -> 4+ ordinary mobs -> solo Elites ->
+ *      Elite + specialists -> dual Elites + specialists.
+ *      This is a FUTURE design direction, NOT implemented or balanced.
+ *      Increasing encounter complexity is the intended long-term
+ *      answer to crew resilience, not endlessly inflated trash stats.
+ *    - Visor is utility: bypass Brute Guard and disrupt eligible
+ *      responses. It must not become a chainable damage multiplier.
+ *    - Shadow-Hexer provides DEF reduction, not direct ATK.
+ *      Skirmishers are safe DPS; loose weasels are maximum DPS.
+ *    - Keystone reforging was retired intentionally. Four abilities
+ *      and repeatable acquisition opportunities make it unnecessary.
+ *
+ * PLAYTEST BACKLOG - NOT RELEASE BLOCKERS.
+ * These are known follow-up items, not instructions to interrupt
+ * playtesting or reopen a full audit on every unrelated patch.
+ * Confirm actual gameplay impact before expanding their scope.
+ *
+ * Combat / progression:
+ * - Victory recap can repeat turns already narrated individually.
+ *   Track consumed combat turns separately from the complete UI ledger.
+ * - Consider locking Boss reinforcement reserves across retries.
+ * - Decide whether a sacrificed Warder can be resummoned with its
+ *   lethal save exhausted. Current behavior permits resummoning.
+ * - Potion grades still scale with zone number, not regional base level.
+ *   Preserve existing bottle potency if migrating to economic tiers.
+ * - +10 punch-up achievement and XP bracket are generally beyond the
+ *   current difficulty options. Revisit during encounter progression.
+ * - Forecast assumes connecting attacks and unchanged defenses.
+ * - Combat ledger lacks some individual enemy damage attribution.
+ *
+ * World / quests:
+ * - Protect remaining seeded landmarks, signs and social encounters
+ *   from quest placement on crowded maps. Consolidate reservation rules.
+ * - Add UI access for abstract off-map quest and rumor destinations.
+ * - Consider map markers for narrated but delayed sidequest offers.
+ * - Preserve distinct UI labels for repeated terrain names.
+ * - Review whether cancelling an unvisited site should retain its delve.
+ * - GM proposals need fiction-compatible objectives and location scope.
+ * - Field-job objectives should not use generic item-recovery wording.
+ * - Consider retaining a compact problem-lens reminder after briefing.
+ * - Local Fixer is less accessible after settlement contract removal.
+ *
+ * Narration / persistence:
+ * - Add compact merchant and curio transaction handoffs.
+ * - Review retained-swipe reconciliation for cosmetic names, quest
+ *   labels, instance themes, regional spines and opponent identities.
+ * - Review civilian expense clamping and pending purchase conflicts.
+ * - Verify generation event ordering against real SillyTavern logs.
+ * - Move procedural branching delve layout rolls off combat RNG.
+ * - Consider regional history compaction for long campaigns; migrate
+ *   lifetime achievement counters before removing historical records.
+ * - Reduce unnecessary full-state cloning in notification scheduling.
+ * - Remove retired Paper Doll, combat log, progression and unreachable
+ *   immediate background-event code during a dedicated cleanup pass.
  */
 
  
@@ -862,6 +925,26 @@ function ensureWorldRecords(state) {
     }
 
     if (ensureRegionalMap(state, state.zone)) {
+        changed = true;
+    }
+
+    // Repair historical respawns that reached town without marking
+    // the regional settlement as discovered.
+    const currentMap = world.zones[state.zone]?.regionMap;
+    if (
+        currentMap?.entryNodeId &&
+        currentMap.settlementReached !== true &&
+        currentMap.nodes?.[currentMap.hubId] &&
+        state.currentLocationId === currentMap.hubId &&
+        state.currentPosition?.nodeId === currentMap.hubId &&
+        !state.currentJourney &&
+        !state.activeInstanceId
+    ) {
+        currentMap.settlementReached = true;
+        currentMap.nodes[currentMap.hubId].explored = true;
+        if (state.places?.[currentMap.hubId]) {
+            state.places[currentMap.hubId].visited = true;
+        }
         changed = true;
     }
 
@@ -3733,9 +3816,18 @@ function evaluateAethermoorAchievements(
     if (oneCase?.kind === 'vendor' && oneCase.action === 'commit') {
         stats.shopSilver += Number(caseResult?.receipt?.proceeds || 0);
     }
-    if (oneCase?.kind === 'vendor' && oneCase.action === 'reforge' && caseResult?.created) {
+    if (
+        oneCase?.kind === 'gear' &&
+        oneCase.action === 'equip' &&
+        caseResult?.equipped?.trinket?.id &&
+        caseResult.equipped.trinket.id ===
+            caseResult.replaced?.trinket?.id &&
+        Number(caseResult.equipped.stat ?? caseResult.equipped.rawStat) >
+            Number(caseResult.replaced.stat ?? caseResult.replaced.rawStat)
+    ) {
         stats.freshEdge = true;
     }
+
     if (oneCase?.kind === 'herbalist' && oneCase.action === 'commit') {
         stats.shopSilver += Number(caseResult?.receipt?.proceeds || 0);
     }
@@ -3758,10 +3850,6 @@ function evaluateAethermoorAchievements(
         (oneCase?.kind === 'vendor' &&
             oneCase.action === 'commit' &&
             (caseResult?.receipt?.bought?.length || 0) > 0 &&
-            shopDiscount.smithPct > 0) ||
-        (oneCase?.kind === 'vendor' &&
-            oneCase.action === 'reforge' &&
-            caseResult?.created &&
             shopDiscount.smithPct > 0) ||
         (oneCase?.kind === 'herbalist' &&
             oneCase.action === 'commit' &&
@@ -5234,14 +5322,16 @@ function finishEncounterRespawns(state, totalDefeat = false) {
             }
         }
 
-        state.currentLocationId = settlement.locationId;
-        state.currentPosition = {
-            nodeId: settlement.locationId
-        };
+        // Respawning establishes physical presence in town, even if
+        // defeat occurred before the first settlement visit. This is
+        // geographical arrival only, not successful quest escort.
+        applyArrivalLocation(state, settlement.locationId, {});
+        delete state.curioBriefedForVisit;
 
         state.encounter.status = 'dead';
         state.encounter.deathResolved = true;
         state.encounter.rewards.resolved = true;
+
     }
 
     return {
@@ -5382,7 +5472,8 @@ function resolveTurn({ state, actions, rolls }) {
     } else {
         encounter.combatFeats.usedBodyguard = true;
     }
-    encounter.exposed = Number(encounter.exposed || 0);
+    // Retire any unspent Exposed bonus from older encounters.
+    delete encounter.exposed;
     let eliteBossFoes = live(s).filter(foe => ['elite', 'boss'].includes(foe.role));
 
     encounter.turn = Number(encounter.turn || 0) + 1;
@@ -5595,15 +5686,20 @@ function resolveTurn({ state, actions, rolls }) {
     let tansyTrinketTriggered = false;
 
     let visorGuaranteedExchange = null;
-    let visorDisruptedThisExchange = false;
+
     function visorDisrupts(foe, enemyRoll, ex = 1) {
-        if (actions.tansy !== 'visor' || !foe || foe.id !== actions.target) return false;
-        const disrupted =
-            visorGuaranteedExchange === null || visorGuaranteedExchange === ex
-                ? ((visorGuaranteedExchange = ex), true)
-                : enemyRoll >= 2 && enemyRoll <= 4;
-        if (disrupted) visorDisruptedThisExchange = true;
-        return disrupted;
+        if (
+            actions.tansy !== 'visor' ||
+            !foe ||
+            foe.id !== actions.target
+        ) return false;
+
+        if (visorGuaranteedExchange === null) {
+            visorGuaranteedExchange = ex;
+        }
+
+        return visorGuaranteedExchange === ex ||
+            (enemyRoll >= 2 && enemyRoll <= 4);
     }
 
     function enemyDefense(foe, isFireTarget = false) {
@@ -5632,7 +5728,6 @@ function resolveTurn({ state, actions, rolls }) {
         const p = tape.player[ex];
         const e = tape.enemy[ex];
         const effects = [];
-        visorDisruptedThisExchange = false;
 
         const patchActive = actions.qtik === 'ice_patch';
         const bodyguardActive = actions.qtik === 'bodyguard';
@@ -5709,14 +5804,18 @@ function resolveTurn({ state, actions, rolls }) {
             ? Math.min(targetDefense, Math.floor((c.weasels.active + raised.slots) / 2))
             : 0;
 
-        // Only an actual connecting strike consumes Exposed.
-        const canStrike = !fleeing && !(bodyguardActive && tansyDownAtStart);
-        const exposedBonus = canStrike && p !== 1 ? encounter.exposed : 0;
-        if (canStrike && p !== 1) encounter.exposed = 0;
+        // Visor earns its achievement by bypassing a real Guard,
+        // not by providing additional attack damage.
+        const visorBypassedGuard = Boolean(
+            actions.tansy === 'visor' &&
+            brute &&
+            !enemyMiss &&
+            !patchActive &&
+            ['archer', 'mender', 'hexer', 'buffer'].includes(target.role)
+        );
 
         let damage = 0;
         let hits = [];
-
         if (isAoE && !fleeing) {
             const stompTargets = [...live(s)].sort((a, b) => s.encounter.foes.indexOf(a) - s.encounter.foes.indexOf(b));
             if (patchActive && overrunActive && stompTargets.length >= 4) {
@@ -5755,7 +5854,7 @@ function resolveTurn({ state, actions, rolls }) {
                 if (isPrimary) {
                     attempted += fireDamage;
                     if (p !== 1) {
-                        attempted += vitalsBonus + exposedBonus;
+                        attempted += vitalsBonus;
                     }
                 }
 
@@ -5853,7 +5952,7 @@ function resolveTurn({ state, actions, rolls }) {
         } else if (!fleeing && !(bodyguardActive && tansyDownAtStart)) {
             const baseHit = Math.max(1, effectiveAttack - targetDefense + p + vitalsBonus);
             const physicalDamage = p === 1 ? 1 : baseHit;
-            damage = physicalDamage + fireDamage + exposedBonus;
+            damage = physicalDamage + fireDamage;
             assert(Number.isFinite(damage), 'Player damage is not finite');
             hits = dealDamage(s, target, damage, kills);
         } else if (!fleeing && bodyguardActive && tansyDownAtStart) {
@@ -5869,13 +5968,13 @@ function resolveTurn({ state, actions, rolls }) {
                 : hit.id !== target.id;
         }
 
-        // Only the boosted strike and its own spillover qualify.
         if (
-            exposedBonus > 0 &&
-
+            visorBypassedGuard &&
+            brute.hp > 0 &&
             hits.some(hit =>
+                hit.id === target.id &&
                 hit.hp === 0 &&
-                (!isAoE || hit.source === target.id)
+                hit.spillover !== true
             )
         ) {
             encounter.combatFeats.deadToRights = true;
@@ -5940,13 +6039,39 @@ function resolveTurn({ state, actions, rolls }) {
             }
         }
 
-        if (live(s).length === 0) {
+        const foesAfterStrike = live(s);
+        const reflectionDownedQtik =
+            !qtikDownAtStart && c.qtik.hp === 0;
+
+        // A lethal reflection ends this exchange. Never convert the
+        // pending enemy response into an unexpected unshielded strike
+        // against Tansy before the player can choose a Last Stand.
+        // Simultaneous victory still follows ordinary reward handling.
+        if (foesAfterStrike.length === 0 || reflectionDownedQtik) {
             logs.push({
-                exchange: ex + 1, playerRoll: p, enemyRoll: null, target: target.id, crit: false,
-                damage, hits, enemyMiss: null, enemyAttackAbsorbed: false,
-                frontlineDamage: 0, backlineDamage: 0,
-                effects: [...effects, 'Last foe slain before enemy response'],
-                qtikHp: c.qtik.hp, tansyHp: c.tansy.hp, livingFoes: []
+                exchange: ex + 1,
+                playerRoll: p,
+                enemyRoll: null,
+                target: target.id,
+                crit: false,
+                damage,
+                hits,
+                enemyMiss: null,
+                enemyAttackAbsorbed: false,
+                frontlineDamage: 0,
+                backlineDamage: 0,
+                effects: [
+                    ...effects,
+                    foesAfterStrike.length === 0
+                        ? 'Last foe slain before enemy response'
+                        : 'Spiked Carapace downed Q’tik before enemy response'
+                ],
+                qtikHp: c.qtik.hp,
+                tansyHp: c.tansy.hp,
+                livingFoes: foesAfterStrike.map(foe => ({
+                    id: foe.id,
+                    hp: foe.hp
+                }))
             });
             break;
         }
@@ -6272,13 +6397,6 @@ function resolveTurn({ state, actions, rolls }) {
                     );
                 }
             }
-        }
-
-        // Exposed rewards an actual Visor disruption.
-        if (actions.tansy === 'visor' && visorDisruptedThisExchange) {
-
-            encounter.exposed = crewStats.luk;
-            effects.push(`Target exposed for +${crewStats.luk} damage`);
         }
 
         logs.push({
@@ -13785,98 +13903,6 @@ function resolveVendorAction(test) {
     return { ok: true, action: 'buy', item, purseBefore, purseAfter: state.crew.purse, state };
 }
 
-/*
- * Reforges an owned Keystone Trinket (worn or in Bag Reserves) up to the
- * current zone's Uncommon stat floor for 15 * targetStat silver. Marks the
- * reforged trinket Bound so it cannot be flipped on Aether-Net.
- */
-function resolveVendorReforge(test) {
-    assert(test.state && typeof test.state === 'object', 'Trinket reforge requires saved state');
-    const state = clone(test.state);
-    const settlement = freeZoneSettlement(state);
-    assert(settlement, 'Trinket reforging requires presence at a free settlement');
-
-    const targetStat = lootStatFromRarity(
-        state.zone,
-        'uncommon',
-        zoneBaseLevel(state, state.zone)
-    );
-    const discount = settlementRepDiscount(state, settlement);
-    const cost = Math.floor(targetStat * 15 * (100 - discount.smithPct) / 100);
-    const purseBefore = int(state.crew.purse, 'crew purse');
-    assert(purseBefore >= cost, `Insufficient silver: reforging costs ${cost}s`);
-
-    let item = null;
-    if (test.location === 'worn') {
-        assert(['tansy', 'qtik'].includes(test.owner), 'Invalid trinket owner');
-        assert(typeof test.slot === 'string', 'Trinket slot is required');
-        item = state.crew.gear?.[test.owner]?.[test.slot] || null;
-    } else if (test.location === 'bag') {
-        int(test.index, 'bag index', 0);
-        item = state.inventory?.bagReserves?.[test.index] || null;
-    } else {
-        throw new Error('Trinket location must be worn or bag');
-    }
-
-    assert(item?.trinket?.id, 'Only Keystone Trinkets can be reforged');
-    const currentStat = Number(
-        test.location === 'worn'
-            ? (item.stat ?? item.rawStat ?? 0)
-            : (item.rawStat ?? item.stat ?? 0)
-    );
-    assert(
-        currentStat < targetStat,
-        `${item.name} is already at or above this region's reforge floor (Stat ${targetStat})`
-    );
-
-    const beforeStats = derived(state.crew);
-    state.crew.purse = purseBefore - cost;
-
-    item.rawStat = targetStat;
-    if (test.location === 'worn') {
-        item.stat = targetStat;
-    } else {
-        delete item.stat;
-    }
-    item.sellValue = targetStat * 2;
-    item.bound = true;
-    item.tradeStreamEligible = false;
-    item.bonus = lootBonus(item.owner, item.slot, item.variant, targetStat);
-    item.allocation = clone(item.bonus.allocation);
-    item.reforgedAtZone = state.zone;
-
-    if (test.location === 'worn') {
-        const afterStats = derived(state.crew);
-        state.crew.qtik.hp = scaleHpForMaxChange(
-            state.crew.qtik.hp,
-            beforeStats.qtikMaxHp,
-            afterStats.qtikMaxHp
-        );
-        state.crew.tansy.hp = scaleHpForMaxChange(
-            state.crew.tansy.hp,
-            beforeStats.tansyMaxHp,
-            afterStats.tansyMaxHp
-        );
-        state.crew.qtik.maxHp = afterStats.qtikMaxHp;
-        state.crew.qtik.def = afterStats.def;
-        state.crew.qtik.regen = afterStats.regen;
-        state.crew.tansy.maxHp = afterStats.tansyMaxHp;
-    }
-
-    return {
-        ok: true,
-        created: true,
-        action: 'reforge',
-        item: clone(item),
-        previousStat: currentStat,
-        targetStat,
-        cost,
-        purseBefore,
-        purseAfter: state.crew.purse,
-        state
-    };
-}
-
 function resolveCurrencyAction(test) {
     assert(test.state && typeof test.state === 'object', 'currency action requires state');
     const state = clone(test.state);
@@ -17479,9 +17505,7 @@ function resolveBatch(args) {
                 case 'vendor':
                     result = test.action === 'commit'
                         ? resolveVendorTradeCommit(test)
-                        : test.action === 'reforge'
-                            ? resolveVendorReforge(test)
-                            : resolveVendorAction(test);
+                        : resolveVendorAction(test);
                     break;
                 case 'shadows':
                     result = resolveShadowDeckAction(test);
@@ -18436,7 +18460,7 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
             oneCase.kind === 'gear' ||
             oneCase.kind === 'trade' ||
             (oneCase.kind === 'vendor' &&
-                ['buy', 'commit', 'reforge'].includes(oneCase.action))
+                ['buy', 'commit'].includes(oneCase.action))
         );
 
         if (inventoryOperation) {
@@ -19997,6 +20021,40 @@ async function commitRetainedAethermoorReply(owner) {
         let state = clone(previous.state);
         const expenses = [];
         const rejected = [];
+        let retainedEncounter = null;
+
+        // An undecided proposal belongs to the retained reply.
+        // Already accepted or declined proposals are player decisions
+        // and must never be undone by this reconciliation.
+        const pendingProposal = state.gmQuestProposals?.pending;
+        if (
+            pendingProposal &&
+            pendingProposal.replySlot === pending.replySlot
+        ) {
+            const retainedProposal = authorized
+                ? extractAethermoorQuestEvents(source.entry.mes)
+                    .filter(event => event.event === 'gm_proposal')
+                    .at(-1)
+                : null;
+
+            if (!retainedProposal) {
+                state.gmQuestProposals.pending = null;
+            } else {
+                const title = sanitizeProposalText(retainedProposal.title, 80);
+                const pitch = sanitizeProposalText(retainedProposal.pitch, 300);
+                if (title.length >= 3 && pitch.length >= 10) {
+                    state.gmQuestProposals.pending = {
+                        ...pendingProposal,
+                        id: `${pending.zone}-${worldHash(`${title}:${pitch}`).toString(36)}`,
+                        title,
+                        pitch,
+                        questKind: retainedProposal.questKind
+                    };
+                } else {
+                    state.gmQuestProposals.pending = null;
+                }
+            }
+        }
 
         if (authorized) {
             const text = source.entry.mes;
@@ -20026,6 +20084,29 @@ async function commitRetainedAethermoorReply(owner) {
 
             for (const event of events) {
                 switch (event.event) {
+                    case 'request_encounter': {
+                        if (
+                            retainedEncounter ||
+                            state.zone !== pending.zone ||
+                            state.currentLocationId !== pending.locationId ||
+                            state.currentJourney ||
+                            state.activeInstanceId ||
+                            hasLiveEncounter(state)
+                        ) break;
+
+                        const result = applyBackground({
+                            kind: 'encounter_request',
+                            action: 'request',
+                            socialId: `work-${replySlot}-${worldHash(text).toString(36)}`,
+                            encounterType: event.encounterType
+                        });
+
+                        if (result?.created && result.encounter) {
+                            retainedEncounter = result.encounter;
+                        }
+                        break;
+                    }
+
                     case 'expense': {
                         expenseIndex++;
                         const result = applyBackground({
@@ -20123,6 +20204,21 @@ async function commitRetainedAethermoorReply(owner) {
             revision: previous.revision + 1,
             state
         };
+
+        if (retainedEncounter) {
+            next.handoffQueue = migrateAethermoorHandoffs(previous);
+            appendAethermoorHandoff(
+                next.handoffQueue,
+                {
+                    type: 'discovery',
+                    subtype: 'encounter_spotted',
+                    stepTitle: 'ENCOUNTER SPOTTED',
+                    encounterId: retainedEncounter.id,
+                    packet: discoveryNarrationPacket(retainedEncounter, state)
+                },
+                next.revision
+            );
+        }
 
         metadata[AETHERMOOR_METADATA_KEY] = next;
 
@@ -20617,8 +20713,10 @@ async function processAethermoorAssistantEvents(data) {
     // Background changes are committed from the retained reply
     // before the next ordinary generation, never from a discarded swipe.
     const deferredKinds = new Set([
-        'expense', 'supplies', 'cast', 'subplot', 'spine_log'
+        'expense', 'supplies', 'cast', 'subplot', 'spine_log',
+        'request_encounter'
     ]);
+
     const rawEvents = extractAethermoorQuestEvents(message.text)
         .filter(event => !deferredKinds.has(event.event));
     if (rawEvents.length === 0) return;
@@ -21251,7 +21349,11 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const queuedInn = isSwipeOrRegen
+        const encounterBlocksQueue = hasLiveEncounter(
+            activeChatMetadata[AETHERMOOR_METADATA_KEY]?.state
+        );
+
+        const queuedInn = isSwipeOrRegen || encounterBlocksQueue
             ? null
             : aethermoorUi.takeQueuedInn(activeChatMetadata);
 
@@ -21282,7 +21384,7 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const queuedMove = isSwipeOrRegen
+        const queuedMove = isSwipeOrRegen || encounterBlocksQueue
             ? null
             : aethermoorUi.takeQueuedMove(activeChatMetadata);
 
@@ -21300,7 +21402,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 }
                 : null;
 
-        const localMovement = isSwipeOrRegen
+        const localMovement = isSwipeOrRegen || encounterBlocksQueue
             ? null
             : queuedMove?.parsed.kind === 'instance'
                 ? {
@@ -21336,7 +21438,8 @@ globalThis.aethermoorMechanicsInterceptor =
             !localMovement || localMovement.action === 'exit';
 
         const movement =
-            isSwipeOrRegen || !canChainOverlandMove || signInvestigation
+            isSwipeOrRegen || encounterBlocksQueue ||
+            !canChainOverlandMove || signInvestigation
                 ? null
                 : queuedMove?.parsed.kind === 'travel'
                     ? {

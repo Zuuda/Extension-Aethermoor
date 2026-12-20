@@ -5854,6 +5854,75 @@ function gearItemSummary(item) {
         host.appendChild(section);
     }
 
+    /*
+     * Investigation is an immediate local interaction, like opening
+     * an instance chest. The saved sign owns the event identity.
+     * Narration follows independently on the next GM reply.
+     */
+    async function investigateTrailSignNow(host, state, button) {
+        const sign = state.trailSign;
+        if (!sign || button.disabled) return;
+
+        const metadata = getContext().chatMetadata;
+        button.disabled = true;
+
+        try {
+            const queued = aethermoorQueuedMove?.metadata === metadata
+                ? aethermoorQueuedMove
+                : null;
+
+            if (queued && queued.parsed?.kind !== 'investigate_sign') {
+                toastr.warning(
+                    'Cancel your queued movement before investigating.',
+                    'Aethermoor'
+                );
+                return;
+            }
+
+            const output = await runStoredMechanic({
+                cases: [{
+                    name: 'investigate_trail_sign_now',
+                    kind: 'investigate_sign',
+                    stepId: `investigate-${sign.id}`,
+                    signId: sign.id
+                }]
+            });
+
+            assert(
+                output?.ok === true &&
+                output.results?.[0]?.ok === true,
+                output?.results?.[0]?.error ||
+                    'Trail sign investigation failed'
+            );
+
+            if (getContext().chatMetadata !== metadata) return;
+
+            if (queued && aethermoorQueuedMove === queued) {
+                clearAethermoorQueuedMove();
+            }
+
+            const result = output.results[0].result;
+
+            if (result.created) {
+                toastr.info(
+                    result.event === 'wild_encounter'
+                        ? 'Investigation resolved. Encounter spotted.'
+                        : 'Investigation resolved. Queued for your next GM reply.',
+                    'Aethermoor'
+                );
+            }
+
+            await renderWorldTab(host);
+        } catch (error) {
+            reportAethermoorError(
+                error,
+                'Trail sign investigation failed'
+            );
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     async function renderWorldTab(host) {
         let snapshot;
 
@@ -6455,10 +6524,11 @@ function gearItemSummary(item) {
                 const invBtn = makeAethermoorAction(
                     `Pause & Investigate · ${state.trailSign.sign}`,
                     'trail-sign',
-                    () => copyAethermoorCommand(investigateSignCommand(state.trailSign.id))
+                    () => investigateTrailSignNow(host, state, invBtn)
                 );
                 signBanner.appendChild(invBtn);
                 mapSection.appendChild(signBanner);
+
             }
             const quickActions = el('div', { className: 'aethermoor-action-row' });
 
@@ -6716,8 +6786,8 @@ function gearItemSummary(item) {
                 const investigateButton = makeAethermoorAction(
                     `Pause & Investigate · ${state.trailSign.sign}`,
                     'trail-sign',
-                    () => copyAethermoorCommand(
-                        investigateSignCommand(state.trailSign.id)
+                    () => investigateTrailSignNow(
+                        host, state, investigateButton
                     )
                 );
                 investigateButton.title = `Investigate: ${state.trailSign.sign}`;

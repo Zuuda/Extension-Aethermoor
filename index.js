@@ -21777,6 +21777,16 @@ function registerAethermoorGenerationCleanup() {
             { ids: injected.ids }
         );
 
+        try {
+            await injected.eventProcessing;
+        } catch (error) {
+            if (aethermoorOwnerIsCurrent(injected.owner)) {
+                reportAethermoorError(error, 'Assistant reply processing failed');
+            }
+            return;
+        }
+        if (aethermoorInjectedHandoff !== injected ||
+            !aethermoorOwnerIsCurrent(injected.owner)) return;
         await consumeAethermoorHandoff(injected);
 
         if (
@@ -21805,16 +21815,14 @@ function registerAethermoorGenerationCleanup() {
                 handoffIds: aethermoorInjectedHandoff?.ids || []
             });
 
-            if (
-                !aethermoorRoleplayHandoffsPaused &&
-                !aethermoorTechnicalMessage(getContext().chat)
-            ) {
-                void processAethermoorAssistantEvents(data);
-            }
             const injected = aethermoorInjectedHandoff;
-            if (!injected || !aethermoorOwnerIsCurrent(injected.owner)) {
-                return;
-            }
+            if (
+                !injected ||
+                injected.consumed ||
+                !aethermoorOwnerIsCurrent(injected.owner) ||
+                aethermoorRoleplayHandoffsPaused ||
+                aethermoorTechnicalMessage(getContext().chat)
+            ) return;
 
             // Rendering an older assistant message is not evidence
             // that our current generation produced a reply.
@@ -21828,9 +21836,13 @@ function registerAethermoorGenerationCleanup() {
                     observedMeta.replySlot !== injected.turnPosition + 1)
             ) return;
 
+            // Historical renders must never execute gameplay tags.
+            // Finish processing before publishing deferred offers.
+            injected.eventProcessing ||= processAethermoorAssistantEvents(data);
             injected.replyReceived = true;
             console.log(
                 '[Aethermoor] Assistant reply event received',
+
                 {
                     eventType,
                     generationEnded: injected.generationEnded

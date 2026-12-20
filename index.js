@@ -365,7 +365,38 @@ function applyOnwardOptionToNextZone(state, fromZoneNumber, option) {
     const roadChanged =
         previous.chosenOnwardId !== option.id ||
         existingZone?.geography?.profile !== option.profile ||
-        existingZone?.flavor?.id !== flavor.id;
+        existingZone?.flavor?.id !== flavor.id ||
+        (existingZone?.flavor?.customPitch || null) !==
+            (option.customPitch || null);
+
+    /*
+     * Naming a road is presentation, not world generation.
+     * Preserve its prepared spine, onward options and any other saved
+     * preparation unless the destination itself actually changed.
+     */
+    if (!roadChanged && existingZone && existingSettlement) {
+        if (namedRegion) {
+            existingZone.name = namedRegion;
+            existingZone.nameSource = 'established';
+        }
+
+        if (namedSettlement) {
+            existingSettlement.label = namedSettlement;
+            existingSettlement.nameEstablished = true;
+
+            if (state.places?.[locationId]) {
+                state.places[locationId].label = namedSettlement;
+            }
+            if (existingZone.regionMap?.nodes?.[locationId]) {
+                existingZone.regionMap.nodes[locationId].label = namedSettlement;
+            }
+            if (state.currentJourney?.destinationId === locationId) {
+                state.currentJourney.destinationLabel = namedSettlement;
+            }
+        }
+
+        return;
+    }
 
     world.zones[nextNumber] = {
         id: `zone-${nextNumber}`,
@@ -3372,15 +3403,43 @@ function evaluateAethermoorAchievements(
         Number(afterState.zone || 1)
     );
 
-    // 1. Update cumulative counters from this committed operation
+    // Persistent encounters restore the original roster on retry.
+    // Credit each previously defeated opponent only once, while keeping
+    // ordinary fresh encounters and combat rewards independent.
     const kills = Array.isArray(caseResult?.kills) ? caseResult.kills : [];
-    if (kills.length > 0) {
-        stats.kills += kills.length;
+    const killEncounter = afterState.encounter;
+    const persistentFight = Boolean(
+        killEncounter?.instanceId ||
+        killEncounter?.outdoorNodeId ||
+        killEncounter?.questTerminal?.questId
+    );
+
+    if (kills.length > 0 && killEncounter) {
+        stats.pendingKillCredits ||= {};
+        const creditKey = `fight:${killEncounter.id}`;
+        const credited = new Set(
+            stats.pendingKillCredits[creditKey] || []
+        );
+
         for (const kill of kills) {
+            if (persistentFight && credited.has(kill.id)) continue;
+            if (persistentFight) credited.add(kill.id);
+
+            stats.kills += 1;
             if (kill.role === 'elite') stats.elites += 1;
             if (kill.role === 'boss') stats.bosses += 1;
-            const gap = Number(kill.level || 0) - Number(beforeState?.crew?.level || 1);
+
+            const gap = Number(kill.level || 0) -
+                Number(beforeState?.crew?.level || 1);
             if (gap > stats.maxPunchUp) stats.maxPunchUp = gap;
+        }
+
+        if (persistentFight) {
+            if (killEncounter.status === 'cleared') {
+                delete stats.pendingKillCredits[creditKey];
+            } else {
+                stats.pendingKillCredits[creditKey] = [...credited];
+            }
         }
     }
 
@@ -7888,6 +7947,11 @@ function ensureInstanceRoomEncounter(state, instance, room) {
         state.encounter = clone(room.encounterBlueprint);
         state.encounter.status = 'spotted';
 
+        // The blueprint owns the locked opponent roster, not permanent
+        // quest ownership. Re-establish ownership from the live journal.
+        delete state.encounter.questTerminal;
+        delete room.encounterBlueprint.questTerminal;
+
         const linkedQuest = room.threat?.questId
             ? findQuestById(state, room.threat.questId)
             : null;
@@ -9513,7 +9577,7 @@ function resolveTravelStep(test) {
             );
         if (
             siteAtNode &&
-            siteAtNode.kind !== 'hidden' &&
+            !['hidden', 'delve'].includes(siteAtNode.kind) &&
             siteAtNode.status !== 'exhausted' &&
             !state.activeInstanceId &&
             !dungeonJustDiscovered &&
@@ -12205,6 +12269,40 @@ function resolveQuestAction(test) {
                         delete room.encounterBlueprint.questTerminal;
                     }
                 }
+
+                /*
+                 * Abandoning a contract does not erase a physical site.
+                 * Preserve exploration, threats, loot, names and topology.
+                 * It becomes an ordinary discovered delve, not a newly
+                 * discovered Hidden Instance or a free achievement.
+                 * Regional climax sites retain their own binding rules.
+                 */
+                if (
+                    linkedSite.kind === 'quest' &&
+                    linkedSite.questId === quest.id &&
+                    quest.msq?.isClimax !== true
+                ) {
+                    linkedSite.kind = 'delve';
+                    linkedSite.formerQuestId = quest.id;
+                    delete linkedSite.questId;
+
+                    if (linkedSite.presentation?.established !== true) {
+                        linkedSite.label =
+                            `Discovered site, Zone ${linkedSite.zone}`;
+                    }
+
+                    const node = state.world?.zones?.[linkedSite.zone]
+                        ?.regionMap?.nodes?.[linkedSite.entranceId];
+                    const place = state.places?.[linkedSite.entranceId];
+
+                    if (node?.instanceId === linkedSite.id) {
+                        node.featureNote = 'Discovered Site';
+                    }
+                    if (place?.instanceId === linkedSite.id) {
+                        place.label = linkedSite.label;
+                        place.kind = 'instance_entrance';
+                    }
+                }
             }
         }
         for (const lead of Object.values(state.leads || {})) {
@@ -13835,15 +13933,28 @@ function resolveSuppliesAction(test) {
         ? state.inventory.supplies
         : '';
 
+    // An explicit player correction takes precedence over the pending
+    // GM version, even when the player confirms the existing list.
+    const manualOverride = Boolean(
+        test.name === 'manual_supplies_update' &&
+        state.pendingBackgroundReply &&
+        state.pendingBackgroundReply.manualSupplies !== true
+    );
+
+    if (manualOverride) {
+        state.pendingBackgroundReply.manualSupplies = true;
+    }
+
     if (cleaned === previous) {
         return {
             ok: true,
-            created: false,
+            created: manualOverride,
             action: 'update',
             supplies: previous,
             state
         };
     }
+
 
     state.inventory.supplies = cleaned;
 
@@ -19526,33 +19637,212 @@ function getAssistantMessageText(data) {
  * substring match is reliable because ledger names are unusual coined
  * spellings. Recomputing the deal is deterministic from saved state.
  */
-async function burnDealtNamesFromReply(replyText) {
-    const stored =
-        getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY];
+/*
+ * Background GM events belong to the selected assistant reply.
+ * Never restore a whole campaign snapshot on swipe: the player may
+ * already have equipped gear, traded or performed legitimate UI actions.
+ *
+ * Only replies authorized by a completed roleplay handoff are eligible.
+ * Read the selected message again inside the serialized save queue.
+ * Apply valid background events to detached state and retire their
+ * authorization in the same save, preventing duplicate processing.
+ */
+async function commitRetainedAethermoorReply(owner) {
+    return queueAethermoor(async () => {
+        if (!aethermoorOwnerIsCurrent(owner)) return;
 
-    if (!stored?.state) return;
+        const context = getContext();
+        const metadata = owner.metadata;
+        const previous = metadata[AETHERMOOR_METADATA_KEY];
+        const pending = previous?.state?.pendingBackgroundReply;
 
-    const dealt = dealNameLedger(stored.state, NAME_LEDGER_ROWS);
-    const containsWholeWord = name =>
-        new RegExp(`\\b${name}\\b`).test(replyText);
-    const used = dealt.filter(
-        row => containsWholeWord(row.masc) || containsWholeWord(row.fem)
-    );
+        if (!pending) return;
 
-    if (used.length === 0) return;
+        const chat = context.chat;
+        const source = findAssistantMessageAtSlot(
+            chat,
+            pending.replySlot
+        );
 
-    await runStoredMechanic({
-        cases: [{
-            name: 'burn_used_names',
-            kind: 'burn_names',
-            names: used.map(row => row.masc)
-        }]
+        const ordinary = (chat || []).filter(
+            entry => entry?.is_system !== true
+        );
+        const user = ordinary[pending.replySlot - 1];
+        const latestUser = findLastUserMessage(chat || []);
+        const latestPosition = turnPositionForChat(chat, latestUser);
+
+        // A retry of the original generation is not a new turn.
+        if (
+            !Number.isInteger(latestPosition) ||
+            latestPosition <= pending.replySlot
+        ) return;
+
+        const authorized = Boolean(
+            source?.entry &&
+            user?.is_user === true &&
+            typeof user.mes === 'string' &&
+            worldHash(user.mes) === pending.userHash &&
+            pending.worldSeed === owner.worldSeed
+        );
+
+        let state = clone(previous.state);
+        const expenses = [];
+        const rejected = [];
+
+        if (authorized) {
+            const text = source.entry.mes;
+            const replySlot = pending.replySlot;
+            const slotId =
+                `slot-${replySlot}-${pending.userHash.toString(36)}`;
+            const events = extractAethermoorQuestEvents(text);
+            let expenseIndex = 0;
+
+            function applyBackground(test) {
+                const output = resolveBatch({
+                    cases: [{ ...test, state }]
+                });
+                const entry = output.results[0];
+
+                if (!entry?.ok || !entry.result?.state) {
+                    rejected.push({
+                        kind: test.kind,
+                        error: entry?.error || 'Invalid background event'
+                    });
+                    return null;
+                }
+
+                state = entry.result.state;
+                return entry.result;
+            }
+
+            for (const event of events) {
+                switch (event.event) {
+                    case 'expense': {
+                        expenseIndex++;
+                        const result = applyBackground({
+                            kind: 'currency',
+                            action: 'spend',
+                            amount: Math.min(20, Math.max(1, event.amount)),
+                            reason: event.reason,
+                            clampToPurse: true,
+                            stepId: `${slotId}:exp:${expenseIndex}`
+                        });
+                        if (result?.created && result.amount > 0) {
+                            expenses.push({
+                                amount: result.amount,
+                                reason: event.reason
+                            });
+                        }
+                        break;
+                    }
+
+                    case 'supplies':
+                        if (!pending.manualSupplies) {
+                            applyBackground({
+                                kind: 'supplies',
+                                supplies: event.supplies
+                            });
+                        }
+                        break;
+
+                    case 'cast':
+                        if (
+                            state.zone === pending.zone &&
+                            state.currentLocationId === pending.locationId
+                        ) {
+                            applyBackground({
+                                kind: 'cast',
+                                npcName: event.name,
+                                role: event.role,
+                                text: event.text,
+                                replySlot
+                            });
+                        }
+                        break;
+
+                    case 'subplot':
+                        if (state.zone === pending.zone) {
+                            applyBackground({
+                                kind: 'subplot',
+                                id: event.id,
+                                status: event.status,
+                                text: event.text,
+                                replySlot
+                            });
+                        }
+                        break;
+
+                    case 'spine_log':
+                        if (state.zone === pending.zone) {
+                            applyBackground({
+                                kind: 'spine_log',
+                                log: event.log,
+                                replySlot
+                            });
+                        }
+                        break;
+                }
+            }
+
+            // Burn the actual spelling used, not its masculine partner.
+            // Ignore technical examples and private planning text.
+            const prose = aethermoorNonCodeText(text)
+                .replace(/<plan\b[^>]*>[\s\S]*?<\/plan>/gi, '');
+
+            const names = [...new Set(
+                (pending.nameRows || [])
+                    .flatMap(row => [row.masc, row.fem])
+                    .filter(name =>
+                        typeof name === 'string' &&
+                        /^[A-Za-z]+$/.test(name) &&
+                        new RegExp(`\\b${name}\\b`, 'i').test(prose)
+                    )
+            )];
+
+            if (names.length > 0) {
+                applyBackground({ kind: 'burn_names', names });
+            }
+        }
+
+        // A deleted or replaced source also retires its authorization.
+        delete state.pendingBackgroundReply;
+
+        if (!aethermoorOwnerIsCurrent(owner)) return;
+
+        const next = {
+            ...previous,
+            revision: previous.revision + 1,
+            state
+        };
+
+        metadata[AETHERMOOR_METADATA_KEY] = next;
+
+        try {
+            await context.saveMetadata();
+        } catch (error) {
+            if (metadata[AETHERMOOR_METADATA_KEY] === next) {
+                metadata[AETHERMOOR_METADATA_KEY] = previous;
+            }
+            throw error;
+        }
+
+        if (!aethermoorOwnerIsCurrent(owner)) return;
+
+        for (const expense of expenses) {
+            globalThis.toastr?.info(
+                `Spent ${expense.amount}s: ${expense.reason}`,
+                'Aethermoor'
+            );
+        }
+
+        for (const failure of rejected) {
+            reportAethermoorError(
+                new Error(failure.error),
+                `Retained ${failure.kind} event rejected`,
+                `background:${pending.replySlot}:${failure.kind}:${failure.error}`
+            );
+        }
     });
-
-    console.log(
-        '[Aethermoor] Burned used names from reply',
-        { names: used.map(row => row.masc) }
-    );
 }
 
 function socialWorkIdForAssistantMessage(message) {
@@ -20531,6 +20821,28 @@ globalThis.aethermoorMechanicsInterceptor =
                 : '';
         const lastUserHash =
             lastUserIndex >= 0 ? worldHash(lastUserText) : null;
+
+        /*
+         * Background fiction belongs to the retained assistant reply.
+         * Apply it before quest payouts, inn orders and movement, while
+         * the original settlement and region are still authoritative.
+         */
+        if (!isSwipeOrRegen) {
+            try {
+                await commitRetainedAethermoorReply(generationOwner);
+            } catch (error) {
+                if (aethermoorOwnerIsCurrent(generationOwner)) {
+                    reportAethermoorError(
+                        error,
+                        'Retained GM reply could not be saved. Movement was not consumed.'
+                    );
+                }
+                if (typeof _abort === 'function') _abort(true);
+                return;
+            }
+        }
+
+        if (!aethermoorOwnerIsCurrent(generationOwner)) return;
 
         // Commit deferred assistant quest completions only if the kept assistant reply
         // actually emitted their tag; prune orphaned completions from discarded swipes.
@@ -21605,6 +21917,38 @@ async function consumeAethermoorHandoff(injected) {
         stored.handoffQueue = queue.filter(
             entry => !consumedIds.has(entry.id)
         );
+
+        /*
+         * Authorize this specific roleplay slot for background processing.
+         * Swipes share the authorization, but the selected reply supplies
+         * the actual events when the player advances the conversation.
+         * The original name deal and manual supply override survive swipes.
+         */
+        if (
+            Number.isInteger(injected.turnPosition) &&
+            Number.isInteger(injected.userHash)
+        ) {
+            const replySlot = injected.turnPosition + 1;
+            const prior = stored.state.pendingBackgroundReply;
+            const sameReply =
+                prior?.replySlot === replySlot &&
+                prior.userHash === injected.userHash &&
+                prior.worldSeed === injected.owner.worldSeed;
+
+            stored.state.pendingBackgroundReply = {
+                replySlot,
+                userHash: injected.userHash,
+                worldSeed: injected.owner.worldSeed,
+                zone: stored.state.zone,
+                locationId: stored.state.currentLocationId,
+                manualSupplies: sameReply && prior.manualSupplies === true,
+                nameRows: sameReply
+                    ? clone(prior.nameRows || [])
+                    : injected.ids.includes('npc-introduction-context')
+                        ? dealNameLedger(stored.state, NAME_LEDGER_ROWS)
+                        : []
+            };
+        }
 
         const briefMark = Number.isInteger(injected.turnPosition)
             ? injected.turnPosition

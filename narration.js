@@ -3186,7 +3186,8 @@ export function gmProposalContextPacket(state) {
         ' - QUEST PROPOSAL — when an organic plot the crew is genuinely investigating or biting on (a conspiracy, a site to raid, a scheme to unravel) could grow into real tracked work, you may propose it once inside <plan>:',
         ' - <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="1–3 sentence pitch of the plot and what pursuing it would involve" />',
         'kind="local" is an overland/investigation thread; kind="site" signals a hostile location worth raiding. The engine decides the mechanical shape, rewards, and destination — keep those out of the tag.',
-        '- Use it rarely, only for plots the crew has genuinely engaged with, never as a random job pitch, and never more than one at a time.Ordinary settlement contracts still come from the engine as usual; this tag is only for organic plots.',
+        '- Use this only after the crew independently commits to a concrete undertaking that already exists in the fiction. Curiosity, casual conversation, asking for work, a passing observation or hearing a rumor is insufficient.',
+        '- Do not prompt the crew toward an undertaking just to make it eligible. Ordinary settlement conversations do not generate contracts. A private proposal is not an offer card, acceptance, reward or established quest; the player decides through the extension.',
         ...encounterRequestLines
     ].join('\n');
 }

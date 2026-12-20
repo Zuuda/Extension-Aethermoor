@@ -5191,10 +5191,7 @@ function gearItemSummary(item) {
             return n.length > 0 && n.every(entry => entry.explored === true);
         }).length;
 
-        const trailSignsCount = Math.max(
-            Number(stats.trailSigns || 0),
-            Object.keys(state.trailSignSteps || {}).length
-        );
+        const landmarkCount = landmarkProgress(state);
 
         const shadowDeckRoles = new Set(
             (state.crew?.shadows?.deck || [])
@@ -5223,8 +5220,9 @@ function gearItemSummary(item) {
             instance_100: [(stats.enteredInstanceIds || []).length, 100],
             cartographer_3: [clearedRegionMaps, 3],
             cartographer_5: [clearedRegionMaps, 5],
-            trail_sign_10: [trailSignsCount, 10],
-            trail_sign_25: [trailSignsCount, 25],
+            trail_sign_1: [landmarkCount, 1],
+            trail_sign_10: [landmarkCount, 10],
+            trail_sign_25: [landmarkCount, 25],
             rumor_10: [investigatedRumors, 10],
             rumor_50: [investigatedRumors, 50],
             rumor_100: [investigatedRumors, 100],

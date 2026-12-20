@@ -5509,6 +5509,21 @@ function resolveTurn({ state, actions, rolls }) {
     const defenseEvents = [];
     const afflictionEvents = [];
 
+    // Presentation-only combat ledger. Never consume RNG or modify
+    // combatants while recording tactical decisions.
+    const tacticalEvents = [];
+    const startingHealth = {
+        qtik: c.qtik.hp,
+        tansy: c.tansy.hp,
+        foes: Object.fromEntries(
+            encounter.foes.map(foe => [foe.id, foe.hp])
+        )
+    };
+
+    function recordTactic(exchange, type, details = {}) {
+        tacticalEvents.push({ exchange, type, ...details });
+    }
+
     function recordAffliction(exchange, foe, type, action, before, after) {
         const tier = enemyTier(foe.level);
         const unit = type === 'serrated_bleed' ? tier : 2 * tier;
@@ -5573,6 +5588,17 @@ function resolveTurn({ state, actions, rolls }) {
         );
         encounter.used.stunCount += 1;
         encounter.used.stun = encounter.used.stunCount >= maxStuns;
+        const stunned = encounter.foes.find(foe => foe.id === stunTargetId);
+        if (stunned) {
+            recordTactic(0, 'stun', {
+                target: stunned.id,
+                intended: actions.target,
+                intercepted: stunned.id !== actions.target,
+                reduction: 4 * enemyTier(stunned.level),
+                disablesGuard: stunned.role === 'brute'
+            });
+        }
+
         const stunnedEliteBoss = eliteBossFoes.find(foe => foe.id === stunTargetId);
         if (stunnedEliteBoss?.nextTelegraph) {
             turnEffects.push(`Stun cancelled ${telegraphLabel(stunnedEliteBoss.nextTelegraph)}`);
@@ -5585,6 +5611,9 @@ function resolveTurn({ state, actions, rolls }) {
 
     // Boss Call Reinforcements resolves only after the crew's chance to Stun.
     const reinforcements = materializeBossReinforcements(s);
+    for (const foe of reinforcements) {
+        startingHealth.foes[foe.id] = foe.hp;
+    }
     if (reinforcements.length > 0) {
         turnEffects.push(`Boss reinforcements arrived: ${reinforcements.map(foe => foe.id).join(', ')}`);
         eliteBossFoes = live(s).filter(foe => ['elite', 'boss'].includes(foe.role));
@@ -5770,7 +5799,13 @@ function resolveTurn({ state, actions, rolls }) {
                 encounter.combatFeats.cleanSweep = true;
             }
 
+            recordTactic(ex + 1, 'ice_patch', {
+                count: live(s).length,
+                specialists: knockedSpecialists,
+                brutes: live(s).filter(foe => foe.role === 'brute').length
+            });
             effects.push('Ice Patch knocked down all foes on Exchange 1');
+
         }
         const permafrostSuppressesSix =
             patchActive && ex > 0 && qtikTrinketId === 'permafrost_seal' && e === 6;
@@ -5809,6 +5844,29 @@ function resolveTurn({ state, actions, rolls }) {
         }
 
         const brute = live(s).find(foe => foe.role === 'brute' && foe.id !== stunTargetId);
+        const anyBrute = brute || live(s).find(foe => foe.role === 'brute');
+
+        const directStrike = !fleeing && !isAoE &&
+            !(bodyguardActive && tansyDownAtStart);
+
+        if (directStrike && anyBrute && target.role !== 'brute') {
+            const reason = patchActive
+                ? 'ice_patch'
+                : !brute
+                    ? 'stun'
+                    : enemyMiss
+                        ? 'miss'
+                        : actions.tansy === 'visor'
+                            ? 'visor'
+                            : 'intercept';
+
+            recordTactic(ex + 1, 'guard', {
+                source: anyBrute.id,
+                target: target.id,
+                reason
+            });
+        }
+
         if (
             brute && target.role !== 'brute' &&
             !enemyMiss && !patchActive && actions.tansy !== 'visor' && !isAoE
@@ -5961,8 +6019,13 @@ function resolveTurn({ state, actions, rolls }) {
             }
 
             if (bruteCoverApplied) {
+                recordTactic(ex + 1, 'cover', {
+                    source: brute?.id || null,
+                    count: stompTargets.filter(foe => foe.role !== 'brute').length
+                });
                 effects.push('Brute Guard halved AoE damage to backline foes');
             }
+
 
             damage = totalAttempted;
 
@@ -5982,6 +6045,35 @@ function resolveTurn({ state, actions, rolls }) {
             // No attacker remains. Neither the die nor minimum damage
             // may create a strike. Reactive Keystones remain available.
             effects.push('Bodyguard held position without attacking');
+        }
+
+        if (!fleeing && hits.length > 0) {
+            if (fireDamage > 0) {
+                const covered = isAoE && !patchActive &&
+                    Boolean(brute) && target.role !== 'brute';
+
+                const primaryHit = hits.find(hit =>
+                    hit.id === target.id &&
+                    (!isAoE || hit.source === target.id)
+                );
+
+                recordTactic(ex + 1, 'ice_melee', {
+                    target: target.id,
+                    frost: fireDamage,
+                    shred: Math.max(2, 2 * enemyTier(target.level)),
+                    covered,
+                    primaryDamage: primaryHit?.damage || 0
+                });
+            }
+
+            if (actions.tansy === 'vitals') {
+                recordTactic(ex + 1, 'vitals', {
+                    target: target.id,
+                    bonusAttack: 2 * c.weasels.active + raised.archerAttack,
+                    pierce: vitalsBonus,
+                    glancing: p === 1
+                });
+            }
         }
 
         for (const hit of hits) {
@@ -6157,6 +6249,13 @@ function resolveTurn({ state, actions, rolls }) {
 
                 const rollDamage = effE === 6 ? 4 : effE === 5 ? 2 : effE >= 3 ? 1 : 0;
                 frontlineDamage = baseBleed + rollDamage + passiveBleedBonus(encounter);
+                recordTactic(ex + 1, 'incoming', {
+                    source: lead.id,
+                    owner: unshielded ? 'tansy' : 'qtik',
+                    method: 'frontline',
+                    amount: frontlineDamage,
+                    contributors: frontliners.length
+                });
                 enemyHitCount++;
                 if (unshielded) {
                     effects.push(`${lead.id} struck unshielded Tansy for ${frontlineDamage} damage`);
@@ -6172,6 +6271,14 @@ function resolveTurn({ state, actions, rolls }) {
                         effects.push('Bodyguard blocked Sweeping Cleave splash to Tansy');
                     } else {
                         backlineDamage += splash;
+                        recordTactic(ex + 1, 'incoming', {
+                            source: responseTelegraphs.find(
+                                entry => entry.effect.tansySplashPercent
+                            )?.foe.id || null,
+                            owner: c.tansy.hp > 0 ? 'tansy' : 'qtik',
+                            method: 'cleave',
+                            amount: splash
+                        });
                         effects.push(`Sweeping Cleave dealt ${splash} splash to Tansy`);
                     }
                 }
@@ -6186,6 +6293,14 @@ function resolveTurn({ state, actions, rolls }) {
                     continue;
                 }
                 if (isSpecialist && visorDisrupts(foe, effE, ex)) {
+                    recordTactic(ex + 1, 'visor', {
+                        target: foe.id,
+                        role: foe.role,
+                        guaranteed: visorGuaranteedExchange === ex,
+                        shotPower: foe.role === 'archer'
+                            ? (3 * tier + foe.level) * (effE === 6 ? 2 : 1)
+                            : 0
+                    });
                     effects.push(`Visor disrupted ${foe.id}'s ${foe.role} action`);
                     continue;
                 }
@@ -6210,14 +6325,27 @@ function resolveTurn({ state, actions, rolls }) {
                         }
                     } else {
                         backlineDamage += amount;
+                        recordTactic(ex + 1, 'incoming', {
+                            source: foe.id,
+                            owner: c.tansy.hp > 0 ? 'tansy' : 'qtik',
+                            method: 'skirmisher',
+                            amount
+                        });
                         enemyHitCount++;
                         effects.push(`${foe.id} dealt ${amount} damage to Tansy`);
                     }
                 } else if (foe.role === 'mender') {
                     if (!protectedMender) {
                         frontlineDamage++;
+                        recordTactic(ex + 1, 'incoming', {
+                            source: foe.id,
+                            owner: c.qtik.hp > 0 ? 'qtik' : 'tansy',
+                            method: 'panic',
+                            amount: 1
+                        });
                         enemyHitCount++;
                         effects.push(`${foe.id} dealt 1 panicked melee bleed`);
+
                     } else {
                         const wounded = [...live(s)]
                             .filter(ally => ally.hp < mobStats(ally.level, ally.role).maxHp)
@@ -6227,6 +6355,13 @@ function resolveTurn({ state, actions, rolls }) {
                         if (wounded) {
                             const amount = Math.min(10 * tier, mobStats(wounded.level, wounded.role).maxHp - wounded.hp);
                             wounded.hp += amount;
+                            recordTactic(ex + 1, 'enemy_heal', {
+                                source: foe.id,
+                                target: wounded.id,
+                                amount,
+                                hpAfter: wounded.hp,
+                                method: 'mender'
+                            });
                             effects.push(`${foe.id} healed ${wounded.id} for ${amount}`);
                         }
                     }
@@ -6254,9 +6389,16 @@ function resolveTurn({ state, actions, rolls }) {
                         continue;
                     }
                     if (visorDisrupts(foe, effE, ex)) {
+                        recordTactic(ex + 1, 'visor_passive', {
+                            target: foe.id,
+                            passive: foe.passive,
+                            stacks,
+                            guaranteed: visorGuaranteedExchange === ex
+                        });
                         effects.push(`Visor disrupted ${foe.id}'s passive`);
                         continue;
                     }
+
                     const before = Number(foe.passiveStacks || 0);
                     foe.passiveStacks = before + stacks;
                     recordAffliction(
@@ -6271,6 +6413,15 @@ function resolveTurn({ state, actions, rolls }) {
                     if (!effect.healPerHit || foe.hp <= 0) continue;
                     const healed = Math.min(effect.healPerHit * enemyHitCount, foe.maxHp - foe.hp);
                     foe.hp += healed;
+                    if (healed > 0) {
+                        recordTactic(ex + 1, 'enemy_heal', {
+                            source: foe.id,
+                            target: foe.id,
+                            amount: healed,
+                            hpAfter: foe.hp,
+                            method: 'aether_drain'
+                        });
+                    }
                     effects.push(`${foe.id} Aether-Drain restored ${healed} HP`);
                 }
             }
@@ -6484,7 +6635,8 @@ function resolveTurn({ state, actions, rolls }) {
     narrativeTurn.vitalityEvents = vitalityEvents;
     narrativeTurn.defenseEvents = defenseEvents;
     narrativeTurn.afflictionEvents = afflictionEvents;
-
+    narrativeTurn.tacticalEvents = tacticalEvents;
+    narrativeTurn.startingHealth = startingHealth;
     narrativeTurn.foeCondition = encounter.foes.map(foe => ({
         id: foe.id,
         hp: foe.hp,

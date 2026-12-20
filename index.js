@@ -16428,6 +16428,9 @@ function dealNameLedger(state, count = 6) {
         }
         if (used.has(name.masc) || used.has(name.fem)) continue;
         rows.push(name);
+        used.add(name.masc);
+        used.add(name.fem);
+
     }
     return rows;
 }
@@ -20012,11 +20015,14 @@ async function processAethermoorAssistantEvents(data) {
      * diagnostic source when an actual exposure is suspected.
      */
 
-    const rawEvents = extractAethermoorQuestEvents(message.text);
-    if (rawEvents.length === 0) {
-        await burnDealtNamesFromReply(message.text);
-        return;
-    }
+    // Background changes are committed from the retained reply
+    // before the next ordinary generation, never from a discarded swipe.
+    const deferredKinds = new Set([
+        'expense', 'supplies', 'cast', 'subplot', 'spine_log'
+    ]);
+    const rawEvents = extractAethermoorQuestEvents(message.text)
+        .filter(event => !deferredKinds.has(event.event));
+    if (rawEvents.length === 0) return;
 
     // Process quest_label first (before burning names or handoff consumption)
     // so offered contract popups always display the GM-authored title.
@@ -20273,9 +20279,7 @@ async function processAethermoorAssistantEvents(data) {
         }
     }
 
-    if (aethermoorOwnerIsCurrent(owner)) {
-        await burnDealtNamesFromReply(message.text);
-    }
+    // Name consumption also belongs to the retained reply.
 }
 
 function findLastUserMessage(chat) {

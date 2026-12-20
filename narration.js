@@ -3392,9 +3392,9 @@ export function instanceIdentityPacket(instance, spineRecord) {
         'The site\'s occupants are a hostile presence, not neutral locals. Let their purpose and the scene\'s details make that clear on their own.',
         ...(spineEstablished && (tensionText || factionNames)
             ? [
-                'Where it fits naturally, tie the site\'s occupants to the region\'s antagonist forces rather than inventing a new faction:',
+                'Where appropriate, connect this site to established regional circumstances. Preserve existing allegiances. Involved factions are not necessarily hostile, and independent delves need not serve the regional antagonist.',
                 ...(tensionText ? [`- Regional pressure: ${tensionText}`] : []),
-                ...(factionNames ? [`- Antagonist factions: ${factionNames}`] : [])
+                ...(factionNames ? [`- Involved regional forces: ${factionNames}`] : [])
             ]
             : [])
     ].join('\n');

@@ -2783,7 +2783,7 @@ export function createAethermoorUi(api) {
         const buyButtons = [];
         const saleButtons = [];
         const repNote = discount.smithPct > 0
-            ? ` · ${discount.tier} (−${discount.smithPct}% Blacksmith & Reforge)`
+            ? ` · ${discount.tier} (−${discount.smithPct}% Blacksmith)`
             : '';
 
         const { panel, header, close, columns, ledger } = createShopShell({
@@ -2810,8 +2810,8 @@ export function createAethermoorUi(api) {
                 selectedKeystoneSales
                     .map(entry => `★ ${entry.name || 'Keystone Trinket'}`)
                     .join('\n') +
-                '\n\nKeystones can be reforged in later regions, ' +
-                'but this sale permanently removes the selected copy.\n\n' +
+                '\n\nThis permanently removes the selected Keystone. ' +
+                'Another copy must be acquired through exploration or combat.\n\n' +
                 'Sell anyway?'
             );
 
@@ -2890,7 +2890,7 @@ export function createAethermoorUi(api) {
                 marginTop: '4px'
             },
             text:
-                'They can be reforged at later Blacksmiths. Enable sales only when you intentionally want to remove one.'
+                'Enable sales only when you intentionally want to remove a Keystone Trinket.'
         })
     );
 
@@ -3144,112 +3144,6 @@ export function createAethermoorUi(api) {
                     addSale(item, { location: 'worn', owner, slot }, `${owner === 'qtik' ? "Q'tik" : 'Tansy'} · worn ${slot}`);
                 }
             }
-        }
-
-        const reforgeTargetStat = lootStatFromRarity(
-            state.zone,
-            'uncommon',
-            zoneBaseLevel(state, state.zone)
-        );
-
-        const reforgeCost = Math.floor(reforgeTargetStat * 15 * (100 - discount.smithPct) / 100);
-        const ownedTrinkets = [];
-        for (const [owner, slot] of [['tansy', 'neck'], ['qtik', 'amulet']]) {
-            const worn = state.crew.gear?.[owner]?.[slot];
-            if (worn?.trinket?.id) {
-                ownedTrinkets.push({ location: 'worn', owner, slot, item: worn });
-            }
-        }
-        (state.inventory.bagReserves || []).forEach((item, index) => {
-            if (item?.trinket?.id) {
-                ownedTrinkets.push({ location: 'bag', index, item });
-            }
-        });
-
-        if (ownedTrinkets.length > 0) {
-            const reforgeBox = el('section', {
-                className: 'aethermoor-trade-column',
-                style: { marginTop: '12px', borderLeft: '3px solid #ffd166' }
-            },
-                el('h3', {
-                    style: { color: '#ffd166' },
-                    text: `REFORGE KEYSTONE TRINKETS · FLOOR STAT ${reforgeTargetStat} (${reforgeCost}s)`
-                }),
-                el('div', {
-                    className: 'aethermoor-vendor-detail',
-                    style: { marginBottom: '6px' },
-                    text: 'Bring any owned Keystone Trinket up to this region’s Uncommon stat floor (binds trinket).'
-                })
-            );
-            for (const entry of ownedTrinkets) {
-                const { item } = entry;
-                const currentStat = Number(
-                    entry.location === 'worn'
-                        ? (item.stat ?? item.rawStat ?? 0)
-                        : (item.rawStat ?? item.stat ?? 0)
-                );
-                const rarity = String(item.rarity || 'uncommon').toLowerCase();
-                const ownerLabel = item.owner === 'qtik' ? "Q'tik" : 'Tansy';
-                const alreadyAtFloor = currentStat >= reforgeTargetStat;
-                const canAfford = state.crew.purse >= reforgeCost;
-
-                const reforgeBtn = el('button', {
-                    type: 'button',
-                    text: alreadyAtFloor ? `At Floor (S${currentStat})` : `Reforge → S${reforgeTargetStat} (${reforgeCost}s)`,
-                    disabled: alreadyAtFloor || !canAfford,
-                    title: alreadyAtFloor
-                        ? `Already at or above Stat ${reforgeTargetStat}.`
-                        : !canAfford
-                            ? `Need ${reforgeCost}s (have ${state.crew.purse}s).`
-                            : `Upgrade from Stat ${currentStat} to Stat ${reforgeTargetStat} for ${reforgeCost}s.`,
-                    onClick: async () => {
-                        reforgeBtn.disabled = true;
-                        try {
-                            const out = await runStoredMechanic({
-                                cases: [{
-                                    name: 'reforge_keystone_trinket',
-                                    kind: 'vendor',
-                                    action: 'reforge',
-                                    inventoryGuard,
-                                    location: entry.location,
-                                    ...(entry.location === 'worn'
-                                        ? { owner: entry.owner, slot: entry.slot }
-                                        : { index: entry.index })
-                                }]
-                            });
-                            assert(
-                                out?.ok === true && out.results?.[0]?.ok !== false,
-                                out?.results?.[0]?.error || 'Could not reforge trinket'
-                            );
-                            toastr.success(
-                                `Reforged ${item.name} to Stat ${reforgeTargetStat} (−${reforgeCost}s).`,
-                                'Aethermoor'
-                            );
-                            if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
-                            await openAethermoorShopWindow();
-                        } catch (error) {
-                            reforgeBtn.disabled = false;
-                            toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
-                        }
-                    }
-                });
-
-                reforgeBox.appendChild(el('div', { className: 'aethermoor-inventory-item' },
-                    el('div', { className: 'aethermoor-inventory-item-main' },
-                        el('div', {
-                            className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`,
-                            text: `${item.name} · Stat ${currentStat} (${entry.location === 'worn' ? 'Worn' : 'Bag'})`
-                        }),
-                        el('div', {
-                            className: 'aethermoor-vendor-detail',
-                            text: `${ownerLabel} · ★ ${item.trinket.name} — ${item.trinket.summary}`
-                        })
-                    ),
-                    el('div', { className: 'aethermoor-inventory-item-actions' }, reforgeBtn)
-                ));
-            }
-
-            ledger.insertAdjacentElement('beforebegin', reforgeBox);
         }
 
         refresh();
@@ -4744,14 +4638,13 @@ function gearItemSummary(item) {
                 id: 'finesse',
                 title: 'Finesse',
                 value: stats.luk,
-                summary: 'Improves Tansy’s Keystone powers, exploitation of weaknesses and escape chances.',
+                summary: 'Improves Tansy’s Keystone powers and the crew’s escape chances.',
                 sources: [
                     ['Innate', Math.floor(level / 2)],
                     ['Equipment', gearLuk],
                     ['Achievements', ach.luk]
                 ],
                 effects: [
-                    `Visor: successful disruption grants +${stats.luk} damage on the next connecting strike.`,
                     `Keystone effectiveness: +${((finesseMultiplier - 1) * 100).toFixed(1)}%.`,
                     `Escape chance: ${fleeChance}%.`,
                     ...(tansyKeystone?.trinket.id === 'keen_edge'
@@ -5220,7 +5113,7 @@ function gearItemSummary(item) {
         const perks = [];
         if (discount.herbalistPct > 0) perks.push(`−${discount.herbalistPct}% Herbalist`);
         if (discount.innFlatOff > 0) perks.push(`−${discount.innFlatOff}s Inn (3s+)`);
-        if (discount.smithPct > 0) perks.push(`−${discount.smithPct}% Blacksmith & Reforge`);
+        if (discount.smithPct > 0) perks.push(`−${discount.smithPct}% Blacksmith`);
 
         host.appendChild(
             makeAethermoorSection(
@@ -7973,8 +7866,10 @@ function gearItemSummary(item) {
         const vitalsBonus = tansyAction === 'vitals'
             ? Math.min(targetDef, Math.floor((activeWeasels + shadows.slots) / 2))
             : 0;
-        const exposed = Number(encounter?.exposed || 0);
+        // Legacy Exposed bonuses no longer contribute damage.
+        const exposed = 0;
         const menderTurnDrain = !tansyDown && shadows.menderDrain > 0
+
             ? shadows.menderDrain * 3
             : 0;
 
@@ -8098,11 +7993,11 @@ function gearItemSummary(item) {
             },
             tansy: {
                 visor:
-                    'Bypasses Brute Guard. Guaranteed to disrupt the selected ' +
-                    'specialist action or Elite/Boss passive stack on its first ' +
-                    'un-interrupted response of the turn, and disrupts on enemy ' +
-                    'rolls 2–4 on remaining exchanges. Does not cancel telegraphs. ' +
-                    `Each successful disruption grants Exposed (+${stats.luk} damage on the next connecting strike).`,
+                    'Bypasses Brute Guard, allowing the crew to strike a protected ' +
+                    'opponent directly. Guarantees disruption of the selected ' +
+                    'specialist action or Elite/Boss passive application on its ' +
+                    'first eligible response, then disrupts on enemy rolls 2–4. ' +
+                    'Does not cancel telegraphs.',
                 vitals:
                     'Doubles loose-weasel and Shadow-Skirmisher attack contributions. ' +
                     'On rolls 2–6, ' +
@@ -8585,9 +8480,7 @@ function gearItemSummary(item) {
             text: [
                 `Crew ATK ${attack}`,
                 `Level ${crew.level}`,
-                ...active,
-                state.encounter?.exposed > 0 && state.encounter.status === 'active'
-                    ? `Exposed +${state.encounter.exposed}` : null
+                ...active
             ].filter(Boolean).join(' · ')
         }));
 
@@ -9078,7 +8971,7 @@ function gearItemSummary(item) {
             }
             if (q === 'ice_patch') notes.push('Opening enemy response interrupted. Guard and Cover disabled.');
             if (q === 'bodyguard') notes.push('Protects Tansy and blocks Cleave splash.');
-            if (t === 'visor') notes.push('Bypasses Guard. Eligible disruptions grant Exposed.');
+            if (t === 'visor') notes.push('Bypasses Guard and disrupts eligible responses.');
 
             comboForecast.textContent = [
                 formatCombatComboPreview(state, q, t, combatSelections.target),

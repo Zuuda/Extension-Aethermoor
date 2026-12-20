@@ -193,7 +193,31 @@ import { createAethermoorUi } from './ui.js';
  *    - Instances = action, delving, combat, and treasure (never empty lore/scenic
  *      alcoves; dead ends always hold threats or chests; quiet rooms exist only
  *      as multi-exit navigation junctions).
+ * 9. Intentional combat and progression decisions:
+ *    - Stun interrupts the first exchange response, but disables
+ *      that Brute's Guard and Cover for the ENTIRE turn. This is
+ *      deliberate counterplay against protected Skirmishers after
+ *      Ice Patch has been spent. The DEF reduction also lasts all turn.
+ *    - Bodyguard currently forfeits Q'tik's personal attack. She may
+ *      still retaliate through Thorns Ward. A future replacement of Bodyguard for Taunt redesign
+ *      mat yet be considered to drop the personal attack forfeitting.
+ *    - Crew ATK is intentionally combined and enemy DEF is applied
+ *      once per direct strike. Ice Melee currently scales from shared
+ *      ATK while Tansy stands. Revisit only during a damage design pass.
+ *    - A failed escape permits enemy retaliation, including a lethal
+ *      Thorns Ward counterattack. Such a victory earns normal rewards.
+ *    - New Elites never spawn below crew level. New regional Bosses
+ *      remain at least one level above the crew. Neither floor applies
+ *      retroactively to an already discovered encounter blueprint:
+ *      leaving to improve gear or level before retrying is intentional.
+ *    - Only instance Elites are eligible for bonus Keystone drops.
+ *      Outdoor Elites still grant their ordinary guaranteed gear.
+ *    - Skill Tomes are premium Aether-Net merchandise because learned
+ *      skills persist while ordinary equipment is eventually replaced.
+ *    - Regional progression is forward-only by design. Historical
+ *      world records preserve continuity, not a promise of return travel.
  */
+
  
 function nextCandidateProfiles(zoneRecord) {
     const profile = zoneRecord?.geography?.profile || 'valley';
@@ -5520,9 +5544,10 @@ function resolveTurn({ state, actions, rolls }) {
             ? Math.min(targetDefense, Math.floor((c.weasels.active + raised.slots) / 2))
             : 0;
 
-        // A miss does not consume Exposed.
-        const exposedBonus = fleeing || p === 1 ? 0 : encounter.exposed;
-        if (!fleeing && p !== 1) encounter.exposed = 0;
+        // Only an actual connecting strike consumes Exposed.
+        const canStrike = !fleeing && !(bodyguardActive && tansyDownAtStart);
+        const exposedBonus = canStrike && p !== 1 ? encounter.exposed : 0;
+        if (canStrike && p !== 1) encounter.exposed = 0;
 
         let damage = 0;
         let hits = [];
@@ -5660,12 +5685,16 @@ function resolveTurn({ state, actions, rolls }) {
                 'Overrun applied damage exceeds its locked attack budget'
             );
 
-        } else if (!fleeing) {
+        } else if (!fleeing && !(bodyguardActive && tansyDownAtStart)) {
             const baseHit = Math.max(1, effectiveAttack - targetDefense + p + vitalsBonus);
             const physicalDamage = p === 1 ? 1 : baseHit;
             damage = physicalDamage + fireDamage + exposedBonus;
             assert(Number.isFinite(damage), 'Player damage is not finite');
             hits = dealDamage(s, target, damage, kills);
+        } else if (!fleeing && bodyguardActive && tansyDownAtStart) {
+            // No attacker remains. Neither the die nor minimum damage
+            // may create a strike. Reactive Keystones remain available.
+            effects.push('Bodyguard held position without attacking');
         }
 
         for (const hit of hits) {
@@ -6231,8 +6260,11 @@ function resolveTurn({ state, actions, rolls }) {
         ),
         attacks: logs.map(log => ({
             exchange: log.exchange,
-            target: fleeing ? null : log.target,
+            target: fleeing || (actions.qtik === 'bodyguard' && tansyDownAtStart)
+                ? null
+                : log.target,
             area: actions.tansy === 'overrun'
+
         }))
     };
 

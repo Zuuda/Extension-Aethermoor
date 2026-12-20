@@ -19316,9 +19316,16 @@ function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
 
     if (!hasWorkEvent) {
         built.push({
-            title: 'NO QUESTS THIS REPLY',
+            title: 'NO UNSOLICITED WORK',
             body:
-                'No NPC or player has a quest, contract, or paid job to offer in this reply. If asked about work, deflect naturally in character. Do not invent, hint at, or foreshadow any job, bounty, or reward.'
+                'Do not invent a job, bounty, contract, employer or reward. ' +
+                'NPCs and Immortals have their own ordinary concerns; they ' +
+                'do not furnish adventures merely because the crew asks ' +
+                'about work or appears available. Existing accepted quests ' +
+                'and engine-issued rumors remain valid. If the optional GM ' +
+                'proposal tool is explicitly available, it may privately ' +
+                'register a concrete undertaking the crew has independently ' +
+                'chosen to pursue. Never manufacture a premise to justify a proposal.'
         });
     }
 
@@ -19379,7 +19386,7 @@ function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
             const isCombatAch = Boolean(entry.encounterId);
             const canAttachToPrev =
                 prev &&
-                prev.title !== 'NO QUESTS THIS REPLY' &&
+                prev.title !== 'NO UNSOLICITED WORK' &&
                 (!isCombatAch || prev.isCombat === true);
             if (canAttachToPrev) {
                 prev.body = `${prev.body}\n\n${achBody}`;

@@ -6828,8 +6828,8 @@ function gearItemSummary(item) {
                 const investigateButton = makeAethermoorAction(
                     `Pause & Investigate · ${state.trailSign.sign}`,
                     'trail-sign',
-                    () => copyAethermoorCommand(
-                        investigateSignCommand(state.trailSign.id)
+                    () => investigateTrailSignNow(
+                        host, state, investigateButton
                     )
                 );
                 investigateButton.title = `Investigate: ${state.trailSign.sign}`;

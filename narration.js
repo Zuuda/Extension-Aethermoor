@@ -1885,9 +1885,17 @@ export function questDiscoveryReminderPacket(quest) {
  * distinction between discovery, delivery, escort and linked combat.
  * Narrated success alone does not update the saved quest journal.
  */
-export function questJournalContextPacket(quests = []) {
+export function questJournalContextPacket(quests = [], state = null) {
     const open = (Array.isArray(quests) ? quests : [])
         .filter(quest => quest?.status === 'in_progress');
+
+    const freelyPresentAt = locationId => Boolean(
+        locationId &&
+        state?.currentLocationId === locationId &&
+        !state.currentJourney &&
+        !state.activeInstanceId &&
+        !['active', 'spotted'].includes(state.encounter?.status)
+    );
 
     if (open.length === 0) return null;
 
@@ -1921,11 +1929,16 @@ export function questJournalContextPacket(quests = []) {
                     `  Recipient: ${quest.turnIn?.recipient || 'the established recipient'}.`
                 );
 
-                if (quest.deliveryReady === true) {
+                if (
+                    quest.deliveryReady === true &&
+                    freelyPresentAt(quest.turnIn?.locationId) &&
+                    cargo?.state === 'acquired'
+                ) {
                     lines.push(
-                        '  At the issuing settlement, ONLY upon actual handover to the recipient, report:',
+                        '  The crew is at the issuing settlement with the cargo. Only upon actual handover to the recipient, report:',
                         `  <AETHERMOOR:DELIVERED quest_id=${quest.id}>`
                     );
+
                 } else {
                     lines.push(
                         '  Return to the issuing settlement through engine movement before delivering the cargo. Recovery alone is not completion.'
@@ -1964,9 +1977,19 @@ export function questJournalContextPacket(quests = []) {
         );
 
         if (discovery && discovery.state !== 'acquired') {
+            if (!freelyPresentAt(discovery.locationId)) {
+                lines.push(
+                    state?.currentLocationId === discovery.locationId
+                        ? '  The objective is nearby, but the current activity must be resolved before attempting it.'
+                        : '  The objective is elsewhere. Reach its marked destination through engine movement before attempting it.',
+                    '  Do not report this discovery from the current scene.'
+                );
+                continue;
+            }
+
             lines.push(
-                '  The crew must reach the assigned quest destination through engine movement.',
-                '  At that destination, when the crew actually accomplishes this objective, you MUST report:',
+                '  The crew is already at the objective location. No further overland travel is required.',
+                '  Only when the crew actually accomplishes this objective, report:',
                 `  <AETHERMOOR:FOUND quest_item=${discovery.id}>`
             );
 

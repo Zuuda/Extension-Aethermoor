@@ -20628,7 +20628,7 @@ globalThis.aethermoorMechanicsInterceptor =
 
         if (queuedInn) {
             try {
-                const output = await runStoredMechanic({
+                const output = await runGenerationMechanic({
                     cases: [{
                         name: 'commit_inn_services',
                         kind: 'inn',
@@ -20814,7 +20814,7 @@ globalThis.aethermoorMechanicsInterceptor =
             if (movement && canProceedToOverland) {
                 movedThisTurn = true;
                 try {
-                    const output = await runStoredMechanic({
+                    const output = await runGenerationMechanic({
                         cases: [{
                             name: 'resolve_movement_command',
                             kind: 'travel',
@@ -20879,7 +20879,7 @@ globalThis.aethermoorMechanicsInterceptor =
             !['active', 'spotted'].includes(msqCheckState.encounter?.status)
         ) {
             try {
-                const msqOut = await runStoredMechanic({
+                const msqOut = await runGenerationMechanic({
                     cases: [{
                         name: 'check_zone_msq_progression',
                         kind: 'msq',
@@ -20957,7 +20957,7 @@ globalThis.aethermoorMechanicsInterceptor =
                     worldHash(userText).toString(36);
 
                 try {
-                    await runStoredMechanic({
+                    await runGenerationMechanic({
                         cases: [{
                             name: 'prepare_local_opportunity',
                             kind: 'social',
@@ -21698,8 +21698,6 @@ async function consumeAethermoorHandoff(injected) {
                 injected.metadata
             );
         }
-
-        injected.consumed = true;
 
         recordNarrationDebug('handoff_consumed', {
             handoffIds: injected.ids

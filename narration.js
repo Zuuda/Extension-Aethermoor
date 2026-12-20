@@ -208,7 +208,11 @@ export function contractOfferedCardHtml(quest) {
             `<div><b style="color:#ffffff;">${escapeSystemLogHtml(displayTitle)}</b> — ${escapeSystemLogHtml(displayObjective)}</div>` +
             `<div style="margin-top:4px;"><b>Payout:</b> <b style="color:#4ade80;">${quest.payout.xp} XP</b> | <b style="color:#ffd166;">${quest.payout.silver}s</b> | <b style="color:#38bdf8;">+${quest.payout.repSteps} Rep</b></div>` +
             salvageHtml,
-        buttons: ['accept', 'decline', 'close']
+        buttons: isMsq
+            ? (quest.status === 'in_progress'
+                ? ['close']
+                : ['accept', 'close'])
+            : ['accept', 'decline', 'close']
     });
 
 }
@@ -1604,7 +1608,7 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
         stagingLines: [
             quest.status === 'in_progress'
                 ? '- The player chose to introduce and accept this Main Story chapter in the UI. Weave the in-world lead naturally into the current scene first, then display this System offer card verbatim (already accepted; no second confirmation turn is needed).'
-                : '- Portray the in-world hook first, then display this System offer card verbatim. Leave accepting or declining to the crew.'
+                : '- Portray the in-world hook first, then display this System offer card verbatim. The crew may accept this chapter or leave it in the journal for later.'
         ]
     }).join('\n');
 }
@@ -2227,8 +2231,9 @@ export function questActionNarrationPacket(result, questAction) {
             `The crew failed the active quest: ${quest.title}.`,
             'No quest rewards, salvage, or reputation were granted.',
             quest.isMsq === true
-                ? 'This Main Story chapter failed forward—the regional story ' +
-                  'continues with the worse fallout from this setback.'
+                ? (quest.msq?.isClimax || quest.msq?.phase === 'finale'
+                    ? 'The regional Main Story has ended in failure. The crisis remains unresolved or worsens. Do not offer another chapter or narrate a Boss victory.'
+                    : 'The Main Story continues with adverse consequences from this setback. Preserve the failure in regional continuity.')
                 : 'The quest is closed as failed. The crew is free to pursue other plans.'
         ].join('\n');
     }

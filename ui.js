@@ -51,7 +51,8 @@ import {
     TRADE_MARKET_LABELS,
     COMBAT_AFFLICTIONS,
     COMBAT_DAMAGE_NAMES,
-    COMBAT_VITALITY_NAMES
+    COMBAT_VITALITY_NAMES,
+    combatTacticalReport
 } from './narration.js';
 
 /*
@@ -931,9 +932,54 @@ export function createAethermoorUi(api) {
 .am-battle-summary > summary { color:#ffd166; font-weight:700; }
 .am-battle-exchange { padding:6px 0 4px; border-top:1px solid #202a35; margin-top:6px; }
 .am-battle-exchange > summary { cursor:pointer; color:#9caab8; font:11px/1.5 Consolas,monospace; }
-.am-battle-event { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font:11px/1.5 Consolas,monospace; overflow-wrap:anywhere; }
-.am-battle-event > span:first-child { min-width:0; }
-.am-battle-event > span:last-child { text-align:right; }
+.am-battle-event {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) minmax(0, 1.35fr);
+    align-items:baseline;
+    gap:12px;
+    padding:3px 0;
+    font:11px/1.5 Consolas,monospace;
+    overflow-wrap:anywhere;
+}
+.am-battle-event > span:first-child {
+    min-width:0;
+    color:#bdc9d7;
+}
+.am-battle-event > span:last-child {
+    min-width:0;
+    text-align:right;
+    font-variant-numeric:tabular-nums;
+}
+.am-battle-breakdown {
+    margin:7px 0;
+    padding:5px 0;
+    border-top:1px solid #2b3542;
+}
+.am-battle-breakdown-title {
+    color:#93b9e7;
+    font:700 10px/1.5 Consolas,monospace;
+    margin-bottom:3px;
+}
+.am-battle-net {
+    padding:6px 8px;
+    margin:5px 0;
+    background:#191f29;
+    border-left:2px solid #38bdf8;
+    color:#d0d7de;
+    font:11px/1.5 Consolas,monospace;
+    font-variant-numeric:tabular-nums;
+}
+@container battle (max-width:360px) {
+    .am-battle-event {
+        grid-template-columns:minmax(0,1fr);
+        gap:0;
+        padding:5px 0;
+    }
+    .am-battle-event > span:last-child {
+        text-align:left;
+        padding-left:8px;
+    }
+}
 .am-battle-outcome { color:#9caab8; font:11px/1.5 Consolas,monospace; margin:4px 0; }
 .am-battle-actions { display:grid; gap:4px; }
 .aethermoor-combat-window-body fieldset { border:1px solid #2b3542; padding:7px; }
@@ -8062,11 +8108,14 @@ function gearItemSummary(item) {
             },
             tansy: {
                 visor:
-                    'Bypasses Brute Guard, allowing the crew to strike a protected ' +
-                    'opponent directly. Guarantees disruption of the selected ' +
-                    'specialist action or Elite/Boss passive application on its ' +
-                    'first eligible response, then disrupts on enemy rolls 2–4. ' +
-                    'Does not cancel telegraphs.',
+                    'Tansy identifies openings and coordinates the entire crew’s assault. ' +
+                    'Bypasses Brute Guard for both Q’tik and Tansy, including ' +
+                    'Ice Melee and Stun, throughout the turn. ' +
+                    'Guarantees disruption of the selected specialist action ' +
+                    'or Elite/Boss passive application on its first eligible ' +
+                    'response, then disrupts on enemy rolls 2–4. ' +
+                    'Does not cancel telegraphs or increase attack damage.',
+
                 vitals:
                     'Doubles loose-weasel and Shadow-Skirmisher attack contributions. ' +
                     'On rolls 2–6, ' +
@@ -8697,7 +8746,47 @@ function gearItemSummary(item) {
         }, el('summary', {
             text: `BATTLE SUMMARY · ${turns.length} turns · ${sum(damage)} damage`
         }));
+        const reports = new Map(turns.map(turn => [
+            turn, combatTacticalReport(turn, names)
+        ]));
+
         summary.appendChild(battleEvent('Total damage dealt', String(sum(damage)), colors.damage));
+
+        // Historical turns lack tactical records. Never pretend their
+        // missing healing data means the enemies recovered zero HP.
+        const allReports = [...reports.values()];
+        if (allReports.every(Boolean)) {
+            const enemyHealing = allReports.reduce(
+                (total, report) => total + report.enemyHealing, 0
+            );
+            const netLoss = allReports.reduce(
+                (total, report) => total + report.netLoss, 0
+            );
+
+            if (enemyHealing > 0) {
+                summary.appendChild(battleEvent(
+                    'Enemy healing', `+${enemyHealing} HP`, colors.healing
+                ));
+            }
+
+            summary.appendChild(battleEvent(
+                'Net enemy HP lost', String(netLoss), colors.control
+            ));
+
+            const interruptedPower = turns.flatMap(
+                turn => turn.tacticalEvents || []
+            ).reduce((total, event) =>
+                total + Number(event.shotPower || 0), 0
+            );
+
+            if (interruptedPower > 0) {
+                summary.appendChild(battleEvent(
+                    'Visor · Interrupted shot power',
+                    String(interruptedPower), colors.shadow
+                ));
+            }
+        }
+
         for (const [source, label] of Object.entries(COMBAT_DAMAGE_NAMES)) {
             const amount = sum(damage.filter(e => e.source === source));
             if (!amount) continue;
@@ -8751,21 +8840,74 @@ function gearItemSummary(item) {
                     `${hits.filter(e => e.defeated).length} defeated`
                 ].join(' · ')
             }));
-            if (recipients?.stun) {
+            const tactical = reports.get(turn);
+
+            const appendBreakdown = (title, rows) => {
+                if (!rows?.length) return;
+
+                const block = el('div', {
+                    className: 'am-battle-breakdown'
+                }, el('div', {
+                    className: 'am-battle-breakdown-title',
+                    text: title
+                }));
+
+                for (const entry of rows) {
+                    block.appendChild(battleEvent(
+                        entry.label,
+                        entry.value,
+                        colors[entry.tone] || colors.muted
+                    ));
+                }
+                section.appendChild(block);
+            };
+
+            if (tactical) {
+                if (tactical.enemyHealing > 0) {
+                    section.appendChild(el('div', {
+                        className: 'am-battle-net',
+                        text: `${tactical.damage} dealt · ` +
+                            `${tactical.enemyHealing} enemy HP restored · ` +
+                            (tactical.netLoss >= 0
+                                ? `${tactical.netLoss} net enemy HP lost`
+                                : `${-tactical.netLoss} net enemy HP gained`)
+                    }));
+                }
+
+                appendBreakdown('TACTICAL EFFECTS', tactical.summary);
+                appendBreakdown('HEALTH CHANGES', tactical.health);
+            } else if (recipients?.stun) {
                 section.appendChild(battleEvent('Stun',
                     recipients.interceptedStun
-                        ? `${name(recipients.stun)} intercepted for ${name(recipients.intended)}`
+                        ? `${name(recipients.stun)} intercepted Stun for ${name(recipients.intended)}`
                         : name(recipients.stun), colors.control));
             }
+
             for (const note of turn.controlNotes || []) {
                 section.appendChild(battleEvent('Control', note, colors.control));
             }
+
             const exchanges = [0, ...Array.from({ length: turn.exchangesResolved || 0 }, (_, i) => i + 1), 'end'];
             for (const ex of exchanges) {
                 const rows = [];
                 const detail = turn.exchangeDetails?.find(e => e.exchange === ex);
                 const target = recipients?.attacks?.find(e => e.exchange === ex)?.target;
                 if (target) rows.push(battleEvent('Attack focus', name(target), colors.control));
+
+                const tacticalDetails = tactical?.details.filter(
+                    entry => entry.exchange === ex
+                ) || [];
+
+                for (const entry of tacticalDetails.filter(
+                    entry => entry.tone !== 'healing' &&
+                        !entry.value.includes(' incoming')
+                )) {
+                    rows.push(battleEvent(
+                        entry.label, entry.value,
+                        colors[entry.tone] || colors.control
+                    ));
+                }
+
                 for (const e of hits.filter(e => e.exchange === ex)) {
                     const source = COMBAT_DAMAGE_NAMES[e.source] || 'Attack';
                     const label = `${source}${e.spillover ? ' · spillover' : ''} → ${name(e.target)}`;
@@ -8779,10 +8921,25 @@ function gearItemSummary(item) {
                     }
                     rows.push(row);
                 }
+                for (const entry of tacticalDetails.filter(
+                    entry => entry.tone === 'healing' ||
+                        entry.value.includes(' incoming')
+                )) {
+                    const row = battleEvent(
+                        entry.label, entry.value,
+                        colors[entry.tone] || colors.muted
+                    );
+                    if (entry.value.includes(' incoming')) {
+                        row.title = 'Incoming attack pressure before Wards, lethal saves and remaining HP limits. Actual HP lost is recorded separately.';
+                    }
+                    rows.push(row);
+                }
+
                 for (const e of guards.filter(e => e.exchange === ex)) {
                     rows.push(battleEvent(`Bodyguard · ${name(e.attacker)}`,
                         `${e.redirected} redirected · ${e.remaining} through`, colors.control));
                 }
+
                 for (const e of changes.filter(e => e.exchange === ex)) {
                     const source = COMBAT_VITALITY_NAMES[e.source] || e.source;
                     const prevented = e.kind === 'prevention';
@@ -8811,13 +8968,26 @@ function gearItemSummary(item) {
                     rows.push(row);
                 }
                 for (const note of detail?.notes || []) {
-                    rows.push(battleEvent('Effect', note, colors.control));
+                    // Structured entries already explain these effects.
+                    // Retain the old text for historical combat records.
+                    if (tactical && (
+                        /intercepted with Guard|halved AoE|Visor disrupted|Aether-Drain restored| healed |Ice Patch knocked down/.test(note)
+                    )) continue;
+
+                    rows.push(battleEvent(
+                        note === 'Enemy response missed' ? 'Miss' : 'Effect',
+                        note,
+                        note === 'Enemy response missed'
+                            ? colors.muted
+                            : colors.control
+                    ));
                 }
+
                 if (!rows.length && !detail) continue;
                 const rolls = detail ? ` · P:${detail.playerRoll ?? '–'} E:${detail.enemyRoll ?? '–'}` : '';
                 section.appendChild(el('details', {
                     className: 'am-battle-exchange',
-                    open: turn === turns.at(-1)
+                    open: false
                 }, el('summary', {
                     text: ex === 0 ? 'Preparation' : ex === 'end' ? 'End of turn' : `Exchange ${ex}${rolls}`
                 }), ...rows));
@@ -9040,7 +9210,10 @@ function gearItemSummary(item) {
             }
             if (q === 'ice_patch') notes.push('Opening enemy response interrupted. Guard and Cover disabled.');
             if (q === 'bodyguard') notes.push('Protects Tansy and blocks Cleave splash.');
-            if (t === 'visor') notes.push('Bypasses Guard and disrupts eligible responses.');
+            if (t === 'visor') {
+                notes.push('Visor: Both companions bypass Guard. Disrupts eligible responses.');
+            }
+
 
             comboForecast.textContent = [
                 formatCombatComboPreview(state, q, t, combatSelections.target),

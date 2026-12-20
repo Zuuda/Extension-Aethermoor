@@ -20509,8 +20509,17 @@ globalThis.aethermoorMechanicsInterceptor =
 
         let movedThisTurn = false;
         let deferredCompletionNotice = null;
-        const activeChatMetadata = getContext().chatMetadata;
+        const generationOwner = captureAethermoorOwner();
+        if (!generationOwner.metadata || generationOwner.worldSeed === null) return;
+
+        const activeChatMetadata = generationOwner.metadata;
         const isSwipeOrRegen = type === 'swipe' || type === 'regenerate';
+
+        // A generation belongs to its originating campaign throughout
+        // every asynchronous operation, including queued movement.
+        const runGenerationMechanic = args =>
+            runStoredMechanic(args, generationOwner);
+
         const lastUserIndex = findLastUserMessage(chat);
         const lastUserText =
             typeof chat[lastUserIndex]?.mes === 'string'
@@ -20542,7 +20551,7 @@ globalThis.aethermoorMechanicsInterceptor =
 
             if (orphanedIds.length > 0) {
                 try {
-                    await runStoredMechanic({
+                    await runGenerationMechanic({
                         cases: [{
                             name: 'prune_orphaned_quest_completions',
                             kind: 'prune_pending_completions',
@@ -20584,7 +20593,7 @@ globalThis.aethermoorMechanicsInterceptor =
                                 deferNotifications: true
                             };
 
-                        const output = await runStoredMechanic({
+                        const output = await runGenerationMechanic({
                             cases: [flushCase]
                         });
 
@@ -20714,7 +20723,7 @@ globalThis.aethermoorMechanicsInterceptor =
         if (signInvestigation) {
             movedThisTurn = true;
             try {
-                const output = await runStoredMechanic({
+                const output = await runGenerationMechanic({
                     cases: [{
                         name: 'resolve_trail_sign_investigation',
                         kind: 'investigate_sign',
@@ -20743,7 +20752,7 @@ globalThis.aethermoorMechanicsInterceptor =
             if (preEnterMovement) {
                 movedThisTurn = true;
                 try {
-                    const output = await runStoredMechanic({
+                    const output = await runGenerationMechanic({
                         cases: [{
                             name: 'resolve_instance_enter_command',
                             kind: 'instance',
@@ -20773,7 +20782,7 @@ globalThis.aethermoorMechanicsInterceptor =
             if (localMovement && canProceedToLocal) {
                 movedThisTurn = true;
                 try {
-                    const output = await runStoredMechanic({
+                    const output = await runGenerationMechanic({
                         cases: [{
                             name: 'resolve_instance_command',
                             kind: 'instance',
@@ -20839,8 +20848,9 @@ globalThis.aethermoorMechanicsInterceptor =
          * The roll is made only in a free settlement scene.
          */
         const turnPosition = turnPositionForChat(chat, lastUserIndex);
+        if (!aethermoorOwnerIsCurrent(generationOwner)) return;
         const preCheckStored =
-            getContext().chatMetadata?.[AETHERMOOR_METADATA_KEY];
+            activeChatMetadata[AETHERMOOR_METADATA_KEY];
         const isSwipeOfLastTurn =
             isSwipeOrRegen ||
             lastTurnSnapshotMatches(
@@ -20889,9 +20899,10 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
-        const currentMetadata = getContext().chatMetadata;
+        if (!aethermoorOwnerIsCurrent(generationOwner)) return;
+        const currentMetadata = activeChatMetadata;
         const currentState =
-            currentMetadata?.[AETHERMOOR_METADATA_KEY]?.state;
+            currentMetadata[AETHERMOOR_METADATA_KEY]?.state;
         const currentSettlement = currentState &&
             Object.values(
                 currentState.world?.settlements || {}
@@ -20963,6 +20974,8 @@ globalThis.aethermoorMechanicsInterceptor =
                 }
             }
         }
+        if (!aethermoorOwnerIsCurrent(generationOwner)) return;
+
         const pending = getPendingAethermoorHandoffs(
             turnPosition,
             lastUserIndex,
@@ -21489,6 +21502,7 @@ globalThis.aethermoorMechanicsInterceptor =
             chat,
             message,
             metadata,
+            owner: generationOwner,
             turnPosition,
             userIndex: lastUserIndex,
             userHash: lastUserHash,
@@ -21527,19 +21541,18 @@ async function consumeAethermoorHandoff(injected) {
     injected.consumePromise = queueAethermoor(async () => {
         if (injected.consumed) return;
 
-        assert(
-            getContext().chatMetadata === injected.metadata,
-            'Chat changed before handoff consumption. Saved entries were preserved.'
-        );
+        if (!aethermoorOwnerIsCurrent(injected.owner)) return;
 
-        const stored =
-            injected.metadata?.[AETHERMOOR_METADATA_KEY];
+        const context = getContext();
+        const previous =
+            injected.metadata[AETHERMOOR_METADATA_KEY];
 
-        if (!stored) {
-            injected.consumed = true;
-            return;
-        }
+        if (!previous?.state) return;
 
+        // Consumption changes queue entries, briefing markers and
+        // potentially published social opportunities. Prepare all of
+        // them on a detached wrapper so a failed save loses nothing.
+        const stored = clone(previous);
         const consumedIds = new Set(injected.ids);
         const queue = migrateAethermoorHandoffs(stored);
 
@@ -21643,9 +21656,23 @@ async function consumeAethermoorHandoff(injected) {
             }
         }
 
-        if (getContext().chatMetadata === injected.metadata) {
-            await getContext().saveMetadata();
+        if (!aethermoorOwnerIsCurrent(injected.owner)) return;
+
+        injected.metadata[AETHERMOOR_METADATA_KEY] = stored;
+
+        try {
+            await context.saveMetadata();
+        } catch (error) {
+            if (injected.metadata[AETHERMOOR_METADATA_KEY] === stored) {
+                injected.metadata[AETHERMOOR_METADATA_KEY] = previous;
+            }
+            throw error;
         }
+
+        // A successful save is authoritative even if a subsequent
+        // notification fails or the player changes chats.
+        injected.consumed = true;
+        if (!aethermoorOwnerIsCurrent(injected.owner)) return;
 
         if (publishedWorkBefore && stored.state) {
             aethermoorUi.scheduleAethermoorContractNotifications(
@@ -21787,9 +21814,21 @@ function registerAethermoorGenerationCleanup() {
                 void processAethermoorAssistantEvents(data);
             }
             const injected = aethermoorInjectedHandoff;
-            if (!injected) {
+            if (!injected || !aethermoorOwnerIsCurrent(injected.owner)) {
                 return;
             }
+
+            // Rendering an older assistant message is not evidence
+            // that our current generation produced a reply.
+            const observedMeta = observed
+                ? assistantReplyMetaForMessage(observed)
+                : null;
+
+            if (
+                !observedMeta ||
+                (Number.isInteger(injected.turnPosition) &&
+                    observedMeta.replySlot !== injected.turnPosition + 1)
+            ) return;
 
             injected.replyReceived = true;
             console.log(

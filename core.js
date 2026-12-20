@@ -585,11 +585,11 @@ export function shadowSummaryText(type, tier) {
         return `Drains ${1 + tier} HP/exch to lowest-HP% ally · 1 cleanse/turn (3 slots)`;
     }
     if (type === 'hexer') {
-        return `+${tier} ATK · −${2 * tier} Target DEF (3 slots)`;
+        return `−${2 * tier} Target DEF · No direct ATK (3 slots)`;
     }
     if (type === 'warder') {
         const bleedRed = Math.floor((tier + 1) / 2);
-        return `+${tier} ATK · −${bleedRed} Frontline Bleed · 1/fight lethal save (3 slots)`;
+        return `−${bleedRed} Frontline Bleed · 1/fight lethal save (3 slots)`;
     }
     return '';
 }
@@ -692,10 +692,12 @@ export function shadowMechanics(crew) {
         } else if (shadow.type === 'mender') {
             result.menderDrain += 1 + tier;
         } else if (shadow.type === 'hexer') {
-            result.attack += tier;
+            // Utility Shadow: sacrifices direct summon damage
+            // in exchange for weakening enemy defenses.
             result.hexStrip += 2 * tier;
         } else if (shadow.type === 'warder') {
-            result.attack += tier;
+            // Utility Shadow: sacrifices direct summon damage
+            // in exchange for bolstering crew defenses.
             result.bruteReduction += Math.floor((tier + 1) / 2);
         } else {
             throw new Error(`Unsupported active shadow type: ${shadow.type}`);

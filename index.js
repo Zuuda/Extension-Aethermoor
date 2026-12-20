@@ -17971,6 +17971,21 @@ async function runStoredMechanic(args) {
             );
         }
 
+        if (oneCase?.fromPendingFlush === true) {
+            const pending = (stored.state.pendingQuestCompletions || [])
+                .find(entry =>
+                    entry.kind === oneCase.kind &&
+                    entry.questId === oneCase.questId &&
+                    (oneCase.kind === 'quest_delivery' ||
+                        entry.questItemId === oneCase.questItemId)
+                );
+
+            assert(
+                pending && retainedQuestEventExists(context.chat, pending),
+                'The retained GM reply no longer contains this completion. Use the ordinary manual quest controls if needed.'
+            );
+        }
+
         const savedState = clone(stored.state);
         const input = batch
 
@@ -19815,10 +19830,16 @@ function extractAethermoorQuestEvents(text) {
         }
     }
 
+    // Discovery and delivery obey the same protocol boundary as
+    // other assistant events. Story prose is never a command.
+    const questProtocolText = [...text.matchAll(
+        /<plan\b[^>]*>([\s\S]*?)<\/plan>/gi
+    )].map(match => match[1]).join('\n');
+
     const foundPattern =
         /<AETHERMOOR:FOUND\s+quest_item=["']?([A-Za-z0-9._:-]+)["']?\s*\/?>/g;
 
-    for (const match of text.matchAll(foundPattern)) {
+    for (const match of questProtocolText.matchAll(foundPattern)) {
         events.push({
             event: 'found',
             questItemId: match[1]
@@ -19828,7 +19849,7 @@ function extractAethermoorQuestEvents(text) {
     const deliveredPattern =
         /<AETHERMOOR:DELIVERED\s+quest_id=["']?([A-Za-z0-9._:-]+)["']?\s*\/?>/g;
 
-    for (const match of text.matchAll(deliveredPattern)) {
+    for (const match of questProtocolText.matchAll(deliveredPattern)) {
         events.push({
             event: 'delivered',
             questId: match[1],
@@ -20203,9 +20224,31 @@ function findAssistantMessageAtSlot(chat, targetSlot) {
     return null;
 }
 
+function retainedQuestEventExists(chat, pending) {
+    if (!Array.isArray(chat) || !pending?.id) return false;
+
+    const slot = pending.replyMeta?.replySlot;
+    const source = Number.isInteger(slot)
+        ? findAssistantMessageAtSlot(chat, slot)
+        : findPreviousAssistantMessage(chat, findLastUserMessage(chat));
+
+    if (!source?.entry || source.entry.is_system === true) return false;
+
+    // Use the same visible message body that originally supplied
+    // the event. A swipe ID alone does not prove it still exists.
+    const events = extractAethermoorQuestEvents(source.entry.mes);
+
+    return events.some(event =>
+        pending.kind === 'quest_delivery'
+            ? event.event === 'delivered' &&
+                event.questId === pending.questId
+            : event.event === 'found' &&
+                event.questItemId === pending.questItemId
+    );
+}
+
 function removeAethermoorHandoffFromChat(chat, message) {
     if (!Array.isArray(chat) || !message) return;
-
     const index = chat.indexOf(message);
     if (index >= 0) {
         chat.splice(index, 1);
@@ -20361,36 +20404,17 @@ globalThis.aethermoorMechanicsInterceptor =
                 : [];
 
         if (pendingCompletions.length > 0) {
-            const prevAssistant = findPreviousAssistantMessage(chat, lastUserIndex);
-            const extractPendingIds = text => new Set(
-                (text ? extractAethermoorQuestEvents(text) : [])
-                    .filter(ev => ev.event === 'found' || ev.event === 'delivered')
-                    .map(ev =>
-                        ev.event === 'delivered'
-                            ? `delivered:${ev.questId}`
-                            : `found:${ev.questItemId}`
-                    )
-            );
-            const prevTagIds = extractPendingIds(prevAssistant?.text || '');
+            const orphanedIds = [];
+            const toFlush = [];
+            const savedChat = getContext().chat;
 
-            const isPendingItemKept = item => {
-                if (prevTagIds.has(item.id)) return true;
-
-                const meta = item.replyMeta;
-                if (meta && Number.isInteger(meta.replySlot)) {
-                    const slotMsg = findAssistantMessageAtSlot(chat, meta.replySlot);
-                    if (!slotMsg) return false;
-                    if (slotMsg.swipeId === meta.swipeId) return true;
-                    return extractPendingIds(slotMsg.text).has(item.id);
+            for (const item of pendingCompletions) {
+                if (retainedQuestEventExists(savedChat, item)) {
+                    toFlush.push(item);
+                } else {
+                    orphanedIds.push(item.id);
                 }
-
-                return false;
-            };
-
-            const orphanedIds = pendingCompletions
-                .filter(item => !isPendingItemKept(item))
-                .map(item => item.id);
-            const toFlush = pendingCompletions.filter(isPendingItemKept);
+            }
 
             if (orphanedIds.length > 0) {
                 try {

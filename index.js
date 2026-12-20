@@ -3406,9 +3406,14 @@ function evaluateAethermoorAchievements(
     }
 
     if (caseResult?.death?.fallen?.length > 0) {
+        // A successful escape can respawn a companion whose death
+        // was already counted on an earlier turn of this encounter.
         const newlyFallenCount = Array.isArray(caseResult.death.newlyFallen)
             ? caseResult.death.newlyFallen.length
-            : 1;
+            : caseResult.flee?.success === true
+                ? 0
+                : 1;
+
         if (newlyFallenCount > 0) {
             stats.deaths += newlyFallenCount;
         }

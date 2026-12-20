@@ -59,6 +59,7 @@ import {
     detectPostCombatShadowImprints,
     shadowMechanics,
     achievementBonuses,
+    landmarkProgress,
     formatAchievementBonus,
     derived,
     live,
@@ -1736,15 +1737,30 @@ function buildRegionalTopography({
  * Preserve event schema version 2 for dungeon, quest, rumor and travel
  * compatibility. Layout revision tracks presentation independently.
  */
+/*
+ * Former Trail Sign locations now contain ordinary discoveries.
+ * Preserve the historical outcome distribution without introducing
+ * a second interaction or advancing campaign RNG during map creation.
+ * The GM supplies environmental foreshadowing after the actual
+ * discovery is known, never as a separate mechanical event.
+ */
+function incidentalDiscoveryFromRoll(value) {
+    int(value, 'incidental discovery roll', 1);
+    assert(value <= 10, 'Incidental discovery roll must be 1-10');
+
+    if (value <= 3) return 'passing_vignette';
+    if (value <= 6) return 'wild_encounter';
+    if (value <= 8) return 'hidden_cache';
+    if (value === 9) return 'social_opportunity';
+    return 'point_of_interest';
+}
+
 function ensureRegionalMap(state, zone = state.zone) {
     const zoneRecord = state.world?.zones?.[zone];
     if (!zoneRecord) return false;
-
     ensureOnwardOptions(state, zone);
-
     const settlement = savedPrimarySettlement(state, zone);
     const existingMap = zoneRecord.regionMap;
-
     if (existingMap?.nodes && Object.keys(existingMap.nodes).length > 0) {
         return false;
     }
@@ -1854,11 +1870,20 @@ function ensureRegionalMap(state, zone = state.zone) {
         for (let i = 0; i < count; i++) deck.push(tag);
     };
 
-    pushCount('wild_encounter',     3 + deckRoll('wild', 2));
-    pushCount('quest_hook',         1 + deckRoll('quest', 2));
-    pushCount('hidden_cache',       2 + deckRoll('cache', 2));
-    pushCount('point_of_interest',  2 + deckRoll('poi', 2));
-    pushCount('environmental_sign', 2 + deckRoll('sign', 2));
+    pushCount('wild_encounter',    3 + deckRoll('wild', 2));
+    pushCount('quest_hook',        1 + deckRoll('quest', 2));
+    pushCount('hidden_cache',      2 + deckRoll('cache', 2));
+    pushCount('point_of_interest', 2 + deckRoll('poi', 2));
+
+    // Preserve the former 2-3 location investigation budget.
+    const incidentalCount = 2 + deckRoll('sign', 2);
+
+    for (let index = 0; index < incidentalCount; index++) {
+        deck.push(incidentalDiscoveryFromRoll(
+            1 + deckRoll(`incidental:${index}`, 10)
+        ));
+    }
+
     pushCount('social_opportunity', 2 + deckRoll('social', 2));
 
     /*
@@ -3784,10 +3809,8 @@ function evaluateAethermoorAchievements(
         stats.caches = recordedCaches;
     }
 
-    stats.trailSigns = Math.max(
-        Number(stats.trailSigns || 0),
-        Object.keys(afterState.trailSignSteps || {}).length
-    );
+    // Historical investigation credit is included by landmarkProgress().
+    stats.landmarks = landmarkProgress(afterState);
 
     if (oneCase?.kind === 'instance' && caseResult?.created) {
         if (oneCase.action === 'open_chest') stats.chests += 1;
@@ -4013,9 +4036,9 @@ function evaluateAethermoorAchievements(
         cartographer_1: completedRegionMaps >= 1,
         cartographer_3: completedRegionMaps >= 3,
         cartographer_5: completedRegionMaps >= 5,
-        trail_sign_1: stats.trailSigns >= 1,
-        trail_sign_10: stats.trailSigns >= 10,
-        trail_sign_25: stats.trailSigns >= 25,
+        trail_sign_1: stats.landmarks >= 1,
+        trail_sign_10: stats.landmarks >= 10,
+        trail_sign_25: stats.landmarks >= 25,
         rumor_1: investigatedRumors >= 1,
         rumor_10: investigatedRumors >= 10,
         rumor_50: investigatedRumors >= 50,
@@ -9726,6 +9749,17 @@ function resolveTravelStep(test) {
                     'hidden_instance';
             }
 
+            // Historical maps may still contain unvisited sign seeds.
+            // Resolve them directly into ordinary arrival content.
+            if (event === 'environmental_sign') {
+                event = incidentalDiscoveryFromRoll(
+                    1 + worldSelectionHash(
+                        `${state.world.seed}:legacy-discovery:${targetNode.id}`
+                    ) % 10
+                );
+                targetNode.seededEvent = event;
+            }
+
             outcome.travelRoll = travelRoll;
             outcome.event = event;
 
@@ -9796,24 +9830,6 @@ function resolveTravelStep(test) {
                 outcome.questOffer = clone(offered.quest);
                 const updatedNode = state.world?.zones?.[state.zone]?.regionMap?.nodes?.[targetNode.id];
                 if (updatedNode) updatedNode.featureNote = 'Quest Lead';
-            } else if (event === 'environmental_sign') {
-                const signs = [
-                    'fresh tracks cross the route',
-                    'recent smoke or cooking smells drift from nearby',
-                    'a damaged trail marker suggests recent passage',
-                    'the local wildlife abruptly falls quiet',
-                    'a torn pack or discarded salvage lies just off the path',
-                    'carrion birds circle low over a nearby rise',
-                    'a faint Pre-Calamity conduit hums or glints off the trail',
-                    'freshly disturbed earth and loose masonry break the ground nearby',
-                    'half-erased surveyor blazes branch away from the main track'
-                ];
-                const pool = signs.filter(entry => entry !== state.lastEnvironmentalSign);
-                const chosen = (pool.length > 0 ? pool : signs)[
-                    roll(state, (pool.length > 0 ? pool : signs).length) - 1
-                ];
-                state.lastEnvironmentalSign = chosen;
-                outcome.environmentalSign = chosen;
                 state.trailSign = {
                     id: `sign-${test.stepId}`,
                     stepId: test.stepId,
@@ -10148,7 +10164,7 @@ function resolveTravelStep(test) {
         travelRoll <= 22 ? 'quiet_travel' :
         travelRoll <= 49 ? 'passing_vignette' :
         travelRoll <= 57 ? 'hidden_cache' :
-        travelRoll <= 67 ? 'environmental_sign' :
+        travelRoll <= 67 ? incidentalDiscoveryFromRoll(travelRoll - 57) :
         travelRoll <= 76 ? 'point_of_interest' :
         travelRoll <= 84 ? 'wild_encounter' :
         travelRoll <= 97 ? 'social_opportunity' :
@@ -10181,123 +10197,7 @@ function resolveTravelStep(test) {
             state.places[created.entranceId].visited = true;
         }
         outcome.hiddenInstance = { id: created.id, entranceId: created.entranceId, label: created.label, atEntrance };
-    } else if (event === 'environmental_sign') {
-        const signs = [
-            'fresh tracks cross the route',
-            'recent smoke or cooking smells drift from nearby',
-            'a damaged trail marker suggests recent passage',
-            'the local wildlife abruptly falls quiet',
-            'a torn pack or discarded salvage lies just off the path',
-            'carrion birds circle low over a nearby rise',
-            'a faint Pre-Calamity conduit hums or glints off the trail',
-            'freshly disturbed earth and loose masonry break the ground nearby',
-            'half-erased surveyor blazes branch away from the main track'
-        ];
-        const pool = signs.filter(entry => entry !== state.lastEnvironmentalSign);
-        const chosen = (pool.length > 0 ? pool : signs)[roll(state, (pool.length > 0 ? pool : signs).length) - 1];
-        state.lastEnvironmentalSign = chosen;
-        outcome.environmentalSign = chosen;
-    } else if (event === 'point_of_interest') {
-        // Memorable scenic landmark discovered in passing: minor 2–5% discovery XP, no map node.
-        const percent = roll(state, 4) + 1;
-        const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));
-        const levelUps = applyXp(state.crew, xp);
-        outcome.discovery = { xp, percent, levelUps };
-    } else if (event === 'wild_encounter') {
-        assert(
-            !state.encounter || ['cleared', 'fled', 'dead'].includes(state.encounter.status),
-            'Cannot discover a new encounter while another is unresolved'
-        );
-        const spawned = spawnEncounter({
-            state,
-            zone: state.zone,
-            encounterType: 'wild',
-            siteAffinity: test.siteAffinity || 'ordinary',
-            encounterId: `travel-${test.stepId}`
-        });
-        state.rngState = spawned.state.rngState;
-        state.encounter = spawned.encounter;
-        outcome.encounterId = state.encounter.id;
-        outcome.encounter = clone(state.encounter);
-    } else if (event === 'social_opportunity') {
-        const socialId = `traveler-${test.stepId}`;
-        const social = resolveSocialSeed({ state, socialId });
-        state = social.state;
-        outcome.social = clone(social.seed);
 
-        const picked =
-            social.seed.actorType !== 'immortal' && roll(state, 4) <= 3
-                ? pickZoneRumor(state, 'overland')
-                : null;
-        if (picked) {
-            const { template, delivery } = picked;
-            const leadId = `rumor-${test.stepId}`;
-            const { placeId, placeLabel } = createRumorLeadTarget(state, template, test.stepId);
-
-            state.leads[leadId] = {
-                id: leadId,
-                kind: 'rumor',
-                templateId: template.id,
-                delivery,
-                claim: template.claim,
-                sourceId: socialId,
-                targetType: 'place',
-                targetId: placeId,
-                status: 'known'
-            };
-
-            ensureWorldRecords(state);
-            recordCrewKnowledge(state, {
-                id: `knowledge-testimony-${leadId}`,
-                kind: 'testimony',
-                knowledgeType: 'testimony',
-                certainty: 'unverified_claim',
-                summary: template.claim,
-                source: { id: socialId, type: 'traveler' },
-                learnedAtLocationId: state.currentLocationId,
-                learnedAtZone: state.zone
-            });
-            outcome.rumor = {
-                id: leadId,
-                claim: template.claim,
-                targetId: placeId,
-                targetLabel: placeLabel,
-                delivery
-            };
-        }
-    }
-
-    // Re-read currentJourney from the final state (social_opportunity clones state).
-    journey = state.currentJourney;
-    if (journey) {
-        journey.completedSegments += 1;
-        state.currentPosition = positionAfterSegments(journeyLegs(journey), journey.completedSegments);
-        if (event === 'wild_encounter') journey.status = 'paused';
-
-        outcome.movement = {
-            travelStepConsumed: true,
-            journeySegmentConsumed: true,
-            arrivalOnly: false,
-            interrupted: event === 'wild_encounter',
-            completedSegments: journey.completedSegments,
-            totalSegments: journey.totalSegments,
-            journeyStatus: journey.status
-        };
-        outcome.journey = clone(journey);
-    }
-
-    if (event === 'environmental_sign' && outcome.environmentalSign) {
-        state.trailSign = {
-            id: `sign-${test.stepId}`,
-            stepId: test.stepId,
-            zone: state.zone,
-            sign: outcome.environmentalSign,
-            locationId: state.currentLocationId,
-            position: clone(
-                state.currentPosition || { nodeId: state.currentLocationId }
-            )
-        };
-        outcome.trailSignId = state.trailSign.id;
     }
 
     const activeMsq = state.world?.zones?.[state.zone]?.msq;

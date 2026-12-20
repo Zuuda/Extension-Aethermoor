@@ -13440,6 +13440,7 @@ function resolveVendorAction(test) {
             stat,
             basePrice,
             discountPct: discount.smithPct,
+            herbalistDiscountPct: discount.herbalistPct,
             price,
             pawnValue,
             upgradeableSlots: catalog.filter(entry => entry.upgradeable).map(entry => entry.number),

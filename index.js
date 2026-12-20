@@ -1008,7 +1008,108 @@ const REGION_DIRECTION_VECTORS = {
  * Existing saved maps retain their exact topology, node identities,
  * discoveries, entrances, quest destinations and exploration progress.
  */
-const REGION_LAYOUT_REVISION = 3;
+const REGION_LAYOUT_REVISION = 4;
+
+const REGION_ENTRY_DIRECTIONS = {
+    North:     { label: 'South',     dx: 0,  dy: 1 },
+    Northeast: { label: 'Southwest', dx: -1, dy: 1 },
+    East:      { label: 'West',      dx: -1, dy: 0 },
+    Northwest: { label: 'Southeast', dx: 1,  dy: 1 },
+    West:      { label: 'East',      dx: 1,  dy: 0 }
+};
+
+/*
+ * Arrival is a separate geographical leaf, not a fourth onward road.
+ * Existing wilderness events, settlement placement and three outbound
+ * roads remain untouched. The entrance is excluded from Cartographer.
+ * Regional travel is intentionally forward-only.
+ */
+function installRegionalEntrance(state, zone, direction) {
+    const record = savedZoneRecord(state, zone);
+    const map = record.regionMap;
+    const vector = REGION_ENTRY_DIRECTIONS[direction];
+    assert(map?.nodes && vector, 'Invalid regional entrance');
+
+    if (map.entryNodeId) return map.nodes[map.entryNodeId];
+
+    const nodes = Object.values(map.nodes);
+    const occupied = new Set(nodes.map(n => `${n.x},${n.y}`));
+    const wild = nodes.filter(n => n.kind === 'wild');
+    const distances = regionalMapDistances(map.nodes, map.hubId);
+    const xs = wild.map(n => n.x);
+    const ys = wild.map(n => n.y);
+    const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const candidates = [];
+
+    for (const parent of wild) {
+        for (const step of REGION_CARDINAL_STEPS) {
+            if (step.dx * vector.dx + step.dy * vector.dy <= 0) continue;
+            const x = parent.x + step.dx;
+            const y = parent.y + step.dy;
+            if (occupied.has(`${x},${y}`)) continue;
+
+            const projection =
+                (x - centerX) * vector.dx +
+                (y - centerY) * vector.dy;
+            const perpendicular = Math.abs(
+                (x - centerX) * vector.dy -
+                (y - centerY) * vector.dx
+            );
+            const score = projection * 12 - perpendicular * 2 +
+                Math.min(5, distances[parent.id] || 0) +
+                (worldSelectionHash(
+                    `${state.world.seed}:arrival:${zone}:${x}:${y}`
+                ) % 100) / 100;
+
+            candidates.push({ parent, x, y, score });
+        }
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    const chosen = candidates[0];
+    assert(chosen, 'No suitable regional entrance could be placed');
+
+    const id = `region-z${zone}-entry`;
+    const label = `${vector.label} Arrival Road`;
+    const entrance = {
+        id,
+        label,
+        x: chosen.x,
+        y: chosen.y,
+        kind: 'border',
+        entryOnly: true,
+        terrainId: chosen.parent.terrainId,
+        exits: [chosen.parent.id],
+        explored: true,
+        instanceId: null,
+        onwardOptionId: null,
+        seededEvent: null,
+        seededConsumed: true,
+        featureNote: 'Arrival road from the previous region'
+    };
+
+    map.nodes[id] = entrance;
+    chosen.parent.exits.push(id);
+    map.entryNodeId = id;
+    map.entryDirection = vector.label;
+    map.settlementReached = false;
+    map.nodes[map.hubId].explored = false;
+    state.places[map.hubId].visited = false;
+    state.places[id] = {
+        id, label, zone,
+        kind: 'region_border',
+        terrainId: entrance.terrainId,
+        visited: true
+    };
+
+    assert(
+        Object.keys(regionalMapDistances(map.nodes, id)).length ===
+            Object.keys(map.nodes).length,
+        'Regional entrance is disconnected'
+    );
+    return entrance;
+}
 
 const REGION_CARDINAL_STEPS = [
     { dx: 0, dy: -1 },
@@ -8622,6 +8723,11 @@ function applyArrivalLocation(state, locationId, outcome) {
     }
 
     state.places[locationId].visited = true;
+    const arrivalMap = state.world.zones?.[destinationZone]?.regionMap;
+    if (settlement && arrivalMap?.nodes?.[locationId]) {
+        arrivalMap.nodes[locationId].explored = true;
+        arrivalMap.settlementReached = true;
+    }
     state.zone = destinationZone;
     state.currentLocationId = locationId;
     state.currentPosition = { nodeId: locationId };
@@ -9167,10 +9273,160 @@ function resolveTravelStep(test) {
         return { ok: true, created: false, ...clone(existing), state };
     }
 
-    // Regional overland node-map movement: jump freely across explored nodes,
-    // rolling travel events ONLY on first entry to an ordinary unexplored node.
     const regionMap = state.world?.zones?.[state.zone]?.regionMap || null;
     const regionOriginId = state.currentPosition?.nodeId || state.currentLocationId;
+
+    /*
+     * A border crossing is one confirmed movement, never a journey to
+     * the next settlement. The physical departure tile owns the road.
+     * Its destination is applied atomically with the crossing so a
+     * cancelled queued move cannot change the selected region.
+     */
+    if (test.destinationId?.startsWith('cross:')) {
+        assert(!state.currentJourney && !hasLiveEncounter(state),
+            'Finish travel or combat before crossing');
+
+        const departure = regionMap?.nodes?.[regionOriginId];
+        const fromZone = state.zone;
+        const toZone = fromZone + 1;
+        const previous = savedZoneRecord(state, fromZone);
+        const optionId = test.destinationId.slice(6);
+        const option = previous.onwardOptions?.find(o => o.id === optionId);
+
+        assert(
+            departure?.kind === 'border' &&
+            departure.entryOnly !== true &&
+            departure.explored === true &&
+            departure.onwardOptionId === optionId &&
+            state.currentLocationId === departure.id && option,
+            'Reach the selected border before crossing'
+        );
+        assert(state.world.zones[toZone]?.visited !== true,
+            'The next region has already been visited');
+
+        const journal = ensureQuestJournal(state);
+        const unfinished = [...journal.accepted, ...journal.offered].filter(q =>
+            (q.msq?.zone ?? q.seed?.zone) === fromZone &&
+            ['offered', 'in_progress'].includes(q.status)
+        );
+
+        // Forward-only departure retires leftover regional business.
+        // The confirmation window explicitly warns about this.
+        for (const quest of unfinished) {
+            if (quest.isMsq && quest.status === 'offered') {
+                quest.status = 'abandoned';
+                quest.abandonedAtGate = quest.currentGate?.step || 1;
+                saveQuestToJournal(state, quest);
+                if (state.activeQuest?.id === quest.id) state.activeQuest = null;
+            } else {
+                const action = quest.status === 'offered'
+                    ? 'decline' : quest.isMsq ? 'fail' : 'cancel';
+                state = resolveQuestAction({
+                    state, questId: quest.id, action,
+                    reason: 'Departed the region permanently.'
+                }).state;
+            }
+        }
+
+        const oldZone = savedZoneRecord(state, fromZone);
+        if (oldZone.msq?.status === 'active') {
+            oldZone.msq.status = 'abandoned';
+            oldZone.msq.activeQuestId = null;
+        }
+        for (const lead of Object.values(state.leads || {})) {
+            if (lead.status === 'known' &&
+                state.places?.[lead.targetId]?.zone === fromZone) {
+                lead.status = 'retired';
+            }
+        }
+
+        applyOnwardOptionToNextZone(state, fromZone, option);
+        const next = savedZoneRecord(state, toZone);
+        const diff = ZONE_DIFFICULTIES[oldZone.onwardDifficulty] ||
+            ZONE_DIFFICULTIES.standard;
+        const base = Math.max(1, state.crew.level + diff.offset);
+        next.baseLevel = base;
+        next.levelRange = [base, base + 4];
+        next.difficulty = diff.id;
+        next.visited = true;
+        next.arrivalFrom = {
+            zone: fromZone,
+            direction: option.direction,
+            roadId: option.id
+        };
+
+        const flavor = next.flavor;
+        if (flavor?.id && flavor.id !== 'frontier') {
+            const history = state.world.flavorHistory;
+            const prior = history[flavor.id];
+            flavor.splinterVariant = Boolean(prior?.usedCount);
+            flavor.previousRegionName = prior?.lastRegionName || null;
+            history[flavor.id] = {
+                usedCount: (prior?.usedCount || 0) + 1,
+                lastZone: toZone,
+                lastRegionName: next.nameSource === 'established'
+                    ? next.name : null
+            };
+        }
+
+        state.zone = toZone;
+        state.currentJourney = null;
+        state.trailSign = null;
+        delete state.curioBriefedForVisit;
+        if (state.gmQuestProposals) state.gmQuestProposals.pending = null;
+
+        ensureWorldRecords(state);
+        const entrance = installRegionalEntrance(state, toZone, option.direction);
+        state.currentLocationId = entrance.id;
+        state.currentPosition = { nodeId: entrance.id };
+
+        const outcome = {
+            stepId: test.stepId,
+            zone: toZone,
+            regionMove: true,
+            event: 'border_crossing',
+            destinationId: entrance.id,
+            destinationLabel: entrance.label,
+            destinationTerrain: REGION_TERRAINS[entrance.terrainId]?.label || null,
+            travelRoll: null,
+            movement: {
+                travelStepConsumed: true,
+                journeySegmentConsumed: false,
+                arrivalOnly: false,
+                interrupted: false
+            },
+            zoneTransition: {
+                fromZone, toZone,
+                fromRegion: zoneDisplayName(state, fromZone),
+                toRegion: zoneDisplayName(state, toZone),
+                fromGeography: oldZone.geography?.description,
+                toGeography: next.geography?.description,
+                departureDirection: option.direction,
+                arrivalDirection: next.regionMap.entryDirection,
+                settlementLabel: savedPrimarySettlement(state, toZone).label,
+                flavor: clone(flavor),
+                populace: clone(zoneSpineBlueprint(state.world, toZone).populace)
+            }
+        };
+
+        state.travelSteps[test.stepId] = clone(outcome);
+        return { ok: true, created: true, ...outcome, state };
+    }
+
+    // Existing saved journeys may finish, but new interregional
+    // movement must originate at a physical onward border.
+    if (test.destinationId &&
+        test.destinationId !== state.currentJourney?.destinationId) {
+        const destinationZone = state.places?.[test.destinationId]?.zone ??
+            Object.values(state.world.settlements).find(
+                s => s.locationId === test.destinationId
+            )?.zone;
+        assert(destinationZone == null || destinationZone === state.zone,
+            'Use an onward border to leave this region');
+    }
+
+    // Regional overland movement uses explored intermediate tiles only.
+
     if (
         !state.currentJourney &&
         test.destinationId &&
@@ -9250,6 +9506,10 @@ function resolveTravelStep(test) {
         state.places[targetNode.id].visited = true;
         state.currentLocationId = targetNode.id;
         state.currentPosition = { nodeId: targetNode.id };
+
+        if (targetNode.kind === 'settlement') {
+            regionMap.settlementReached = true;
+        }
 
         const borderRoad = targetNode.kind === 'border' && targetNode.onwardOptionId
             ? clone(
@@ -15212,6 +15472,17 @@ function resolveMsqAction(test) {
 
     const state = clone(test.state);
     const zone = state.zone;
+    const map = state.world?.zones?.[zone]?.regionMap;
+
+    // Arrival wilderness is exploration time, not an automatic MSQ hook.
+    // Older maps and Thornhaven retain their existing opening behavior.
+    if (map?.entryNodeId && map.settlementReached !== true) {
+        return {
+            ok: true, created: false,
+            action: 'check', quest: null, state
+        };
+    }
+
     const msq = ensureZoneMsqRecord(state, zone);
 
     if (
@@ -15474,10 +15745,16 @@ function resolveStockNames(test) {
         );
 
     const prewarmingOnward = prewarmTargetZone(state) === targetZone;
+    const preparingArrivalRegion =
+        targetZone === state.zone &&
+        !state.currentJourney &&
+        !state.activeInstanceId &&
+        !hasLiveEncounter(state) &&
+        Boolean(state.world?.zones?.[targetZone]?.regionMap?.entryNodeId);
 
     assert(
-        atCurrentSettlement || prewarmingOnward,
-        'Stock naming requires arrival at a settlement or an active journey toward it'
+        atCurrentSettlement || prewarmingOnward || preparingArrivalRegion,
+        'Stock naming requires an eligible regional preparation scene'
     );
 
     state.cosmeticStockNames ||= {};
@@ -15583,6 +15860,9 @@ function resolveStockNames(test) {
 
         if (state.places?.[settlement.locationId]) {
             state.places[settlement.locationId].label = settlement.label;
+        }
+        if (zoneRecord?.regionMap?.nodes?.[settlement.locationId]) {
+            zoneRecord.regionMap.nodes[settlement.locationId].label = settlement.label;
         }
         if (state.currentJourney?.destinationId === settlement.locationId) {
             state.currentJourney.destinationLabel = settlement.label;
@@ -21732,6 +22012,35 @@ globalThis.aethermoorMechanicsInterceptor =
                     type: 'zone_spine_context',
                     packet: zoneSpineAmbientPacket(contextState, currentZoneRecord)
                 });
+
+                // The natural walk from the arrival border to town replaces
+                // the old three-segment preparation corridor. Generate stock
+                // only after the regional spine is established. Never add
+                // merchant road advice outside the settlement.
+                if (
+                    !settlement &&
+                    currentZoneRecord?.regionMap?.entryNodeId &&
+                    !entries.some(entry =>
+                        entry.type === 'cosmetic_naming' ||
+                        entry.type === 'instance_theme_request'
+                    )
+                ) {
+                    const zone = contextState.zone;
+                    const saved = contextState.cosmeticStockNames?.[zone] || {};
+                    const missing = stockNamingEntries(contextState, zone)
+                        .filter(entry => typeof saved[entry.key] !== 'string');
+
+                    if (missing.length > 0) {
+                        entries.push({
+                            id: `stock-naming-zone-${zone}`,
+                            type: 'cosmetic_naming',
+                            packet: stockNamingRequestPacket(
+                                contextState, zone, missing
+                            )
+                        });
+                    }
+                }
+
             } else if (
                 !entries.some(
                     entry =>

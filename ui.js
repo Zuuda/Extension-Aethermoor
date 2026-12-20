@@ -32,6 +32,7 @@ import {
     shadowSummaryText,
     shadowMechanics,
     achievementBonuses,
+    landmarkProgress,
     formatAchievementBonus,
     consumableDefinition,
     herbalistStock,

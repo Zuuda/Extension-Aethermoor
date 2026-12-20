@@ -698,9 +698,10 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('cartographer_1', 'Charted Territory', 'Explore every interior node on a regional overland map.', 'Every road, hollow, and back-country spur mapped out by boot leather.', { hp: 10, luk: 1 }, 'cartographer'),
     achDef('cartographer_3', 'Frontier Surveyor', 'Fully explore 3 regional overland maps.', 'Three full regions mapped corner to corner. Cartographers would pay for your notes.', { hp: 10, luk: 1 }, 'cartographer'),
     achDef('cartographer_5', 'Continental Atlas', 'Fully explore 5 regional overland maps.', 'Five regions charted completely. Very little stays blank around you.', { hp: 15, def: 1, luk: 1 }, 'cartographer'),
-    achDef('trail_sign_1', 'Curious Detour', 'Investigate your first roadside Trail Sign.', 'Could have kept walking. Checked the tracks anyway.', { hp: 5 }, 'trail_signs'),
-    achDef('trail_sign_10', 'Off the Beaten Path', 'Investigate 10 roadside Trail Signs.', 'Ten detours off the road and you still haven’t learned to mind your own business.', { hp: 10, luk: 1 }, 'trail_signs'),
-    achDef('trail_sign_25', 'Nosy Pair', 'Investigate 25 roadside Trail Signs.', 'If a twig snaps within twenty paces of the road, you are already poking at it.', { hp: 15, luk: 1 }, 'trail_signs'),
+    // Historical IDs preserve earned bonuses and legacy investigation credit.
+    achDef('trail_sign_1', 'Quite the View', 'Discover your first Landmark.', 'For once, the two of you stopped to admire something without checking whether it dropped loot.', { hp: 5 }, 'landmarks'),
+    achDef('trail_sign_10', 'The Scenic Route', 'Discover 10 Landmarks.', 'Ten sights worth remembering. Somehow the shortest road never seems to pass through any of them.', { hp: 10, luk: 1 }, 'landmarks'),
+    achDef('trail_sign_25', 'Wish You Were Here', 'Discover 25 Landmarks.', 'Twenty-five wonders of the frontier, and still no reliable way to send a postcard.', { hp: 15, luk: 1 }, 'landmarks'),
     achDef('rumor_1', 'Chasing Whispers', 'Investigate your first traveler rumor.', 'Could be treasure, could be nonsense. Only one way to find out.', { hp: 5 }, 'rumors'),
     achDef('rumor_10', 'Rumor Mill', 'Investigate 10 traveler rumors.', 'Ten roadside tips followed to the bitter—or shiny—end.', { luk: 1 }, 'rumors'),
     achDef('rumor_50', 'Trail Hound', 'Investigate 50 traveler rumors.', 'If somebody whispers about lights in a ditch, you are already walking.', { hp: 10, luk: 1 }, 'rumors'),

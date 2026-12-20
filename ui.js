@@ -7820,6 +7820,13 @@ function gearItemSummary(item) {
 
         const qtikDown = crew.qtik.hp === 0;
         const tansyDown = crew.tansy.hp === 0;
+
+        if (tansyDown && qtikAction === 'bodyguard') {
+            const thorns = equippedTrinket(crew, 'qtik')?.trinket?.id === 'thorns_ward';
+            return 'Bodyguard: 0 direct damage. Q’tik holds position.' +
+                (thorns ? ' Thorns Ward can still retaliate.' : '');
+        }
+
         const baseAndGearAttack = stats.atk - 2 * crew.weasels.active - shadows.attack;
         const summonMult = tansyAction === 'vitals' ? 2 : 1;
         const looseWeaselAtk = tansyAction === 'recall' ? 0 : 2 * activeWeasels * summonMult;
@@ -8019,7 +8026,10 @@ function gearItemSummary(item) {
                     'The stunned foe loses its first ' +
                     'exchange response and has DEF reduced by 4 × its Tier ' +
                     'for the turn. Cancels its current Elite/Boss telegraph. ' +
-                    'A guarding Brute may intercept.',
+                    'A guarding Brute may intercept. A stunned Brute loses ' +
+                    'Guard and Overrun Cover for the entire turn, even after ' +
+                    'it resumes attacking on Exchange 2.',
+
                 ice_patch:
                     `${maxIcePatches > 1 ? `Up to ${maxIcePatches} times per encounter (Permafrost Seal).` : 'Once per encounter.'} ` +
                     'Freezes the floor: knocks down every foe on Exchange 1 (guaranteed miss ' +
@@ -8888,6 +8898,16 @@ function gearItemSummary(item) {
             try {
                 const result = await runStoredMechanic({ actions: { flee: true } });
                 assert(result?.ok === true, result?.error || 'Flee failed to resolve');
+
+                if (result.rewards?.applied && result.summary?.encounter?.status === 'cleared') {
+                    toastr.success(
+                        'Escape failed, but Thorns Ward defeated the last opponent. Victory rewards received.',
+                        'Aethermoor'
+                    );
+                    await refreshCombatViews();
+                    return;
+                }
+
                 if (result.flee?.success || result.death?.totalDefeat) {
                     document.getElementById('aethermoor_combat_window')?.remove();
                     toastr.info(

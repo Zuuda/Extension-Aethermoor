@@ -944,7 +944,16 @@ export function travelNarrationPacket(result, state = null) {
         );
     }
 
-    if (result.event === 'region_retrace') {
+    if (result.event === 'border_crossing') {
+        const crossing = result.zoneTransition;
+        lines.push(
+            `The crew followed the ${crossing.departureDirection} road out of ${crossing.fromRegion} and entered ${crossing.toRegion} at its ${crossing.arrivalDirection} border.`,
+            `They are now on the wilderness arrival road${result.destinationTerrain ? ` amid ${result.destinationTerrain}` : ''}.`,
+            `The regional settlement, ${crossing.settlementLabel}, lies somewhere ahead. The crew has NOT reached it.`,
+            'Portray the crossing as continuous physical travel through changing terrain. Show the transition through scenery, footing, climate or working infrastructure as appropriate.',
+            'The settlement is a known map destination, not the current location. Do not bring the crew to town, introduce its merchants, invent an encounter or move beyond the arrival road. Leave the next movement to the player.'
+        );
+    } else if (result.event === 'region_retrace') {
         lines.push(
             `The crew retraced explored ground back to ${result.destinationLabel}.`,
             'No random travel event was rolled along already-explored territory.'
@@ -1037,7 +1046,7 @@ export function travelNarrationPacket(result, state = null) {
         }
     }
 
-    if (result.movement?.arrivalOnly) {
+    if (result.movement?.arrivalOnly && !result.regionMove) {
         lines.push(
             result.movement.journeySegmentConsumed
                 ? `The crew completed the final route segment and arrived at ${result.destinationLabel}.`
@@ -1172,7 +1181,8 @@ export function travelNarrationPacket(result, state = null) {
         lines.push(
             `BORDER ROAD REACHED: The crew reached the ${opt.direction} edge of ${regionLabel}, where the onward route leads toward ${targetName} (${opt.geographyLabel} · ${opt.flavorLabel}).`,
             ...(opt.transitBridge ? [`Diegetic crossing: ${opt.transitBridge}.`] : []),
-            'Mention the boundary road or frontier landmark ahead; leave crossing into the next region to the players.'
+            'Begin the geographical transition here. Let the approaching terrain, weather, vegetation, coastline or surviving infrastructure suggest the neighboring region naturally.',
+            'The crew is still on this side of the boundary. Leave crossing to the player.'
         );
     }
 
@@ -3287,7 +3297,8 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
             )
         )}</AETHERMOOR:STOCK_NAMES>`,
         'Give each item a distinct, evocative, locally grounded name — vary materials, craft styles, and motifs rather than repeating one material prefix. Names are cosmetic only: no numbers, HP, prices, tiers, stats, or mechanical claims.',
-        'Handle this quietly within the reply; do not pause the ordinary scene to discuss naming.'
+        'Handle this quietly within the reply; do not pause the ordinary scene to discuss naming.',
+        'This is background preparation only. Naming a settlement or its stock does not establish that the crew has reached it. Never introduce merchants, shops or settlement activity merely to justify this naming request.'
     ].join('\n');
 }
 

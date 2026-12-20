@@ -9363,7 +9363,7 @@ function gearItemSummary(item) {
             }
             resetCampaign.disabled = true;
             try {
-                await resetAethermoorCampaign();
+                await resetAethermoorCampaign(metadata);
                 clearAethermoorContractNotifications();
                 for (const id of [
                     'aethermoor_shop_window', 'aethermoor_herbalist_window',

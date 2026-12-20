@@ -2784,7 +2784,22 @@ export function combatRecapParts(receipt, state = null) {
     for (const turn of receipt.narrativeTurns || []) {
         const beat = turn.summary || summarizeLegacyTurn(turn);
         if (turn.actions?.flee === true) {
+            const retaliationVictory =
+                turn === receipt.narrativeTurns.at(-1) &&
+                (turn.damageEvents || []).some(event =>
+                    event.source === 'thorns_ward' && event.defeated
+                );
+
             battleLines.push(`- **Turn ${turn.turn}** (Flee failed): ${beat}`);
+
+            if (retaliationVictory) {
+                battleLines.push(
+                    '  The escape attempt failed. The enemy caught up and struck, ' +
+                    'but Q’tik’s Thorns Ward retaliated and defeated the last ' +
+                    'opponent. This is a genuine victory, not a successful escape. ' +
+                    'Do not invent an additional deliberate attack.'
+                );
+            }
         } else {
             const recipients = combatRecipientText(turn, foeNames);
             battleLines.push(

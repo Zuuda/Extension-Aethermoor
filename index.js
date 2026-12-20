@@ -15511,13 +15511,18 @@ function resolveMsqAction(test) {
 
     const msq = ensureZoneMsqRecord(state, zone);
 
+    // A newly discovered Trail Sign already owns the scene.
+    // Wait until the player investigates or leaves it behind
+    // before offering another Main Story chapter.
     if (
         !msq ||
         msq.status !== 'active' ||
+        state.trailSign ||
         state.currentJourney ||
         state.activeInstanceId ||
         ['active', 'spotted'].includes(state.encounter?.status)
     ) {
+
         return {
             ok: true,
             created: false,
@@ -21603,13 +21608,24 @@ globalThis.aethermoorMechanicsInterceptor =
                 ? `msq-${chat.slice(0, msqUserIndex).filter(item => item?.is_system !== true).length}-${worldHash(msqUserText).toString(36)}`
                 : null;
 
+        // Do not introduce a fresh MSQ chapter on the reply
+        // reserved for an unresolved investigation result.
+        const investigationAwaitingNarration =
+            (preCheckStored?.handoffQueue || []).some(entry =>
+                entry.type === 'discovery' &&
+                entry.stepTitle === 'INVESTIGATE TRAIL SIGN'
+            );
+
         if (
             (!isSwipeOfLastTurn || movedThisTurn) &&
+            !investigationAwaitingNarration &&
+            !msqCheckState?.trailSign &&
             msqCheckState?.world?.zones?.[msqCheckState.zone]?.spine?.established === true &&
             !msqCheckState.currentJourney &&
             !msqCheckState.activeInstanceId &&
             !['active', 'spotted'].includes(msqCheckState.encounter?.status)
         ) {
+
             try {
                 const msqOut = await runGenerationMechanic({
                     cases: [{

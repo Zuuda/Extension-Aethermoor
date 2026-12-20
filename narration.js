@@ -2413,6 +2413,228 @@ function combatAfflictionGlossary(turns) {
     ];
 }
 
+/*
+ * Shared presentation of engine-recorded combat decisions.
+ * Contributions and incoming attack pressure are explanatory:
+ * never add them to the authoritative HP or damage ledger.
+ */
+export function combatTacticalReport(turn, labels) {
+    if (!turn?.startingHealth || !Array.isArray(turn.tacticalEvents)) {
+        return null;
+    }
+
+    const events = turn.tacticalEvents;
+    const name = id => labels.get(id) || 'Opponent';
+    const owner = id => id === 'qtik' ? 'Q’tik' : 'Tansy';
+    const summary = [];
+    const health = [];
+    const details = [];
+    const sum = rows => rows.reduce(
+        (total, row) => total + Number(row.amount || 0), 0
+    );
+
+    const add = (label, value, tone = 'control') => {
+        summary.push({ label, value, tone });
+    };
+
+    const roles = {
+        archer: 'shot',
+        mender: 'Mender action',
+        buffer: 'defensive support',
+        hexer: 'Hex'
+    };
+
+    const guardReasons = {
+        visor: 'Visor bypass',
+        stun: 'Disabled by Stun',
+        ice_patch: 'Disabled by Ice Patch',
+        miss: 'Failed interception · enemy miss',
+        intercept: 'Attack intercepted'
+    };
+
+    const incomingMethods = {
+        frontline: 'Frontline',
+        skirmisher: 'Skirmisher shot',
+        cleave: 'Sweeping Cleave',
+        panic: 'Panicked melee'
+    };
+
+    const guards = new Map();
+    const disruptions = new Map();
+    const healing = new Map();
+    const frost = [];
+    const vitals = [];
+    let coveredExchanges = 0;
+
+    for (const event of events) {
+        const detail = (label, value, tone = 'control') => {
+            details.push({ exchange: event.exchange, label, value, tone });
+        };
+
+        switch (event.type) {
+            case 'stun':
+                add('Stun', event.intercepted
+                    ? `${name(event.target)} intercepted Stun for ${name(event.intended)}`
+                    : name(event.target));
+                add(name(event.target),
+                    `Response lost on Ex1 · −${event.reduction} DEF this turn`);
+                if (event.disablesGuard) {
+                    add('Guard & Cover',
+                        `${name(event.target)} disabled for the entire turn`);
+                }
+                break;
+
+            case 'ice_patch':
+                add('Ice Patch', `${event.count} knocked down · ${event.specialists} specialists`);
+                if (event.brutes) add('Guard & Cover', 'Disabled for the entire turn');
+                break;
+
+            case 'guard': {
+                const key = `${event.source}:${event.reason}`;
+                const group = guards.get(key) || { ...event, count: 0 };
+                group.count++;
+                guards.set(key, group);
+                detail(`Guard · ${name(event.source)}`,
+                    `${guardReasons[event.reason]} · ${name(event.target)}`);
+                break;
+            }
+
+            case 'cover':
+                coveredExchanges++;
+                detail(`Cover · ${name(event.source)}`,
+                    `−50% area damage against ${event.count} protected foes`, 'warning');
+                break;
+
+            case 'ice_melee':
+                frost.push(event);
+                detail('Ice Melee',
+                    `+${event.frost} Frost · ${event.shred} DEF shred` +
+                    (event.covered ? ' · before Cover' : ''), 'control');
+                break;
+
+            case 'vitals':
+                vitals.push(event);
+                detail('Vitals', event.glancing
+                    ? 'Glancing strike · no armor pierce'
+                    : `+${event.bonusAttack} summon ATK · ${event.pierce} DEF pierced`,
+                    'shadow');
+                break;
+
+            case 'visor':
+            case 'visor_passive': {
+                const key = `${event.target}:${event.type}`;
+                const group = disruptions.get(key) || {
+                    ...event, count: 0, power: 0, blockedStacks: 0
+                };
+                group.count++;
+                group.power += event.shotPower || 0;
+                group.blockedStacks += event.stacks || 0;
+                disruptions.set(key, group);
+
+                const action = event.type === 'visor_passive'
+                    ? `${COMBAT_AFFLICTIONS[event.passive]?.name || 'Passive'} ×${event.stacks}`
+                    : event.shotPower
+                        ? `Shot interrupted (${event.shotPower} power)`
+                        : `${roles[event.role] || 'Action'} disrupted`;
+
+                detail(`Visor · ${name(event.target)}`,
+                    `${action} · ${event.guaranteed ? 'Guaranteed' : 'Roll-based'}`,
+                    'shadow');
+                break;
+            }
+
+            case 'enemy_heal': {
+                const key = `${event.source}:${event.target}:${event.method}`;
+                const group = healing.get(key) || { ...event, total: 0 };
+                group.total += event.amount;
+                healing.set(key, group);
+                detail(event.method === 'aether_drain'
+                    ? `Aether-Drain · ${name(event.source)}`
+                    : `${name(event.source)} → ${name(event.target)}`,
+                    `+${event.amount} HP · ${event.hpAfter} HP left`, 'healing');
+                break;
+            }
+
+            case 'incoming': {
+                const group = event.contributors > 1
+                    ? ` +${event.contributors - 1} frontline allies`
+                    : '';
+                detail(`${name(event.source)}${group} → ${owner(event.owner)}`,
+                    `${incomingMethods[event.method]} · ${event.amount} incoming`,
+                    'warning');
+                break;
+            }
+        }
+    }
+
+    for (const group of guards.values()) {
+        add(`Guard · ${name(group.source)}`,
+            `${guardReasons[group.reason]} ×${group.count}`,
+            group.reason === 'intercept' ? 'warning' : 'control');
+    }
+
+    if (coveredExchanges) {
+        add('Brute Cover', `Backline area damage halved ×${coveredExchanges}`, 'warning');
+    }
+
+    for (const group of disruptions.values()) {
+        const extra = group.power
+            ? ` · ${group.power} shot power interrupted`
+            : group.blockedStacks
+                ? ` · ${group.blockedStacks} stacks prevented`
+                : '';
+        add('Visor', `${name(group.target)} disrupted ×${group.count}${extra}`, 'shadow');
+    }
+
+    if (frost.length) {
+        const total = frost.reduce((n, e) => n + e.frost, 0);
+        const shred = [...new Set(frost.map(e => e.shred))].join('/');
+        add('Ice Melee', `+${total} Frost bonus · ${shred} DEF shred per target`);
+    }
+
+    if (vitals.length) {
+        const bonus = [...new Set(vitals.map(e => e.bonusAttack))].join('/');
+        const pierce = Math.max(...vitals.map(e => e.pierce));
+        add('Vitals', `+${bonus} summon ATK · up to ${pierce} DEF pierced`, 'shadow');
+    }
+
+    for (const group of healing.values()) {
+        add(group.method === 'aether_drain'
+            ? `Aether-Drain · ${name(group.source)}`
+            : `${name(group.source)} → ${name(group.target)}`,
+            `+${group.total} enemy HP`, 'healing');
+    }
+
+    const damage = sum(turn.damageEvents || []);
+    const enemyHealing = sum(events.filter(e => e.type === 'enemy_heal'));
+    let netLoss = 0;
+
+    function healthRow(label, before, after, unit, enemy = false) {
+        if (!Number.isFinite(before) || !Number.isFinite(after)) return;
+        const delta = after - before;
+        if (enemy) netLoss -= delta;
+        if (!delta) return;
+
+        health.push({
+            label,
+            value: `${before} → ${after} ${unit} (${delta > 0 ? '+' : ''}${delta})`,
+            tone: delta > 0 ? 'healing' : 'damage'
+        });
+    }
+
+    for (const foe of turn.foeCondition || []) {
+        const before = turn.startingHealth.foes?.[foe.id];
+        healthRow(name(foe.id), before, foe.hp, 'HP', true);
+    }
+
+    healthRow('Q’tik', turn.startingHealth.qtik,
+        turn.crewCondition?.qtikHp, 'HP');
+    healthRow('Tansy', turn.startingHealth.tansy,
+        turn.crewCondition?.tansyHp, 'Veil');
+
+    return { summary, health, details, damage, enemyHealing, netLoss };
+}
+
 function combatTurnFacts(turn, labels) {
     if (!turn) return [];
 
@@ -2424,8 +2646,62 @@ function combatTurnFacts(turn, labels) {
     const defenses = turn.defenseEvents || [];
     const statuses = turn.afflictionEvents || [];
 
+    const tactical = combatTacticalReport(turn, labels);
+    if (tactical) {
+        if (tactical.summary.length) {
+            lines.push('Tactical resolution: ' + tactical.summary
+                .map(row => `${row.label}: ${row.value}`)
+                .join('; ') + '.');
+        }
+
+        if (tactical.enemyHealing > 0) {
+            lines.push(
+                `Enemy health accounting: ${tactical.damage} damage dealt, ` +
+                `${tactical.enemyHealing} HP restored by enemies, ` +
+                `${tactical.netLoss} net enemy HP lost.`
+            );
+        }
+
+        const pressure = tactical.details.filter(
+            row => row.value.includes(' incoming')
+        );
+        if (pressure.length) {
+            lines.push('Incoming attack sources before protective effects: ' +
+                pressure.map(row => `Ex${row.exchange} ${row.label}: ${row.value}`)
+                    .join('; ') + '.');
+        }
+
+        if (turn.tacticalEvents.some(event =>
+            event.type === 'guard' && event.reason === 'visor'
+        )) {
+            lines.push(
+                'Visor is crew-wide tactical coordination. Tansy identifies ' +
+                'or creates an opening through the defending formation, ' +
+                'allowing Q’tik and her summons to strike the protected ' +
+                'target together. Show that teamwork naturally.'
+            );
+        }
+
+        if (turn.tacticalEvents.some(event =>
+            event.type === 'stun' && event.intercepted
+        )) {
+            lines.push(
+                'The Brute intercepted the control effect, not the damaging ' +
+                'strike. Its Stun disabled its Guard and Cover for the entire ' +
+                'turn, opening the formation to subsequent attacks.'
+            );
+        }
+
+        lines.push(
+            'Ability contributions are included in combined attacks. ' +
+            'Incoming pressure and interrupted shots are not additional ' +
+            'injuries. Actual HP changes below are authoritative.'
+        );
+    }
+
     // Group actual damage by source and recipient, preserving
     // separate spillover and killing blows.
+
     const attacks = new Map();
 
     for (const event of damage) {

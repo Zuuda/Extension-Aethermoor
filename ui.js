@@ -2532,6 +2532,20 @@ export function createAethermoorUi(api) {
         const moveMatch = command.match(AETHERMOOR_MOVE_COMMAND);
         if (moveMatch) {
             const destinationId = moveMatch[1];
+
+            if (destinationId.startsWith('cross:')) {
+                const option = state?.world?.zones?.[state.zone]
+                    ?.onwardOptions?.find(o => o.id === destinationId.slice(6));
+                assert(option, 'This border road is no longer available');
+                return {
+                    kind: 'travel',
+                    destinationId,
+                    crossing: true,
+                    label: `Cross ${option.direction} Border → ` +
+                        (option.regionName || option.settlementName || option.flavorLabel)
+                };
+            }
+
             const regionMap = state?.world?.zones?.[state.zone]?.regionMap;
             const place = state?.places?.[destinationId];
             const settlement = Object.values(
@@ -6328,6 +6342,7 @@ function gearItemSummary(item) {
                     : rumor ? '!'
                     : knownOutdoorElite ? '⚔'
                     : defeatedOutdoorElite ? '✓'
+                    : node.entryOnly ? '«'
                     : isBorder ? '»'
                     : showTerrainGlyph ? terrain.glyph
                     : node.explored ? '·' : '?';
@@ -6366,8 +6381,38 @@ function gearItemSummary(item) {
                 const hasTrailSignHere = isCurrent && Boolean(state.trailSign);
                 const displayLabel = regionNodeDisplayLabel(state, regionMap, node.id);
 
+                const borderInfo = isBorder && node.onwardOptionId
+                    ? world.zones[state.zone].onwardOptions?.find(
+                        option => option.id === node.onwardOptionId
+                    )
+                    : null;
+                const selectedDifficulty = ZONE_DIFFICULTIES[
+                    world.zones[state.zone].onwardDifficulty || 'standard'
+                ] || ZONE_DIFFICULTIES.standard;
+
                 const detailLines = [
                     `${displayLabel}${isCurrent ? ' (Here)' : ''}`,
+                    ...(borderInfo ? [
+                        '',
+                        `Region: ${borderInfo.regionName || borderInfo.flavorLabel}`,
+                        `Settlement: ${borderInfo.settlementName || 'Uncharted'}`,
+                        `Geography: ${borderInfo.geographyLabel}`,
+                        `Regional character: ${borderInfo.flavorLabel}`,
+                        ...(borderInfo.transitBridge
+                            ? [`Crossing: ${borderInfo.transitBridge}`] : []),
+                        '',
+                        borderInfo.rumor || borderInfo.flavorHook || '',
+                        '',
+                        `Difficulty: ${selectedDifficulty.label} (${selectedDifficulty.note})`,
+                        isCurrent
+                            ? 'Crossing is available below the map.'
+                            : 'Reach this border to cross into the region.',
+                        ''
+                    ] : []),
+                    ...(node.entryOnly ? [
+                        'Arrival road from the previous region.',
+                        'The expedition continues forward from here.'
+                    ] : []),
                     ...(terrain ? [`Terrain: ${terrain.label}`] : []),
                     node.explored ? 'Explored' : 'Unexplored (fog)',
                     ...(hasTrailSignHere ? [`Trail Sign Spotted: ${state.trailSign.sign}`] : []),
@@ -6490,7 +6535,7 @@ function gearItemSummary(item) {
                     },
                     text:
                         '● You · ⌂ Town · ◆ Delve · ✦ Contract Site · ' +
-                        '❖ Main Story · ★ Quest · ! Rumor · » Border\n' +
+                        '❖ Main Story · ★ Quest · ! Rumor · » Exit · « Arrival\n' +
                         '⚔ Outdoor Elite · ✓ Elite defeated'
 
                 }),
@@ -6595,36 +6640,67 @@ function gearItemSummary(item) {
                 : null;
             const nextZ = world.zones?.[state.zone + 1];
             const nextS = nextZ ? world.settlements?.[nextZ.primarySettlementId] : null;
-            if (borderOpt && nextZ && nextS && !movementBlocked && !state.currentJourney) {
-                const targetName = borderOpt.regionName || borderOpt.settlementName || borderOpt.flavorLabel;
-                const activeDiffKey = world.zones?.[state.zone]?.onwardDifficulty || 'standard';
-                const activeDiff = ZONE_DIFFICULTIES[activeDiffKey] || ZONE_DIFFICULTIES.standard;
-                const diffSuffix = nextZ.visited === true ? '' : ` · ${activeDiff.label}`;
+            if (borderOpt && nextZ && nextS && nextZ.visited !== true &&
+                !movementBlocked && !state.currentJourney) {
+                const targetName = borderOpt.regionName || borderOpt.flavorLabel;
+                const difficulty = ZONE_DIFFICULTIES[
+                    world.zones[state.zone].onwardDifficulty || 'standard'
+                ] || ZONE_DIFFICULTIES.standard;
+                const journal = ensureQuestJournal(state);
+                const unfinished = [...journal.accepted, ...journal.offered]
+                    .filter(q =>
+                        (q.msq?.zone ?? q.seed?.zone) === state.zone &&
+                        ['offered', 'in_progress'].includes(q.status)
+                    );
+                const storyOpen = world.zones[state.zone].msq?.status === 'active';
+
+                mapSection.appendChild(el('div', {
+                    className: 'aethermoor-ui-text',
+                    style: { color: '#ffd166', marginTop: '6px' },
+                    text: [
+                        `${borderOpt.direction} Road · ${targetName}`,
+                        `Settlement: ${borderOpt.settlementName || 'Uncharted'}`,
+                        `${borderOpt.geographyLabel} · ${borderOpt.flavorLabel}`,
+                        borderOpt.rumor || borderOpt.flavorHook,
+                        `Difficulty: ${difficulty.label} (${difficulty.note})`
+                    ].filter(Boolean).join('\n')
+                }));
+
                 const crossBtn = makeAethermoorAction(
-                    `Cross ${borderOpt.direction} Border → ${targetName} (z${nextZ.number}${diffSuffix})`,
+                    `Cross ${borderOpt.direction} Border → ${targetName}`,
                     'quest',
-                    async () => {
-                        crossBtn.disabled = true;
-                        try {
-                            if (nextZ.visited !== true && world.zones[state.zone].chosenOnwardId !== borderOpt.id) {
-                                await runStoredMechanic({
-                                    cases: [{
-                                        name: 'select_border_onward_road',
-                                        kind: 'world',
-                                        action: 'select_onward',
-                                        optionId: borderOpt.id
-                                    }]
-                                });
-                            }
-                            copyAethermoorCommand(destinationCommand(nextS.locationId));
-                        } catch (error) {
-                            crossBtn.disabled = false;
-                            toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
-                        }
+                    () => {
+                        const confirmed = window.confirm([
+                            `Travel to ${targetName}?`,
+                            '',
+                            `Settlement: ${borderOpt.settlementName || 'Uncharted'}`,
+                            `Geography: ${borderOpt.geographyLabel}`,
+                            `Region: ${borderOpt.flavorLabel}`,
+                            `Difficulty: ${difficulty.label} (${difficulty.note})`,
+                            '',
+                            'You will arrive at the opposite border of the new map.',
+                            'You must explore your way to the settlement.',
+                            '',
+                            ...(unfinished.length ? [
+                                'The following unfinished quests will be retired:',
+                                ...unfinished.map(q => `• ${q.title}`),
+                                ''
+                            ] : []),
+                            ...(storyOpen ? ['The unfinished regional story will end.', ''] : []),
+                            'You cannot return to this region.',
+                            'Cross on your next message?'
+                        ].join('\n'));
+                        if (!confirmed) return;
+                        copyAethermoorCommand(
+                            destinationCommand(`cross:${borderOpt.id}`)
+                        );
                     }
                 );
+                crossBtn.style.borderColor = '#ffd166';
+                crossBtn.style.color = '#ffd166';
                 quickActions.appendChild(crossBtn);
             }
+
             if (quickActions.childElementCount > 0) {
                 mapSection.appendChild(quickActions);
             }
@@ -6805,57 +6881,16 @@ function gearItemSummary(item) {
         if (nextSettlement?.locationId && nextZone) {
             const currentZone = world.zones?.[state.zone];
             const onwardOptions = Array.isArray(currentZone?.onwardOptions) ? currentZone.onwardOptions : [];
-            const canChangeRoads = nextZone.visited !== true && !movementBlocked && !journey;
+            const canChangeRoads = nextZone.visited !== true &&
+                !movementBlocked && !journey && !activeQueuedForChat?.crossing;
 
-            const onward = el('div', { style: { display: 'grid', gap: '7px', marginTop: '8px' } },
-                el('div', {
-                    className: 'aethermoor-ui-text',
-                    text: nextZone.visited === true
-                        ? `Visited region: ${nextZone.name} (${nextZone.geography?.description || 'unknown'}).`
-                        : 'Choose one of the 3 onward roads before departing. Unchosen flavors return to the deck.'
-                })
-            );
+            const onward = el('div', {
+                style: { display: 'grid', gap: '7px', marginTop: '8px' }
+            });
 
             if (nextZone.visited !== true && onwardOptions.length > 0) {
                 const activeId = currentZone.chosenOnwardId || onwardOptions[0].id;
                 const history = world.flavorHistory || {};
-
-                for (const option of onwardOptions) {
-                    const isSelected = option.id === activeId;
-                    const namedPlace = option.regionName && option.settlementName
-                        ? `${option.regionName} / ${option.settlementName}`
-                        : option.regionName || option.settlementName || null;
-                    onward.appendChild(el('button', {
-                        type: 'button',
-                        className: 'aethermoor-trade-option',
-                        attrs: { 'aria-pressed': String(isSelected) },
-                        disabled: !canChangeRoads,
-                        onClick: async e => {
-                            if (isSelected) return;
-                            e.currentTarget.disabled = true;
-                            await runAethermoorPanelCase(
-                                host,
-                                'world',
-                                { name: 'select_onward_road', kind: 'world', action: 'select_onward', optionId: option.id },
-                                `Selected ${option.direction} Road (${namedPlace || option.flavorLabel}).`
-                            );
-                        }
-                    },
-                        el('div', {
-                            className: 'aethermoor-vendor-name',
-                            text: `${option.direction} Road${namedPlace ? ` · ${namedPlace}` : ''} · ${option.flavorLabel}${isSelected ? ' [SELECTED]' : ''}${option.swerved ? ' · SWERVED' : ''}`
-                        }),
-                        el('div', {
-                            className: 'aethermoor-vendor-detail',
-                            text: `Terrain: ${option.geographyLabel}${option.transitBridge ? ` · Via ${option.transitBridge}` : ''}`
-                        }),
-                        el('div', {
-                            className: 'aethermoor-ui-text',
-                            style: { marginTop: '3px' },
-                            text: option.rumor || option.flavorHook || ''
-                        })
-                    ));
-                }
 
                 const activeDiffKey = currentZone.onwardDifficulty || 'standard';
                 const diffRow = el('div', { className: 'aethermoor-action-row' });
@@ -6898,17 +6933,6 @@ function gearItemSummary(item) {
                     diffRow
                 );
 
-                const activeOption = onwardOptions.find(entry => entry.id === activeId) || onwardOptions[0];
-                const activeTargetLabel =
-                    activeOption.settlementName ||
-                    activeOption.regionName ||
-                    activeOption.flavorLabel;
-                const activeDiff = ZONE_DIFFICULTIES[activeDiffKey] || ZONE_DIFFICULTIES.standard;
-                addTravelAction(
-                    onward,
-                    `Travel ${activeOption.direction} · ${activeTargetLabel} (z${nextZone.number} · ${activeDiff.label})`,
-                    nextSettlement.locationId
-                );
 
                 const slotSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
                     onwardOptions.map(o => el('option', {
@@ -6964,18 +6988,23 @@ function gearItemSummary(item) {
                     el('summary', { className: 'aethermoor-ui-heading', text: 'SWERVE ROAD (OVERRIDE DICE)' }),
                     slotSelect, flavorSelect, terrainSelect, pitchInput, applySwerve
                 ));
-            } else {
-                addTravelAction(onward, `Travel onward to ${nextZone.name} (z${nextZone.number})`, nextSettlement.locationId);
             }
 
-            host.appendChild(el('details', {
-                className: 'aethermoor-knowledge',
-                open: Boolean(renderWorldTab.onwardOpen),
-                onToggle: e => { renderWorldTab.onwardOpen = e.currentTarget.open; }
-            },
-                el('summary', { className: 'aethermoor-ui-heading', text: `ONWARD CROSSROADS (z${nextZone.number})` }),
-                onward
-            ));
+            if (nextZone.visited !== true && onwardOptions.length > 0) {
+                host.appendChild(el('details', {
+                    className: 'aethermoor-knowledge',
+                    open: Boolean(renderWorldTab.onwardOpen),
+                    onToggle: e => {
+                        renderWorldTab.onwardOpen = e.currentTarget.open;
+                    }
+                },
+                    el('summary', {
+                        className: 'aethermoor-ui-heading',
+                        text: 'REGIONAL SETTINGS · DIFFICULTY & SWERVE'
+                    }),
+                    onward
+                ));
+            }
         }
     }
 

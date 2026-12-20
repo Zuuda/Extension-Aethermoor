@@ -11963,14 +11963,18 @@ function resolveSelectedQuestEvent(test) {
         `Cannot find discovery from state ${discovery.state}`
     );
 
-    const isImmediateOnSiteCompletion =
-        gate?.step === quest.gates &&
-        !quest.objectiveResolution &&
-        !(quest.structureV2?.family === 'retrieve_item' && quest.requiresDelivery !== false) &&
-        quest.structureV2?.family !== 'rescue_person';
-
-    if (test.deferCompletion === true && isImmediateOnSiteCompletion) {
+    /*
+     * All GM-authored discoveries belong to the retained reply.
+     * This includes cargo recovery, locating a missing person and
+     * intermediate discoveries, not merely immediate payouts.
+     *
+     * The interceptor commits retained discoveries before queued
+     * movement, allowing a return journey to recognize its passenger
+     * or cargo. Manual player confirmations remain immediate.
+     */
+    if (test.deferCompletion === true) {
         state.pendingQuestCompletions ||= [];
+
         const pendingId = `found:${discovery.id}`;
         const existingPending = state.pendingQuestCompletions.find(
             entry => entry.id === pendingId

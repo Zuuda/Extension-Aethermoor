@@ -714,8 +714,32 @@ export function shadowMechanics(crew) {
  * only display the next chaseable rung.
  */
 
+/*
+ * Landmark progression replaces the retired Trail Sign chain.
+ * Historical investigations retain their full credit. Landmarks
+ * discovered through those investigations are already included in
+ * that credit and must not be counted a second time.
+ * Ordinary travel receipts are unique, replay-safe discovery records.
+ */
+export function landmarkProgress(state) {
+    const legacyCredit = Math.max(
+        Number(state?.stats?.trailSigns || 0),
+        Object.keys(state?.trailSignSteps || {}).length
+    );
+
+    const discoveries = Object.values(state?.travelSteps || {})
+        .filter(step => step?.event === 'point_of_interest')
+        .length;
+
+    return Math.max(
+        Number(state?.stats?.landmarks || 0),
+        legacyCredit + discoveries
+    );
+}
+
 export function achievementBonuses(crew) {
     const unlocked = new Set(
+
         Array.isArray(crew?.achievements) ? crew.achievements : []
     );
     const totals = { qtikHp: 0, tansyHp: 0, atk: 0, def: 0, luk: 0 };

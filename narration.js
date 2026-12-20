@@ -3082,7 +3082,11 @@ export function settlementShopBriefingPacket(state, settlement, stock) {
             ? `heals ${item.heal} HP`
             : 'clears debuffs';
 
-        return `${name} (${effect}): ${item.buyPrice}s`;
+        const price = Math.floor(
+            item.buyPrice * (100 - Number(stock.herbalistDiscountPct || 0)) / 100
+        );
+
+        return `${name} (${effect}): ${price}s`;
     });
 
     return [

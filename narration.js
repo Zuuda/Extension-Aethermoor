@@ -1759,8 +1759,10 @@ export function innRestNarrationPacket(result) {
     return [
         'PRIVATE INN ROOM PAYMENT — do not recite this heading.',
         `The crew paid ${result.receipt.cost}s for ${recovery.roomLabel} at the inn.`,
-        'The silver deduction is already applied to saved state.',
-        'Do NOT fast-forward them to sleep or narrate them resting yet—they may still eat, drink, or talk in the common room before heading up to the room.'
+        'LODGING ONLY: The room payment has already been deducted. Never charge for this room again.',
+        'Meals, additional drinks, table extras and baths are separate purchases. They are NOT included in the room payment. Report any newly confirmed orders through the civilian EXPENSE rule.',
+        'Do not fast-forward the crew to sleep or narrate them resting yet. They may still eat, drink, socialize or conduct other business before retiring.'
+
     ].join('\n');
 }
 
@@ -3765,18 +3767,34 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
 export function civilianExpensePacket() {
     return [
         'CIVILIAN SILVER STANDARD:',
-        '- Silver is the only coin. Whole numbers, minimum 1s. Ordinary prices do not scale with region or crew level.',
-        '- Breakfast or midday stew: 1s per serving. House supper: 2s per serving. Prime roast or upscale specialty: 3s per serving.',
-        '- Every meal includes bread and one house drink. Never charge separately for those inclusions.',
-        '- Optional shared table extras: 1s per bundle, not per diner. Hot bath: 2s per tub.',
-        '- Count servings actually ordered, not party members. Examples: two breakfasts = 2s; four breakfasts = 4s; four house suppers plus shared extras = 9s.',
+        'Silver is the only coin. Whole numbers, minimum 1s. Civilian prices never scale with region or crew level.',
+        '',
+        'INN AND TAVERN PRICES:',
+        '- Breakfast or midday stew: 1s per serving.',
+        '- House supper: 2s per serving.',
+        '- Prime roast or upscale specialty: 3s per serving.',
+        '- Bread and one house drink are included with each meal.',
+        '- Additional shared table extras or extra pitcher: 1s per bundle.',
+        '- Hot bath: 2s per tub.',
         '- Small inns serve a regional breakfast pot and nightly house supper. Larger establishments may offer richer specialties.',
-        '- Rooms are paid through the UI: common 1s, private 2s, luxurious 5s. Never include lodging, Blacksmith or Herbalist purchases in civilian expenses.',
-        '- Charge once when an order is confirmed or paid, never again when served, consumed, recalled or mentioned at departure. Asking about prices is free.',
-        '- For a new civilian expense emit one itemized total inside <plan>. The amount must match the price stated in prose and cannot exceed available silver.',
-        '  <AETHERMOOR:EXPENSE amount="X" reason="short itemized summary" />'
+        '',
+        'SEPARATE PAYMENT CHANNELS:',
+        '- ROOMS ONLY: lodging is purchased through the UI. Common 1s, private 2s, luxurious 5s. Never report lodging through EXPENSE.',
+        '- FOOD, EXTRA DRINKS AND BATHS: these are NOT included with lodging. The GM must report newly confirmed orders through EXPENSE, even when the crew has already paid for a room.',
+        '- Blacksmith and Herbalist transactions are handled separately through the UI.',
+        '',
+        'BILLING RULE:',
+        '- Charge once when a new order is accepted or paid. Count actual servings, not party size.',
+        '- An order in the user message counts when the establishment accepts it in your reply. Do not wait for the player to explicitly describe handing over coins.',
+        '- Do not charge for price inquiries, previously billed orders, included bread or house drinks, or merely serving or eating something already purchased.',
+        '- Do not assume complimentary meals or an unpaid tab merely because a room was rented.',
+        '- State the total naturally in prose and emit ONE matching itemized EXPENSE tag inside <plan>. Never exceed available silver.',
+        '- Example ONLY: two house suppers plus shared extras cost 5s:',
+        '  <AETHERMOOR:EXPENSE amount="5" reason="2 house suppers at 2s each + shared extras 1s" />',
+        '- Substitute the actual total and items. No new purchase means no EXPENSE tag.'
     ].join('\n');
 }
+
 
 export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) {
     const lines = [];

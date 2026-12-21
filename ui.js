@@ -4860,10 +4860,57 @@ function gearItemSummary(item) {
             text: 'CREW ABILITIES'
         }));
 
+        const crewAbilityGroups = [];
+
+        const copyAllAbilities = makeAethermoorAction(
+            'Copy All Abilities for Chat',
+            'world',
+            async () => {
+                try {
+                    const groupsHtml = crewAbilityGroups.map(group => {
+                        const color = group.owner === 'qtik'
+                            ? '#38bdf8'
+                            : '#c084fc';
+
+                        const rows = group.abilities.map(ability => {
+                            const abilityColor = ability.label.startsWith('★')
+                                ? '#ffd166'
+                                : '#ffffff';
+
+                            return `<div style="padding:7px 0;border-top:1px solid #26303c;">` +
+                                `<b style="color:${abilityColor};">${escapeSystemLogHtml(ability.label)}</b>` +
+                                `<div style="color:#bdc9d7;margin-top:2px;">${escapeSystemLogHtml(ability.description)}</div>` +
+                                '</div>';
+                        }).join('');
+
+                        return `<div style="margin-top:12px;">` +
+                            `<b style="color:${color};font-size:13px;">${escapeSystemLogHtml(group.label.toUpperCase())}</b>` +
+                            rows + '</div>';
+                    }).join('');
+
+                    const html =
+                        '<div style="background:#12161c;color:#d0d7de;border:1px solid #2b3542;border-left:3px solid #c084fc;padding:10px;font:12px/1.5 Segoe UI,sans-serif;max-width:560px;">' +
+                        '<b style="color:#c084fc;">SYSTEM LOG // CREW ABILITIES</b>' +
+                        `<div style="color:#9caab8;">Level ${level} · Current equipment and formation</div>` +
+                        groupsHtml +
+                        '</div>';
+
+                    await copyTextToClipboard(html);
+                    toastr.info('All crew abilities copied for chat.', 'Aethermoor');
+                } catch (error) {
+                    toastr.error(error.message || String(error), 'Aethermoor');
+                }
+            }
+        );
+
+        copyAllAbilities.style.marginTop = '8px';
+        abilityDrawer.appendChild(copyAllAbilities);
+
         for (const [owner, label, options] of [
             ['qtik', 'Q’tik', qtikCombatOptionsFor(state)],
             ['tansy', 'Tansy', tansyCombatOptionsFor(state)]
         ]) {
+
             const abilities = options.map(option => ({
                 label: option.label,
                 description: abilityDescriptions[owner][option.value]
@@ -4885,6 +4932,30 @@ function gearItemSummary(item) {
 
                 abilities.push({ label: `★ ${keystone.trinket.name}`, description });
             }
+
+            const clipboardAbilities = [...abilities];
+
+            if (owner === 'tansy' && shadowUiUnlocked(state)) {
+                for (const shadow of crew.shadows?.deck || []) {
+                    const tier = shadowTierFromLevel(shadow.sourceMobLevel);
+                    const name = SHADOW_TYPE_LABELS[shadow.type] || shadow.type;
+                    const count = crew.shadows.active?.find(
+                        entry => entry.id === shadow.id
+                    )?.count || 0;
+
+                    clipboardAbilities.push({
+                        label: `${name}${shadow.type === 'archer' ? '' : ` · Tier ${tier}`}`,
+                        description: shadowSummaryText(shadow.type, tier) +
+                            (count > 0 ? ` · Active ×${count}` : ' · Bound, inactive')
+                    });
+                }
+            }
+
+            crewAbilityGroups.push({
+                owner,
+                label,
+                abilities: clipboardAbilities
+            });
 
             abilityDrawer.appendChild(el('div', {
                 className: 'aethermoor-ui-heading',
@@ -8101,10 +8172,11 @@ function gearItemSummary(item) {
                     'Enemies roll normally on Exchanges 2–3' +
                     (maxIcePatches > 1 ? ' (Permafrost Seal suppresses enemy roll-6 spikes on Ex2–3).' : '.'),
                 drink:
-                    'Choose a stocked potion below. Four potions per ' +
-                    'character per encounter, including cleansing tonics. ' +
-                    'Healing/cleansing occurs before exchanges. Ordinary ' +
-                    'attack rolls continue, but Ice Melee/Bodyguard bonuses do not.'
+                    'Consume a potion or cleansing tonic from shared inventory. ' +
+                    'Limited to four uses per character per encounter. ' +
+                    'Healing or cleansing occurs before exchanges. Ordinary ' +
+                    'attacks continue without Ice Melee or Bodyguard bonuses.'
+
             },
             tansy: {
                 visor:
@@ -8141,9 +8213,10 @@ function gearItemSummary(item) {
                     } missing loose weasels after each full three-exchange ` +
                     'turn while both protagonists and a foe survive.',
                 drink:
-                    'Choose a stocked potion below. Four potions per ' +
-                    'character per encounter, including cleansing tonics. ' +
-                    'Uses this command instead of Visor/Vitals/Overrun.',
+                    'Consume a potion or cleansing tonic from shared inventory. ' +
+                    'Limited to four uses per character per encounter. ' +
+                    'Replaces Tansy’s chosen command for the turn. Her summons continue attacking normally.',
+
                 raise_shadow:
                     'Fuses 3 summon slots (consuming loose weasels if needed) to ' +
                     'summon a bound Shadow from your deck before this turn’s exchanges. ' +

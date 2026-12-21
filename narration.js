@@ -3766,34 +3766,38 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
 export function civilianExpensePacket() {
     return [
         'CIVILIAN SILVER STANDARD:',
-        'Silver is the only coin. Whole numbers, minimum 1s. Civilian prices never scale with region or crew level.',
+        'Silver is the only coin. Whole numbers, minimum 1s per transaction. Civilian prices do not scale with crew level or region number. A morning of ordinary labor earns roughly 5s.',
         '',
-        'INN AND TAVERN PRICES:',
+        'ESTABLISHED PRICES:',
         '- Breakfast or midday stew: 1s per serving.',
         '- House supper: 2s per serving.',
         '- Prime roast or upscale specialty: 3s per serving.',
         '- Bread and one house drink are included with each meal.',
         '- Additional shared table extras or extra pitcher: 1s per bundle.',
         '- Hot bath: 2s per tub.',
+        '- Count actual servings ordered, not party size. Packed meals and takeaway provisions are purchases too.',
         '- Small inns serve a regional breakfast pot and nightly house supper. Larger establishments may offer richer specialties.',
         '',
-        'SEPARATE PAYMENT CHANNELS:',
-        '- ROOMS ONLY: lodging is purchased through the UI. Common 1s, private 2s, luxurious 5s. Never report lodging through EXPENSE.',
-        '- FOOD, EXTRA DRINKS AND BATHS: these are NOT included with lodging. The GM must report newly confirmed orders through EXPENSE, even when the crew has already paid for a room.',
-        '- Blacksmith and Herbalist transactions are handled separately through the UI.',
+        'ORDINARY GOODS AND SERVICES:',
+        '- You may establish reasonable local prices for mundane purchases such as bedrolls, rope, maps, lanterns, oil, clothing, provisions, stationery, transport and ordinary civilian services.',
+        '- Respect prices already established in conversation. Otherwise judge the price from craftsmanship, quantity and the purchasing power above. Do not turn these examples into a mandatory shopping list.',
+        '- Mundane goods have fictional utility only. Never grant mechanical equipment stats, combat consumables, currency rewards or automatic quest progress through civilian purchases.',
         '',
-        'BILLING RULE:',
-        '- Charge once when a new order is accepted or paid. Count actual servings, not party size.',
-        '- An order in the user message counts when the establishment accepts it in your reply. Do not wait for the player to explicitly describe handing over coins.',
-        '- Do not charge for price inquiries, previously billed orders, included bread or house drinks, or merely serving or eating something already purchased.',
-        '- Do not assume complimentary meals or an unpaid tab merely because a room was rented.',
-        '- State the total naturally in prose and emit ONE matching itemized EXPENSE tag inside <plan>. Never exceed available silver.',
-        '- Example ONLY: two house suppers plus shared extras cost 5s:',
-        '  <AETHERMOOR:EXPENSE amount="5" reason="2 house suppers at 2s each + shared extras 1s" />',
-        '- Substitute the actual total and items. No new purchase means no EXPENSE tag.'
+        'BILLING:',
+        '- Every NEW civilian purchase completed in this reply requires an EXPENSE report. This includes purchases described in passing, summarized shopping trips and purchases made before departing town.',
+        '- An order counts when the establishment accepts it. Do not wait for the player to explicitly describe handing over coins.',
+        '- If the narration establishes that the crew bought, paid for or received purchased goods, the matching expense must appear in the reporting block. Mentioning the price in prose does not deduct silver.',
+        '- Never bill a quotation, declined offer, gift, previously paid order, included meal accompaniment or the later consumption of something already purchased.',
+        '- Lodging, Blacksmith equipment and Herbalist consumables are paid through the UI. Never bill those transactions through EXPENSE. Lodging does not include meals, extra drinks or baths.',
+        '- Combine new civilian purchases into one itemized total per reply, up to 20s per EXPENSE tag. For larger purchases split the actual total across non-overlapping tags of at most 20s each. Never exceed available silver.',
+        '- Report the actual amount as digits without a currency suffix. Example: <AETHERMOOR:EXPENSE amount="3" reason="Breakfast for two and shared extras" />',
+        '',
+        'CARRIED SUPPLIES:',
+        '- When purchases change what the crew carries, ALSO report the complete updated mundane supplies list through SUPPLIES. Preserve unrelated existing supplies and quantities.',
+        '- Meals consumed immediately need only EXPENSE. Packed provisions and durable travel goods normally require both EXPENSE and SUPPLIES.',
+        '- SUPPLIES records possession, not payment. EXPENSE records payment, not possession. Neither substitutes for the other.'
     ].join('\n');
 }
-
 
 export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) {
     const lines = [];

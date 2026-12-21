@@ -473,6 +473,16 @@ export function qtikMaxIcePatchCharges(crew) {
     return equippedTrinket(crew, 'qtik')?.trinket?.id === 'permafrost_seal' ? 2 : 1;
 }
 
+/*
+ * Keystones use the standard hybrid accessory budget.
+ * Their ability is the build choice. No independent tuning or
+ * quality roll competes with the stronger-copy acquisition rule.
+ */
+export function keystoneAllocation(owner, rawStat) {
+    assert(['tansy', 'qtik'].includes(owner), 'Invalid Keystone owner');
+    return gearAllocation(owner, 'ring1', rawStat, 2);
+}
+
 export function rollTrinketFromState(
     state,
     zone,
@@ -522,15 +532,14 @@ export function rollTrinketFromState(
             : allCandidates;
     const { owner, slot, def } = pool[roll(state, pool.length) - 1];
 
-    const variant = owner === 'tansy'
-        ? (roll(state, 2) === 1 ? 'luck' : 'vitality')
-        : (roll(state, 2) === 1 ? 'bulwark' : 'vitality');
+    const bonus = lootBonus(owner, slot, null, rawStat);
 
     return {
         name: `${ZONE_LOOT_MATERIALS[zone]} ${def.name}`,
         owner,
         slot,
-        variant,
+        variant: null,
+        keystoneAllocationVersion: 1,
         rarity: rarityInfo.label,
         rarityColor: rarityInfo.color,
         rawStat,
@@ -538,8 +547,8 @@ export function rollTrinketFromState(
         bound: true,
         classRestricted: false,
         tradeStreamEligible: false,
-        allocation: legacyGearBonus(owner, slot, { stat: rawStat, variant }),
-        bonus: lootBonus(owner, slot, variant, rawStat),
+        allocation: clone(bonus.allocation),
+        bonus,
         trinket: {
             id: def.id,
             name: def.name,
@@ -1201,7 +1210,7 @@ export function lootBonus(
         (owner === 'qtik' && slot === 'amulet');
 
     const allocation = isKeystoneSlot
-        ? legacyGearBonus(owner, slot, { stat, variant })
+        ? keystoneAllocation(owner, stat)
         : gearAllocation(owner, slot, stat, qualityRoll);
 
     return {

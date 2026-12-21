@@ -19982,14 +19982,31 @@ function composeAethermoorMemo(entries, state = null) {
         )
     );
 
-    if (civilianBillingAvailable) {
-        sections.push([
-            '## CIVILIAN PURCHASE CHECK',
-            'Before closing <plan>, check whether this reply confirms a NEW purchase of food, extra drinks, table extras or baths.',
-            'If yes, use the Civilian Silver Standard and report ONE itemized total: <AETHERMOOR:EXPENSE amount="X" reason="items and quantities" />.',
-            'Room payments cover lodging ONLY. Meals are separate. Never charge an already-paid order twice. No new purchase means no expense tag.'
-        ].join('\n'));
-    }
+    /*
+     * Give the narrator a consistent reporting position alongside
+     * its ordinary status and continuity formatting. An empty report
+     * is valid. Missing reports cannot update saved campaign state.
+     * Keep this section last, after all event-specific instructions.
+     */
+    sections.push([
+        '## REQUIRED REPLY FOOTER',
+        'After the story and ordinary page/status footer, immediately before any <template> continuity notes, emit exactly ONE <plan>...</plan> block in the actual reply text.',
+        'This block contains structured AETHERMOOR event tags only. Do not include explanations, reasoning, Markdown fences or examples.',
+        'Include every applicable report requested above, including naming and registration tags for newly introduced System content. A visible System card or <template> note does not register anything by itself.',
+        ...(civilianBillingAvailable
+            ? [
+                '',
+                'PURCHASE CHECK: Did the crew order or buy anything new in THIS reply, including meals, takeaway provisions, mundane equipment, supplies or services before departure?',
+                '- If yes, include the matching itemized EXPENSE report for the actual silver spent. Exclude UI-paid transactions and previously paid orders.',
+                '- If carried supplies changed, include the complete updated SUPPLIES list too.',
+                '- Do not omit these reports merely because the scene subsequently moved elsewhere or another event occurred.',
+                '- Never charge for a quotation or invent a purchase.'
+            ]
+            : []),
+        '',
+        'OUTPUT FORMAT: Put all applicable event tags together between the opening <plan> and closing </plan> tags. Use the exact event syntax and IDs supplied above.',
+        'When there are genuinely no applicable reports, write exactly <plan></plan>. Never omit the reporting block.'
+    ].join('\n'));
 
     return {
         text: sections.join('\n\n---\n\n'),

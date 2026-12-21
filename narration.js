@@ -2635,6 +2635,142 @@ export function combatTacticalReport(turn, labels) {
     return { summary, health, details, damage, enemyHealing, netLoss };
 }
 
+/*
+ * The player-facing ledger retains every exchange and calculation.
+ * The GM needs consequences and distinctive abilities, not telemetry.
+ * Collapse repeated effects into one compact record per turn.
+ */
+function compactCombatFacts(turn, labels) {
+    if (!turn) return [];
+
+    const name = id => labels.get(id) || 'an opponent';
+    const lines = [];
+    const damage = turn.damageEvents || [];
+    const vitality = turn.vitalityEvents || [];
+    const tactics = turn.tacticalEvents || [];
+    const afflictions = turn.afflictionEvents || [];
+    const defenses = turn.defenseEvents || [];
+    const sum = rows => rows.reduce(
+        (total, entry) => total + Number(entry.amount || 0), 0
+    );
+
+    const consequences = [];
+
+    const defeated = damage.filter(entry => entry.defeated);
+    if (defeated.length) {
+        consequences.push(
+            'Defeated: ' + defeated.map(entry => {
+                const source = COMBAT_DAMAGE_NAMES[entry.source];
+                const special = !['attack', 'overrun'].includes(entry.source);
+                return name(entry.target) +
+                    (special && source ? ` (${source})` : '');
+            }).join(', ')
+        );
+    }
+
+    const dealt = sum(damage);
+    const enemyHealing = sum(tactics.filter(e => e.type === 'enemy_heal'));
+    if (dealt > 0) consequences.push(`${dealt} damage dealt`);
+    if (enemyHealing > 0) consequences.push(`${enemyHealing} enemy HP restored`);
+
+    for (const [owner, label] of [
+        ['qtik', 'Q’tik'],
+        ['tansy', 'Tansy’s Veil']
+    ]) {
+        const events = vitality.filter(e => e.owner === owner);
+        const taken = sum(events.filter(e => e.kind === 'damage'));
+        const healed = sum(events.filter(e => e.kind === 'healing'));
+        const before = turn.startingHealth?.[owner];
+        const after = owner === 'qtik'
+            ? turn.crewCondition?.qtikHp
+            : turn.crewCondition?.tansyHp;
+
+        if (taken || healed) {
+            const changes = [
+                taken ? `−${taken}` : null,
+                healed ? `+${healed} restored` : null
+            ].filter(Boolean).join(', ');
+            consequences.push(
+                `${label}: ${changes}` +
+                (Number.isFinite(before) && Number.isFinite(after)
+                    ? ` (${before} → ${after})` : '')
+            );
+        }
+    }
+
+    if (consequences.length) {
+        lines.push(consequences.join('; ') + '.');
+    }
+
+    const effects = new Set();
+
+    for (const event of tactics) {
+        if (event.type === 'stun') {
+            effects.add(event.intercepted
+                ? `${name(event.target)} intercepted Stun intended for ${name(event.intended)}`
+                : `${name(event.target)} stunned`);
+        }
+        if (event.type === 'ice_patch') {
+            effects.add(`Ice Patch knocked down ${event.count} foes`);
+        }
+        if (event.type === 'guard' && event.reason === 'intercept') {
+            effects.add(`${name(event.source)} intercepted the attack`);
+        }
+        if (event.type === 'guard' && event.reason === 'visor') {
+            effects.add('Visor coordinated a Guard bypass');
+        }
+        if (event.type === 'visor' || event.type === 'visor_passive') {
+            effects.add(`Visor disrupted ${name(event.target)}`);
+        }
+        if (event.type === 'cover') {
+            effects.add('Brute Cover protected the backline');
+        }
+        if (event.type === 'enemy_heal') {
+            effects.add(event.method === 'aether_drain'
+                ? `${name(event.source)} siphoned health`
+                : `${name(event.source)} healed ${name(event.target)}`);
+        }
+    }
+
+    if (defenses.length) effects.add('Bodyguard intercepted or split incoming shots');
+
+    for (const event of vitality) {
+        if (event.source === 'umbral_ward') effects.add('Umbral Ward sacrificed a loose weasel to protect Tansy');
+        if (event.source === 'shadow_warder') effects.add('Shadow-Warder sacrificed itself to save Tansy at 1 Veil');
+        if (event.source === 'spiked_carapace') effects.add('Spiked Carapace reflected damage onto Q’tik');
+        if (event.source === 'grave_chill') effects.add('Grave Rot caused internal decay');
+        if (event.source === 'bodyguard_cleave') effects.add('Bodyguard blocked Cleave splash');
+    }
+
+    for (const source of ['keen_edge', 'thorns_ward', 'shadow_mender']) {
+        if (damage.some(entry => entry.source === source)) {
+            effects.add(`${COMBAT_DAMAGE_NAMES[source]} triggered`);
+        }
+    }
+
+    for (const event of afflictions) {
+        const label = COMBAT_AFFLICTIONS[event.type]?.name;
+        if (event.action === 'applied' && label) effects.add(`${label} applied`);
+        if (event.action === 'mender' && label) effects.add(`Shadow-Mender eased ${label}`);
+        if (event.action === 'immunity') effects.add('Cleansing Tonic cleared afflictions and granted immunity');
+    }
+
+    for (const note of turn.controlNotes || []) {
+        if (/Stun cancelled|reinforcements arrived|Summoned|Unfused|Swarm Momentum/i.test(note)) {
+            effects.add(note);
+        }
+    }
+
+    if (turn.crewCondition?.weaselsDestroyed > 0) {
+        effects.add(`${turn.crewCondition.weaselsDestroyed} loose weasels lost`);
+    }
+
+    if (effects.size) lines.push([...effects].join('; ') + '.');
+
+    if (!lines.length && turn.summary) lines.push(turn.summary);
+    return lines;
+}
+
 function combatTurnFacts(turn, labels) {
     if (!turn) return [];
 
@@ -2879,12 +3015,9 @@ export function combatNarrationPacket(result, actions) {
         );
 
         return [
-            'COMBAT ESCAPE RESULT: narrate naturally.',
+            'COMBAT ESCAPE RESULT: portray briefly in 1–3 sentences.',
             ...(failedTurn
-                ? [
-                    ...combatAfflictionGlossary([failedTurn]),
-                    ...combatTurnFacts(failedTurn, fleeLabels)
-                ]
+                ? compactCombatFacts(failedTurn, fleeLabels)
                 : []),
 
             result.flee?.success
@@ -2952,7 +3085,7 @@ export function combatNarrationPacket(result, actions) {
                 : '');
 
     const lines = [
-        'Dramatize this combat turn in motion—show Q’tik’s and Tansy’s real actions, skills, and kit without inventing extra attacks, injuries, enemy behavior, or outcomes.',
+        'Portray this unresolved combat turn in 1–3 concise sentences. Show the most meaningful action and consequence, then leave the next decision to the player. Do not invent attacks, injuries or outcomes.',
         `- **Actions:** ${actions?.qtik ? `Q'tik: ${qtikLabel}` : "Q'tik: down (0 HP)"}; ${actions?.tansy ? `Tansy: ${tansyLabel}` : 'Tansy: down (0 HP)'}.`
     ];
 
@@ -2977,21 +3110,9 @@ export function combatNarrationPacket(result, actions) {
 
     if (narrativeTurn) {
         lines.push(
-            ...combatAfflictionGlossary([narrativeTurn]),
-            ...combatTurnFacts(narrativeTurn, foeNames),
-            'Use these numbers to judge severity and describe actual consequences. System health bars, damage feedback and affliction descriptions are visible to the crew. Mention meaningful figures selectively; do not recite the ledger. The numerical records take precedence over abbreviated turn prose. Use established creature identities in prose, never mechanical role labels as names.'
+            ...compactCombatFacts(narrativeTurn, foeNames),
+            'These are authoritative outcomes, not a narration checklist. Use the figures to judge severity without reciting the ledger.'
         );
-    }
-
-    if (narrativeTurn?.summary) {
-        lines.push(`- **Turn beat:** ${narrativeTurn.summary}`);
-
-    } else {
-        const notableBeats = (narrativeTurn?.exchanges || [])
-            .flatMap(exchange => exchange.events || []);
-        if (notableBeats.length > 0) {
-            lines.push(`- **Turn beats:** ${notableBeats.join(' ')}`);
-        }
     }
 
     const living = (result.summary?.encounter?.foes || [])
@@ -3106,52 +3227,55 @@ export function combatRecapParts(receipt, state = null) {
             (cue ? ` [fiction cue: ${cue}]` : '');
     });
 
+    const roster = receipt.foeRoster || [];
+    const hasBoss = roster.some(foe => foe.role === 'boss');
+    const hasElite = roster.some(foe => foe.role === 'elite');
+
+    const pacing = hasBoss
+        ? 'REGIONAL BOSS: 2–3 compact paragraphs, approximately 140–220 words. Give the decisive confrontation appropriate weight.'
+        : hasElite
+            ? 'ELITE: 1–2 short paragraphs, approximately 80–140 words. Emphasize the main tactical exchange and decisive outcome.'
+            : 'ORDINARY ENCOUNTER: 2–4 sentences, approximately 50–90 words. Treat this as a brief interruption to the adventure.';
+
     const battleLines = [
-        'Dramatize this completed fight beat-by-beat from the crew’s decision to engage—choreograph Q’tik’s and Tansy’s real skills, teamwork, and kit in motion rather than skipping straight to the enemy’s collapse.',
-        '- Stick strictly to the turn outcomes below (do not add extra foes, injuries, enemy abilities, or retries; the fight is already resolved—do not ask whether to fight or roll another turn).',
-        ...(rosterLabels.length > 0
-            ? [`- **Foes:** ${rosterLabels.join(', ')}.`]
+        'COMPLETED COMBAT: Portray this as one continuous, concise action sequence.',
+        `NARRATIVE WEIGHT: ${pacing}`,
+        'This length applies to combat prose only. System cards and subsequent roleplay are separate.',
+        'The records below establish facts, NOT a checklist of things to narrate. Select one or two memorable moments and compress everything else into the flow of the fight.',
+        'Do not narrate individual turns, exchanges, repeated attacks, healing ticks or every enemy death separately. Never replay events already portrayed in chat.',
+        'Show the crew’s actual teamwork and abilities. Preserve casualties, meaningful injuries, reinforcements and the recorded outcome. Never invent attacks, injuries, opponents or retries.',
+        'Use established opponent identities. Reinforcements appear only when called. Numbers are private severity references unless particularly meaningful in character.',
+        ...(rosterLabels.length
+            ? [`Opponents: ${rosterLabels.join(', ')}.`]
             : [])
     ];
-    battleLines.push(
-        '- Preserve registered opponent identities and their established appearances. For unnamed opponents, reuse their descriptions from the discovery scene or invent fitting physical identities from their cues. Never print opponent numbers or use combat roles as fictional names.',
-        '- Reinforcements are not present at the opening of combat. Introduce them only when their arrival is recorded.',
-        '- The crew can see System health bars, damage feedback and inspectable afflictions. Use meaningful figures selectively to convey impact, danger and recovery. Do not reproduce a spreadsheet or narrate dice rolls.',
-        '- Numerical records are authoritative. Damage contributions are already included in the outcome; do not turn them into additional attacks. End-of-turn conditions precede victory rewards and respawns.',
-        ...combatAfflictionGlossary(receipt.narrativeTurns)
-    );
 
     for (const turn of receipt.narrativeTurns || []) {
-        const beat = turn.summary || summarizeLegacyTurn(turn);
-        if (turn.actions?.flee === true) {
-            const retaliationVictory =
-                turn === receipt.narrativeTurns.at(-1) &&
-                (turn.damageEvents || []).some(event =>
-                    event.source === 'thorns_ward' && event.defeated
-                );
+        const actions = turn.actions || {};
+        const actionText = actions.flee
+            ? 'Escape attempt failed'
+            : `Q’tik: ${actions.qtik || 'down'}; Tansy: ${actions.tansy || 'down'}`;
 
-            battleLines.push(`- **Turn ${turn.turn}** (Flee failed): ${beat}`);
-
-            if (retaliationVictory) {
-                battleLines.push(
-                    '  The escape attempt failed. The enemy caught up and struck, ' +
-                    'but Q’tik’s Thorns Ward retaliated and defeated the last ' +
-                    'opponent. This is a genuine victory, not a successful escape. ' +
-                    'Do not invent an additional deliberate attack.'
-                );
-            }
-        } else {
-            const recipients = combatRecipientText(turn, foeNames);
-            battleLines.push(
-                `- **Turn ${turn.turn}** (Q'tik: ${turn.actions.qtik}; Tansy: ${turn.actions.tansy}):`,
-                ...(recipients ? [`  ${recipients}`] : []),
-                `  ${beat}`
-            );
-        }
+        const facts = compactCombatFacts(turn, foeNames);
+        const focus = turn.recipients?.attacks?.find(entry => entry.target)?.target;
 
         battleLines.push(
-            ...combatTurnFacts(turn, foeNames).map(line => `  ${line}`)
+            `- ${actionText}` +
+                (focus ? `; focus: ${foeNames.get(focus) || 'opponent'}` : '') +
+                `. ${facts.length ? facts.join(' ') : summarizeLegacyTurn(turn)}`
         );
+
+        if (
+            actions.flee &&
+            turn === receipt.narrativeTurns.at(-1) &&
+            (turn.damageEvents || []).some(event =>
+                event.source === 'thorns_ward' && event.defeated
+            )
+        ) {
+            battleLines.push(
+                'The failed escape ended in victory through Thorns Ward retaliation, without another deliberate attack.'
+            );
+        }
     }
 
     if (receipt.death) {

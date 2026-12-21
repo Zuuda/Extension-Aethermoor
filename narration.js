@@ -3229,28 +3229,27 @@ export function combatRecapParts(receipt, state = null) {
             (cue ? ` [fiction cue: ${cue}]` : '');
     });
 
-    const roster = receipt.foeRoster || [];
-    const hasBoss = roster.some(foe => foe.role === 'boss');
-    const hasElite = roster.some(foe => foe.role === 'elite');
-
-    const pacing = hasBoss
-        ? 'REGIONAL BOSS: 2–3 compact paragraphs, approximately 140–220 words. Give the decisive confrontation appropriate weight.'
-        : hasElite
-            ? 'ELITE: 1–2 short paragraphs, approximately 80–140 words. Emphasize the main tactical exchange and decisive outcome.'
-            : 'ORDINARY ENCOUNTER: 2–4 sentences, approximately 50–90 words. Treat this as a brief interruption to the adventure.';
+    /*
+     * Narrative weight follows the actual duration of combat,
+     * independently of enemy classification. Give the GM one
+     * suggested length for the entire scene, never per-turn quotas.
+     */
+    const wordsPerTurn = 150;
+    const turnCount = Math.max(1, receipt.narrativeTurns?.length || 0);
+    const suggestedWords = turnCount * wordsPerTurn;
 
     const battleLines = [
-        'COMPLETED COMBAT: Portray this as one continuous, concise action sequence.',
-        `NARRATIVE WEIGHT: ${pacing}`,
-        'This length applies to combat prose only. System cards and subsequent roleplay are separate.',
-        'The records below establish facts, NOT a checklist of things to narrate. Select one or two memorable moments and compress everything else into the flow of the fight.',
-        'Do not narrate individual turns, exchanges, repeated attacks, healing ticks or every enemy death separately. Never replay events already portrayed in chat.',
-        'Show the crew’s actual teamwork and abilities. Preserve casualties, meaningful injuries, reinforcements and the recorded outcome. Never invent attacks, injuries, opponents or retries.',
-        'Use established opponent identities. Reinforcements appear only when called. Numbers are private severity references unless particularly meaningful in character.',
+        'COMPLETED COMBAT: Dramatize the fight naturally in the established roleplay style.',
+        `Suggested length: approximately ${suggestedWords} words for the fight itself, excluding System cards and subsequent roleplay. This is a guideline, not a quota.`,
+        'The following records establish what happened, in chronological order. You have creative freedom over the choreography, pacing and presentation.',
+        'Preserve the recorded actions, abilities, consequences and outcome. Do not invent additional opponents, injuries, abilities or retries. Do not replay events already portrayed in chat.',
+        'Use established opponent identities. Reinforcements appear only when called. Do not recite turn numbers, dice rolls or the mechanical ledger in prose.',
         ...(rosterLabels.length
             ? [`Opponents: ${rosterLabels.join(', ')}.`]
-            : [])
+            : []),
+        ...combatAfflictionGlossary(receipt.narrativeTurns)
     ];
+
 
     for (const turn of receipt.narrativeTurns || []) {
         const actions = turn.actions || {};

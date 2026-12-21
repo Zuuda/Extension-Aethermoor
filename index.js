@@ -19972,6 +19972,23 @@ function composeAethermoorMemo(entries, state = null) {
         );
     }
 
+    const civilianBillingAvailable = candidates.some(entry =>
+        entry.type === 'economy_reference' ||
+        (
+            entry.type === 'discovery' &&
+            entry.packet?.includes('DEPARTURE FROM SETTLEMENT:')
+        )
+    );
+
+    if (civilianBillingAvailable) {
+        sections.push([
+            '## CIVILIAN PURCHASE CHECK',
+            'Before closing <plan>, check whether this reply confirms a NEW purchase of food, extra drinks, table extras or baths.',
+            'If yes, use the Civilian Silver Standard and report ONE itemized total: <AETHERMOOR:EXPENSE amount="X" reason="items and quantities" />.',
+            'Room payments cover lodging ONLY. Meals are separate. Never charge an already-paid order twice. No new purchase means no expense tag.'
+        ].join('\n'));
+    }
+
     return {
         text: sections.join('\n\n---\n\n'),
         keptEntries: [...locked, ...ordinary, ...reference]

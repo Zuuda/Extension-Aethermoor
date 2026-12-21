@@ -1054,10 +1054,79 @@ function migrateLegacyTrinkets(state) {
         }
     };
 
-    migrateItem(state.crew?.gear?.tansy?.neck);
-    migrateItem(state.crew?.gear?.qtik?.amulet);
-    for (const item of state.inventory?.bagReserves || []) migrateItem(item);
-    for (const item of state.inventory?.activeTradeListings || []) migrateItem(item);
+    const wornTansy = state.crew?.gear?.tansy?.neck;
+    const wornQtik = state.crew?.gear?.qtik?.amulet;
+
+    const needsHybrid = item => Boolean(
+        item?.trinket?.id &&
+        item.keystoneAllocationVersion !== 1
+    );
+
+    const wornNeedsMigration =
+        needsHybrid(wornTansy) || needsHybrid(wornQtik);
+
+    const beforeStats = wornNeedsMigration
+        ? derived(state.crew)
+        : null;
+
+    function migrateKeystone(item, equippedOwner = null) {
+        migrateItem(item);
+        if (!needsHybrid(item)) return;
+
+        const owner = equippedOwner || item.owner ||
+            ['tansy', 'qtik'].find(key =>
+                KEYSTONE_TRINKETS[key].some(def => def.id === item.trinket.id)
+            );
+
+        if (!['tansy', 'qtik'].includes(owner)) return;
+        if (!KEYSTONE_TRINKETS[owner].some(def => def.id === item.trinket.id)) return;
+
+        const slot = owner === 'tansy' ? 'neck' : 'amulet';
+        const stat = Number(item.stat ?? item.rawStat);
+        if (!Number.isInteger(stat) || stat < 1) return;
+
+        const bonus = lootBonus(owner, slot, null, stat);
+
+        item.owner = owner;
+        item.slot = slot;
+        item.rawStat = stat;
+        item.variant = null;
+        item.allocation = clone(bonus.allocation);
+        item.bonus = bonus;
+        item.keystoneAllocationVersion = 1;
+        changed = true;
+    }
+
+    migrateKeystone(wornTansy, 'tansy');
+    migrateKeystone(wornQtik, 'qtik');
+
+    for (const item of state.inventory?.bagReserves || []) {
+        migrateKeystone(item);
+    }
+    for (const item of state.inventory?.activeTradeListings || []) {
+        migrateKeystone(item);
+    }
+
+    if (beforeStats) {
+        const crew = state.crew;
+        const afterStats = derived(crew);
+
+        crew.qtik.hp = scaleHpForMaxChange(
+            crew.qtik.hp,
+            beforeStats.qtikMaxHp,
+            afterStats.qtikMaxHp
+        );
+        crew.tansy.hp = scaleHpForMaxChange(
+            crew.tansy.hp,
+            beforeStats.tansyMaxHp,
+            afterStats.tansyMaxHp
+        );
+
+        crew.qtik.maxHp = afterStats.qtikMaxHp;
+        crew.qtik.def = afterStats.def;
+        crew.qtik.regen = afterStats.regen;
+        crew.tansy.maxHp = afterStats.tansyMaxHp;
+    }
 
     if (Array.isArray(state.stats?.equippedTrinketIds)) {
         const mapped = [];
@@ -13234,12 +13303,23 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
 
     if (item.trinket?.id) {
         const expectedSlot = item.owner === 'tansy' ? 'neck' : 'amulet';
-        const variants = item.owner === 'tansy'
-            ? ['vitality', 'luck']
-            : ['vitality', 'bulwark'];
 
         assert(targetSlot === expectedSlot, 'Invalid Keystone slot');
-        assert(variants.includes(item.variant), 'Invalid Keystone tuning');
+        assert(
+            KEYSTONE_TRINKETS[item.owner].some(
+                def => def.id === item.trinket.id
+            ),
+            'Invalid Keystone ability for this character'
+        );
+        assert(
+            item.keystoneAllocationVersion === 1 &&
+            item.allocation &&
+            ['atk', 'def', 'hp', 'luk'].every(key =>
+                Number.isInteger(item.allocation[key]) &&
+                item.allocation[key] >= 0
+            ),
+            'Keystone requires a saved hybrid allocation'
+        );
     } else {
         assert(
             targetSlot !== 'neck' && targetSlot !== 'amulet',

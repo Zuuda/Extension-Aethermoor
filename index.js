@@ -19917,9 +19917,9 @@ function composeAethermoorMemo(entries, state = null) {
 
     sections.push([
         '## HOW THIS WORLD WORKS (in force every reply)',
-        '- A SillyTavern extension owns the saved game state, silver balance, XP, dice, combat, mechanical equipment, consumables, quests and rewards. Never invent mechanical results or independently change these values.',
-        '- CIVILIAN ECONOMY EXCEPTION: You are authorized to establish reasonable whole-silver prices for ordinary fictional goods and services. Use established prices and the Civilian Silver Standard whenever available. Report confirmed purchases through EXPENSE; the extension deducts the money.',
-        '- Every reply must contain exactly ONE <plan>...</plan> reporting block. Place all applicable AETHERMOOR tags together inside it. If nothing needs reporting, emit <plan></plan>. This is a structured event report, not an explanation or reasoning section.',
+        '- The extension owns saved mechanics, silver balances, XP, dice, combat, quests and rewards. Equipment, combat consumables, lodging and Aether-Net transactions use engine prices and UI payment exclusively.',
+        '- You own civilian commerce. Price mundane goods and services according to the Civilian Silver Standard and report purchases through EXPENSE. The extension deducts the silver.',
+        '- All AETHERMOOR reports belong inside the page footer’s single <plan> block.',
         '- Never mention the extension, reporting tags or administrative instructions in story prose.',
         '- The System announces rewards with HTML cards; ordinary people cannot see them. All card payouts (XP, silver, salvage) are paid by The System invisibly at completion — no NPC ever provides, owes, promises, or handles them, and an NPC describing a problem is never an employer quoting wages.',
         '- Quests exist only when a handoff announces one with a System offer card. Never invent quests, contract terms, gates, extra encounters, or rewards beyond what a card shows, and never merge two quests into one.',
@@ -19973,40 +19973,6 @@ function composeAethermoorMemo(entries, state = null) {
             ).join('\n\n')
         );
     }
-
-    const civilianBillingAvailable = candidates.some(entry =>
-        entry.type === 'economy_reference' ||
-        (
-            entry.type === 'discovery' &&
-            entry.packet?.includes('DEPARTURE FROM SETTLEMENT:')
-        )
-    );
-
-    /*
-     * Give the narrator a consistent reporting position alongside
-     * its ordinary status and continuity formatting. An empty report
-     * is valid. Missing reports cannot update saved campaign state.
-     * Keep this section last, after all event-specific instructions.
-     */
-    sections.push([
-        '## REQUIRED REPLY FOOTER',
-        'After the story and ordinary page/status footer, immediately before any <template> continuity notes, emit exactly ONE <plan>...</plan> block in the actual reply text.',
-        'This block contains structured AETHERMOOR event tags only. Do not include explanations, reasoning, Markdown fences or examples.',
-        'Include every applicable report requested above, including naming and registration tags for newly introduced System content. A visible System card or <template> note does not register anything by itself.',
-        ...(civilianBillingAvailable
-            ? [
-                '',
-                'PURCHASE CHECK: Did the crew order or buy anything new in THIS reply, including meals, takeaway provisions, mundane equipment, supplies or services before departure?',
-                '- If yes, include the matching itemized EXPENSE report for the actual silver spent. Exclude UI-paid transactions and previously paid orders.',
-                '- If carried supplies changed, include the complete updated SUPPLIES list too.',
-                '- Do not omit these reports merely because the scene subsequently moved elsewhere or another event occurred.',
-                '- Never charge for a quotation or invent a purchase.'
-            ]
-            : []),
-        '',
-        'OUTPUT FORMAT: Put all applicable event tags together between the opening <plan> and closing </plan> tags. Use the exact event syntax and IDs supplied above.',
-        'When there are genuinely no applicable reports, write exactly <plan></plan>. Never omit the reporting block.'
-    ].join('\n'));
 
     return {
         text: sections.join('\n\n---\n\n'),
@@ -20281,9 +20247,9 @@ async function commitRetainedAethermoorReply(owner) {
                         const result = applyBackground({
                             kind: 'currency',
                             action: 'spend',
-                            amount: Math.min(20, Math.max(1, event.amount)),
+                            amount: event.amount,
                             reason: event.reason,
-                            clampToPurse: true,
+                            clampToPurse: false,
                             stepId: `${slotId}:exp:${expenseIndex}`
                         });
                         if (result?.created && result.amount > 0) {
@@ -20747,7 +20713,7 @@ function extractAethermoorQuestEvents(text) {
         for (const match of plan[1].matchAll(expensePattern)) {
             const attrs = parseTagAttrs(match[1]);
             const amountMatch = /^([1-9]\d*)s?$/i.exec((attrs.amount || '').trim());
-            if (!amountMatch) continue;
+            if (!amountMatch || !Number.isSafeInteger(Number(amountMatch[1]))) continue;
             const reason = (attrs.reason || '').trim().slice(0, 120);
             events.push({
                 event: 'expense',
@@ -20952,7 +20918,7 @@ async function processAethermoorAssistantEvents(data) {
                 if (!slotId) continue;
 
                 expenseIndex += 1;
-                const clampedAmount = Math.min(20, Math.max(1, event.amount));
+                const clampedAmount = event.amount;
                 result = await runStoredMechanic({
                     cases: [{
                         name: 'assistant_civilian_expense',
@@ -20960,7 +20926,7 @@ async function processAethermoorAssistantEvents(data) {
                         action: 'spend',
                         amount: clampedAmount,
                         reason: event.reason,
-                        clampToPurse: true,
+                        clampToPurse: false,
                         stepId: `${slotId}:exp:${expenseIndex}`
                     }]
                 });

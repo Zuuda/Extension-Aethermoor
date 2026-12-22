@@ -3559,9 +3559,9 @@ export function settlementShopBriefingPacket(state, settlement, stock) {
         `Blacksmith (Stat ${stock.stat}, ${stock.price}s each; pawn value ${stock.pawnValue}s): ` +
             gearNames.join('; ') + '.',
         `Herbalist: ${potions.join('; ')}.`,
-        'Civilian Silver Standard (Inn & Taverns): Silver (s) is the smallest and only coin (1s minimum; never coppers, gold, or decimals; basic morning labor pays ~5s). Small inns run a Daily Kitchen (one fresh regional breakfast/pot and one hearty nightly supper; larger towns or wealthier inns may offer richer specialties on request). Bread and a house drink are included with any meal. Benchmarks: 1s per breakfast or midday stew/pot portion; 2s per plate of tonight\'s house supper (3s per plate for a prime roast or upscale town dish); 1s bundled for table extras (olives, cheese, dessert, extra pitcher); 2s hot bath/tub; multiply per plate ordered (e.g. 4 plates). Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s.',
+        'Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s before discounts. Meals are separate.',
         'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
-        'Write a compact <template> note recording these Blacksmith and Herbalist menus/prices, the Civilian Silver Standard, and the curio buyer rule so they stay in chat memory.'
+        'Record the merchant menus, prices and curio buyer rule in a compact <template> note.'
     ].join('\n');
 }
 
@@ -3766,38 +3766,15 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
 export function civilianExpensePacket() {
     return [
         'CIVILIAN SILVER STANDARD:',
-        'Silver is the only coin. Whole numbers, minimum 1s per transaction. Civilian prices do not scale with crew level or region number. A morning of ordinary labor earns roughly 5s.',
-        '',
-        'ESTABLISHED PRICES:',
-        '- Breakfast or midday stew: 1s per serving.',
-        '- House supper: 2s per serving.',
-        '- Prime roast or upscale specialty: 3s per serving.',
-        '- Bread and one house drink are included with each meal.',
-        '- Additional shared table extras or extra pitcher: 1s per bundle.',
-        '- Hot bath: 2s per tub.',
-        '- Count actual servings ordered, not party size. Packed meals and takeaway provisions are purchases too.',
-        '- Small inns serve a regional breakfast pot and nightly house supper. Larger establishments may offer richer specialties.',
-        '',
-        'ORDINARY GOODS AND SERVICES:',
-        '- You may establish reasonable local prices for mundane purchases such as bedrolls, rope, maps, lanterns, oil, clothing, provisions, stationery, transport and ordinary civilian services.',
-        '- Respect prices already established in conversation. Otherwise judge the price from craftsmanship, quantity and the purchasing power above. Do not turn these examples into a mandatory shopping list.',
-        '- Mundane goods have fictional utility only. Never grant mechanical equipment stats, combat consumables, currency rewards or automatic quest progress through civilian purchases.',
-        '',
-        'BILLING:',
-        '- Every NEW civilian purchase completed in this reply requires an EXPENSE report. This includes purchases described in passing, summarized shopping trips and purchases made before departing town.',
-        '- An order counts when the establishment accepts it. Do not wait for the player to explicitly describe handing over coins.',
-        '- If the narration establishes that the crew bought, paid for or received purchased goods, the matching expense must appear in the reporting block. Mentioning the price in prose does not deduct silver.',
-        '- Never bill a quotation, declined offer, gift, previously paid order, included meal accompaniment or the later consumption of something already purchased.',
-        '- Lodging, Blacksmith equipment and Herbalist consumables are paid through the UI. Never bill those transactions through EXPENSE. Lodging does not include meals, extra drinks or baths.',
-        '- Combine new civilian purchases into one itemized total per reply, up to 20s per EXPENSE tag. For larger purchases split the actual total across non-overlapping tags of at most 20s each. Never exceed available silver.',
-        '- Report the actual amount as digits without a currency suffix. Example: <AETHERMOOR:EXPENSE amount="3" reason="Breakfast for two and shared extras" />',
-        '',
-        'CARRIED SUPPLIES:',
-        '- When purchases change what the crew carries, ALSO report the complete updated mundane supplies list through SUPPLIES. Preserve unrelated existing supplies and quantities.',
-        '- Meals consumed immediately need only EXPENSE. Packed provisions and durable travel goods normally require both EXPENSE and SUPPLIES.',
-        '- SUPPLIES records possession, not payment. EXPENSE records payment, not possession. Neither substitutes for the other.'
+        'Whole silver only. A morning of unskilled labor earns roughly 5s.',
+        'Breakfast or midday pot 1s, house supper 2s, premium supper 3s per serving. Bread and a house drink included. Shared extras 1s. Hot bath 2s per tub.',
+        'Price other mundane goods and services naturally against this purchasing power. Respect established prices. Civilian prices do not scale with level or region number.',
+        'Report newly agreed purchases once, including incidental shopping and takeaway provisions. Combine them into one affordable total inside <plan>. Example:',
+        '<AETHERMOOR:EXPENSE amount="8" reason="Four packed house suppers" />',
+        'Do not charge quotations, gifts, previous purchases or UI transactions. Update SUPPLIES when carried possessions change.'
     ].join('\n');
 }
+
 
 export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) {
     const lines = [];

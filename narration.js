@@ -1222,9 +1222,14 @@ export function travelNarrationPacket(result, state = null) {
                         : [])
                 ]
                 : []),
-            ...(transition.populace
-                ? [`Regional folk / actors: ${transition.populace.label} — ${transition.populace.guidance}`]
-                : []),
+            ...(flavor?.customPitch
+                ? [
+                    `Authoritative regional premise: ${flavor.customPitch}`,
+                    'Preserve this premise over conflicting procedural population or settlement assumptions.'
+                ]
+                : transition.populace
+                    ? [`Regional folk / actors: ${transition.populace.label} — ${transition.populace.guidance}`]
+                    : []),
             'Describe the geographic transition gradually. Do not treat the region change as a teleport.'
         );
     }
@@ -1641,8 +1646,18 @@ export function msqOfferNarrationPacket(quest, state, arcShapes = []) {
         headline: '**MAIN STORY CHAPTER OFFERED!**',
         heardLines: [
             `- **Region:** ${zoneDisplayName(state, zone)}.`,
+            ...(zoneRecord?.flavor?.customPitch ? [
+                `- **Authoritative regional premise:** ${zoneRecord.flavor.customPitch}`
+            ] : []),
+            ...(zoneRecord?.regionalIdentity ? [
+                `- **Established inhabitants:** ${zoneRecord.regionalIdentity.inhabitants}`,
+                `- **Attitudes toward outsiders:** ${zoneRecord.regionalIdentity.outsiders}`
+            ] : []),
+            '- Interpret procedural story ingredients consistently with the established regional identity and explicit custom premise. Disregard conflicting fictional assumptions, including assumptions of settlement safety or friendliness.',
             ...(locus ? [`- **Story Locus:** ${locus.label} — ${locus.guidance}`] : []),
-            ...(populace ? [`- **Regional Folk / Actors:** ${populace.label} — ${populace.guidance}`] : []),
+            ...(populace && !zoneRecord?.regionalIdentity && !zoneRecord?.flavor?.customPitch
+                ? [`- **Regional Folk / Actors:** ${populace.label} — ${populace.guidance}`]
+                : []),
             ...(driver ? [`- **Threat Driver:** ${driver.label} — ${driver.guidance}`] : []),
             ...(approach ? [`- **Arc Approach:** ${approach.label} — ${approach.guidance}`] : []),
             ...(legacyAxis ? [`- **Spine Axis:** ${legacyAxis.label} — ${legacyAxis.guidance}`] : []),
@@ -3661,6 +3676,57 @@ export function gmProposalContextPacket(state) {
     ].join('\n');
 }
 
+/*
+ * Regional identity describes the enduring place, independently
+ * of its current crisis. It owns no encounters, rewards, services,
+ * schedules or required scenes. Future adventures may inherit it.
+ */
+export function regionalIdentityRequestPacket(state, zone) {
+    const record = state.world.zones[zone];
+    const settlement = state.world.settlements[record.primarySettlementId];
+    const flavor = record.flavor;
+    const populace = ZONE_SPINE_POPULACES[record.spine?.populaceId] ||
+        zoneSpineBlueprint(state.world, zone).populace;
+
+    return [
+        `Establish the lasting identity of ${zoneDisplayName(state, zone)} and its settlement, ${settlement?.label || 'the regional settlement'}.`,
+        `Geography: ${record.geography?.description || 'local terrain'}.`,
+        ...(flavor ? [`Regional premise: ${flavor.hook}`] : []),
+        ...(!flavor?.customPitch && populace
+            ? [`Population inspiration: ${populace.guidance}`] : []),
+        'Preserve established fiction, residents and places. An explicit custom regional premise takes precedence over conflicting procedural suggestions.',
+        'Imagine what distinguishes this place independently of its current adventure. Give it concrete, reusable characteristics that could arise naturally during ordinary roleplay.',
+        'Consider its peoples, appearance, social organization, everyday routines, relationships, customs, pleasures, necessities, hardships, architecture and attitudes toward strangers or Immortals. Choose what matters here; this is not a checklist.',
+        'Prosperity need not imply kindness. Hardship need not preclude enjoyment. Customs may be welcoming, affectionate, eccentric, restrictive, predatory or otherwise appropriate to the premise. Different groups and individuals need not share the same attitudes.',
+        'Establish recognizable local features where appropriate. Do not manufacture quests, named NPCs, mechanical destinations, prices, encounters or mandatory activities.',
+        'Keep this independent of the temporary crisis and its resolution. Do not expose hidden story information.',
+        'Inside <plan>, provide four concise JSON strings, each 10–300 characters, using this exact structure:',
+        `<AETHERMOOR:REGION_IDENTITY zone=${zone}>{"inhabitants":"Who lives here and what distinguishes them","wayOfLife":"Everyday life, customs and circumstances","localCharacter":"Distinctive physical and cultural features","outsiders":"How different inhabitants generally regard visitors and Immortals"}</AETHERMOOR:REGION_IDENTITY>`,
+        'This is private worldbuilding. It does not require an introduction, exposition, demonstration or change of scene. Never imply the crew has visited somewhere merely because you established its identity.'
+    ].join('\n');
+}
+
+export function regionalIdentityContextPacket(state, atSettlement) {
+    const record = state.world?.zones?.[state.zone];
+    const identity = record?.regionalIdentity;
+    const pitch = record?.flavor?.customPitch;
+    if (!identity && !pitch) return null;
+
+    return [
+        `${zoneDisplayName(state, state.zone)} · Enduring regional identity.`,
+        ...(pitch ? [`Authoritative regional premise: ${pitch}`] : []),
+        ...(identity ? [
+            `Inhabitants: ${identity.inhabitants}`,
+            `Way of life: ${identity.wayOfLife}`,
+            ...(atSettlement ? [
+                `Local character: ${identity.localCharacter}`,
+                `Outsiders: ${identity.outsiders}`
+            ] : [])
+        ] : []),
+        'Descriptive reference only. Preserve established local character over conflicting generic story or population suggestions. Individuals retain their own motives and personalities. No obligation to showcase these details or initiate interaction.'
+    ].join('\n');
+}
+
 export function zoneSpineRequestPacket(state, targetZone) {
     const zoneRecord = state.world?.zones?.[targetZone];
     const flavor = zoneRecord?.flavor;
@@ -3674,11 +3740,19 @@ export function zoneSpineRequestPacket(state, targetZone) {
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
             : []),
-        'Mix these rolled regional seeds with the geography and flavor above — creative ingredients, not a rigid template:',
+        ...(flavor?.customPitch ? [
+            'CUSTOM REGIONAL PREMISE: The player-selected premise above is authoritative. Preserve its inhabitants, circumstances, social character and relationship with outsiders. A settlement need not be welcoming or safe merely because it functions as a settlement.',
+            'Interpret the following story ingredients through that premise. Disregard incompatible fictional assumptions while preserving the engine-owned adventure structure and combat boundaries.'
+        ] : [
+            'Mix these rolled regional seeds with the geography and flavor above as creative ingredients, not a rigid template.'
+        ]),
         `- Story Locus: ${blueprint.locus.label} — ${blueprint.locus.guidance}`,
-        `- Regional Folk / Actors: ${blueprint.populace.label} — ${blueprint.populace.guidance}`,
+        ...(!flavor?.customPitch ? [
+            `- Regional Folk / Actors: ${blueprint.populace.label} — ${blueprint.populace.guidance}`
+        ] : []),
         `- Threat Driver: ${blueprint.driver.label} — ${blueprint.driver.guidance}`,
         `- Arc Approach: ${blueprint.approach.label} — ${blueprint.approach.guidance}`,
+        'Keep the regional crisis consistent with the enduring regional identity. The crisis need not define every aspect of local life.',
         'Stakes stay grounded and regional, never world-ending. The Zone Boss and combat forces must be unambiguously hostile non-human threats — rogue Pre-Calamity constructs/golems, aether-shades/undead, or blight-warped monsters — never human bandits, ordinary animals, protective mothers, or civilians.',
         'Skip recycled town clichés: no corrupt officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.',
         `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the visible regional disruption, threat, or pressure","hiddenTruth":"One sentence describing the underlying cause, mechanism, or what must be overcome to stop it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's unambiguously hostile non-human Zone Boss (construct, golem, revenant/shade, or warped horror)"}</AETHERMOOR:ZONE_SPINE>`,
@@ -3741,9 +3815,14 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
                     : [])
             ]
             : []),
-        ...(blueprint
-            ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
-            : []),
+        ...(zoneRecord?.regionalIdentity
+            ? [`Established inhabitants: ${zoneRecord.regionalIdentity.inhabitants}`]
+            : flavor?.customPitch
+                ? [`Authoritative regional premise: ${flavor.customPitch}`]
+                : blueprint
+                    ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
+                    : []),
+
         'Copy every key EXACTLY as written (including any ":standard", ":vitality", ":luck", or ":bulwark" ending) and replace only the placeholder values:',
         ...namingLines,
         `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>${JSON.stringify(
@@ -3805,9 +3884,12 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
 
     if (profiles.length > 0) {
         lines.push(
-            '\n- CAST PINNING: When a NEW recurring local is established or characterized in prose (shopkeeper, innkeeper, guard captain, contact), pin them inside `<plan>`:',
-            '  `<AETHERMOOR:NPC name="Name" role="Innkeeper">one sentence of appearance/attitude/gimmick</AETHERMOOR:NPC>`',
-            '- One-off passersby do not need pinning. Write a 1-line `<template>` for the same recurring NPCs.'
+            '\n- CAST PINNING: When a NEW recurring local is established or characterized in prose, pin them inside <plan>:',
+            '  <AETHERMOOR:NPC name="Name" role="Innkeeper">Concise lasting characterization, maximum 300 characters.</AETHERMOOR:NPC>',
+            '- Preserve recognizable appearance, disposition and individual priorities. Where natural, give them some life beyond their occupation: relationships, personal circumstances, interests, habits, ambitions, opinions or ordinary responsibilities grounded in the local culture.',
+            '- These are people, not collections of gimmicks. An ordinary personal detail can be enough. Not everyone needs an eccentricity, hidden trouble, tragic history or connection to the protagonists.',
+            '- Personal details may remain background knowledge until relevant. Do not force their disclosure, invent an interaction to establish them or turn them into adventure hooks.',
+            '- One-off passersby do not need pinning. Write a 1-line <template> for the same recurring NPCs.'
         );
     }
 
@@ -4039,8 +4121,9 @@ export function settlementSocialContextPacket(contextState, settlement) {
 
     const castPacket = castLines.length > 0
         ? [
-            'ESTABLISHED LOCALS (keep names, roles, and characterization consistent; reuse these characters instead of inventing new staff):',
-            ...castLines
+            'ESTABLISHED LOCALS (preserve names, roles, relationships and characterization; reuse existing staff):',
+            ...castLines,
+            'These people have lives independent of the crew and their occupations. Their circumstances, interests and relationships remain true outside their workplaces. Respect the clock, individual motives and established continuity. This reference does not require anyone to appear or initiate conversation.'
         ].join('\n')
         : null;
 

@@ -121,6 +121,8 @@ import {
     gmProposalContextPacket,
     zoneSpineBlueprint,
     zoneSpineRequestPacket,
+    regionalIdentityRequestPacket,
+    regionalIdentityContextPacket,
     stockNamingRequestPacket,
     regionNodeDisplayLabel,
     equippedKitLine,
@@ -10051,15 +10053,7 @@ function resolveTravelStep(test) {
                 outcome.questOffer = clone(offered.quest);
                 const updatedNode = state.world?.zones?.[state.zone]?.regionMap?.nodes?.[targetNode.id];
                 if (updatedNode) updatedNode.featureNote = 'Quest Lead';
-                state.trailSign = {
-                    id: `sign-${test.stepId}`,
-                    stepId: test.stepId,
-                    zone: state.zone,
-                    sign: chosen,
-                    locationId: targetNode.id,
-                    position: { nodeId: targetNode.id }
-                };
-                outcome.trailSignId = state.trailSign.id;
+
             } else if (event === 'point_of_interest') {
                 const percent = roll(state, 4) + 1;
                 const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));
@@ -14735,6 +14729,84 @@ function prewarmTargetZone(state) {
     return null;
 }
 
+/*
+ * Enduring regional fiction is independent of the MSQ spine.
+ * Identity is established once from the retained assistant reply.
+ * Missing identities on older saves are ordinary preparation work,
+ * never a reason to regenerate a map or restart a regional story.
+ */
+function resolveRegionalIdentity(test) {
+    assert(
+        test.state && typeof test.state === 'object',
+        'Regional identity requires saved state'
+    );
+
+    const state = clone(test.state);
+    const zone = test.zone;
+    const record = state.world?.zones?.[zone];
+
+    assert(
+        Number.isInteger(zone) &&
+        zone === state.zone &&
+        record?.visited === true,
+        'Regional identity requires the current visited region'
+    );
+
+    if (record.regionalIdentity) {
+        return {
+            ok: true,
+            created: false,
+            action: 'regional_identity',
+            zone,
+            state
+        };
+    }
+
+    const input = test.identity;
+    assert(
+        input && typeof input === 'object' && !Array.isArray(input),
+        'Regional identity requires a JSON object'
+    );
+
+    const identity = {};
+
+    for (const key of [
+        'inhabitants',
+        'wayOfLife',
+        'localCharacter',
+        'outsiders'
+    ]) {
+        const value = input[key];
+
+        assert(
+            typeof value === 'string' && !/[<>]/.test(value),
+            `Invalid regional identity field: ${key}`
+        );
+
+        const cleaned = value.replace(/\s+/g, ' ').trim();
+
+        assert(
+            cleaned.length >= 10 && cleaned.length <= 300,
+            `Regional identity ${key} must be 10–300 characters`
+        );
+
+        identity[key] = cleaned;
+    }
+
+    record.regionalIdentity = {
+        version: 1,
+        ...identity
+    };
+
+    return {
+        ok: true,
+        created: true,
+        action: 'regional_identity',
+        zone,
+        state
+    };
+}
+
 function resolveZoneSpine(test) {
     assert(
         test.state && typeof test.state === 'object',
@@ -17629,6 +17701,9 @@ function resolveBatch(args) {
                 case 'zone_spine':
                     result = resolveZoneSpine(test);
                     break;
+                case 'regional_identity':
+                    result = resolveRegionalIdentity(test);
+                    break;
                 case 'msq':
                     result = resolveMsqAction(test);
                     break;
@@ -19712,6 +19787,7 @@ const COMPOSER_EVENT_TYPES = new Set([
 
 const COMPOSER_STEP_TYPES = new Set([
     'zone_spine_request',
+    'regional_identity_request',
     'cosmetic_naming',
     'instance_theme_request',
     'quest_context',
@@ -19722,6 +19798,7 @@ const COMPOSER_STEP_TYPES = new Set([
 const STEP_DEFAULT_TITLES = {
     no_quests_step: 'NO QUESTS THIS REPLY',
     zone_spine_request: 'GENERATE REGIONAL STORY SPINE',
+    regional_identity_request: 'ESTABLISH REGIONAL IDENTITY',
     cosmetic_naming: 'NAME REGIONAL STOCK',
     instance_theme_request: 'NAME THIS INSTANCE',
     quest_context: 'ACTIVE QUEST OBJECTIVE HERE',
@@ -19887,7 +19964,8 @@ function composeAethermoorMemo(entries, state = null) {
         const deferTypes = new Set([
             'zone_spine_request', 'cosmetic_naming',
             'instance_theme_request', 'shop_briefing',
-            'npc_introduction_context', 'gm_proposal_context'
+            'npc_introduction_context', 'gm_proposal_context',
+            'regional_identity_request', 'regional_identity_context'
         ]);
         for (let i = candidates.length - 1; i >= 0; i--) {
             if (deferTypes.has(candidates[i].type)) candidates.splice(i, 1);
@@ -19951,6 +20029,7 @@ function composeAethermoorMemo(entries, state = null) {
         onward_roads_context: '- Roads Out of the Region',
         npc_introduction_context: '- NPC & Player Seeds',
         social_context: '- Established Locals',
+        regional_identity_context: '- Regional Identity & Everyday Life',
         instance_identity: '- Saved Instance Identity',
         zone_spine_context: '- Regional Story Spine',
         subplot_context: '- Ongoing Subplots'
@@ -20219,6 +20298,22 @@ async function commitRetainedAethermoorReply(owner) {
 
             for (const event of events) {
                 switch (event.event) {
+                    case 'regional_identity': {
+                        if (
+                            pending.identityRequested === true &&
+                            event.zone === pending.zone &&
+                            state.zone === pending.zone &&
+                            !state.world?.zones?.[event.zone]?.regionalIdentity
+                        ) {
+                            applyBackground({
+                                kind: 'regional_identity',
+                                zone: event.zone,
+                                identity: event.identity
+                            });
+                        }
+                        break;
+                    }
+
                     case 'request_encounter': {
                         if (
                             retainedEncounter ||
@@ -20613,6 +20708,25 @@ function extractAethermoorQuestEvents(text) {
             }
         }
 
+        const identityPattern =
+            /<AETHERMOOR:REGION_IDENTITY\s+zone=["']?([1-9]\d*)["']?\s*>([\s\S]*?)<\/AETHERMOOR:REGION_IDENTITY>/g;
+
+        for (const match of plan[1].matchAll(identityPattern)) {
+            try {
+                events.push({
+                    event: 'regional_identity',
+                    zone: Number(match[1]),
+                    identity: JSON.parse(match[2].trim())
+                });
+            } catch (error) {
+                reportAethermoorError(
+                    error,
+                    'Regional identity JSON rejected',
+                    `identity-json:${worldHash(text)}:${match.index}`
+                );
+            }
+        }
+
         const encounterRequestPattern =
             /<AETHERMOOR:REQUEST_ENCOUNTER\s+type=["']?(normal_pack|elite)["']?\s*\/?>/g;
         for (const match of plan[1].matchAll(
@@ -20849,7 +20963,7 @@ async function processAethermoorAssistantEvents(data) {
     // before the next ordinary generation, never from a discarded swipe.
     const deferredKinds = new Set([
         'expense', 'supplies', 'cast', 'subplot', 'spine_log',
-        'request_encounter'
+        'request_encounter', 'regional_identity'
     ]);
 
     const rawEvents = extractAethermoorQuestEvents(message.text)
@@ -22298,6 +22412,64 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
+        /*
+         * Enduring regional identity is reference, not an event.
+         * Establish alongside the spine where possible. Older regions
+         * acquire identity without rerolling their existing adventure.
+         * Do not compete with stock or instance naming requests.
+         */
+        if (
+            contextState &&
+            !contextState.currentJourney &&
+            !contextState.activeInstanceId &&
+            !hasLiveEncounter(contextState)
+        ) {
+            const zone = contextState.zone;
+            const record = contextState.world?.zones?.[zone];
+            const atSettlement = Boolean(
+                freeZoneSettlement(contextState)
+            );
+
+            if (record?.visited === true) {
+                const reference = regionalIdentityContextPacket(
+                    contextState,
+                    atSettlement
+                );
+
+                if (reference) {
+                    entries.push({
+                        id: `regional-identity-context-${zone}`,
+                        type: 'regional_identity_context',
+                        packet: reference
+                    });
+                }
+
+                const preparingSpine = entries.some(entry =>
+                    entry.type === 'zone_spine_request'
+                );
+
+                const otherNaming = entries.some(entry =>
+                    entry.type === 'cosmetic_naming' ||
+                    entry.type === 'instance_theme_request'
+                );
+
+                if (
+                    !record.regionalIdentity &&
+                    !otherNaming &&
+                    (preparingSpine || record.spine?.established === true)
+                ) {
+                    entries.push({
+                        id: `regional-identity-request-${zone}`,
+                        type: 'regional_identity_request',
+                        packet: regionalIdentityRequestPacket(
+                            contextState,
+                            zone
+                        )
+                    });
+                }
+            }
+        }
+
         const activeSubplots = Object.values(
             contextState?.world?.subplots || {}
         ).filter(entry => entry?.status === 'active');
@@ -22522,6 +22694,9 @@ async function consumeAethermoorHandoff(injected) {
                 worldSeed: injected.owner.worldSeed,
                 zone: stored.state.zone,
                 locationId: stored.state.currentLocationId,
+                identityRequested: injected.ids.includes(
+                    `regional-identity-request-${stored.state.zone}`
+                ),
                 manualSupplies: sameReply && prior.manualSupplies === true,
                 nameRows: sameReply
                     ? clone(prior.nameRows || [])

@@ -910,16 +910,6 @@ function socialSeedNarrationLines(social) {
     ];
 }
 
-    // Legacy fallback for older saved travel steps
-    return [
-        `First-meeting manner (for the notable figure, if they interact): ${social.demeanor || 'grounded'}.`,
-        ...(social.inclination && social.inclination !== 'no_hidden_complication'
-            ? [`Private inclination: ${social.inclination.replaceAll('_', ' ')}.`]
-            : []),
-        'Play with everyday restraint—characterization only, no invented quests or combat.'
-    ];
-}
-
 /*
  * Environmental evidence is presentation, not a second travel event.
  * Select it only after the actual discovery is established. A clue

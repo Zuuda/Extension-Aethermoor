@@ -1340,14 +1340,20 @@ export function discoveryNarrationPacket(encounter, state = null) {
     const instanceArchetype = encounter.instanceId
         ? INSTANCE_ARCHETYPES[state?.instances?.[encounter.instanceId]?.archetypeId] || null
         : null;
-    const ecologyLine = instanceArchetype
-        ? `Threat ecology (${instanceArchetype.label}): ${instanceArchetype.ecology} Keep opponents clearly hostile and non-human (constructs, golems, shades, undead, or blight-warped monsters) — never ordinary wildlife, starving animals, or human bystanders.`
-        : 'Threat ecology: Dress encounters as clearly hostile non-human threats — rogue Pre-Calamity constructs, automatons, golems, aether-shades, undead, or blight-warped monsters — unless the scene’s own prior prose explicitly put armed people in front of the crew. Never frame fights as ordinary wildlife, starving animals, or bystanders.';
+    const ecologyLine = [
+        'FICTIONAL IDENTITY: First determine whether these opponents have already been established by the ongoing scene, quest or prior encounters. Preserve those individuals and their circumstances. A mechanical roster supplies combat capabilities, not replacement identities.',
+        'Only for genuinely unestablished opponents, draw inspiration from the location and regional circumstances.',
+        ...(instanceArchetype
+            ? [`Optional ecology inspiration (${instanceArchetype.label}): ${instanceArchetype.ecology}`]
+            : ['Prefer clearly hostile non-human threats for otherwise unspecified wilderness encounters.']),
+        'Existing fiction always takes precedence over these suggestions. Do not manufacture a transformation, disguise, replacement or supernatural explanation to reconcile conflicting suggestions. Never manufacture combat against ordinary wildlife, starving animals or innocent bystanders.'
+    ].join('\n');
 
     return [
-        `Spotted (NOT engaged) in ${regionLabel} — ${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
-        'These cues describe combat roles, not fixed species or gear. Dress each opponent to fit the saved quest and location naturally (e.g., a construct pack’s Mender can be a repair drone; a warped pack’s Skirmisher can be a fast flanker). Keep the opponent count consistent.',
+        `Mechanical encounter awaiting engagement in ${regionLabel}: ${foes.length} distinct opponent(s): ${foes.join('; ')}.`,
+        'The roster establishes the active combat opposition. Combat roles describe capabilities, not fixed species, professions, equipment or personalities. Preserve the opponent count.',
         ecologyLine,
+        'MECHANICAL STATE: Combat has not begun in the engine. Determine mutual awareness, recognition, positioning, dialogue and ongoing hostility from established fiction. Continue an existing confrontation from where it left off instead of staging a fresh introduction. Preserve prior actions and their consequences. Leave mechanical engagement and combat resolution to the player and engine.',
         'Bracketed numbers are private tracking references. Never use them in prose. Preserve any established opponent identities exactly.',
         'The crew can inspect enemy levels, health and passive properties through the System. Do not claim an affliction has already been applied.',
         ...(Object.keys(missingNames).length ? [
@@ -1364,7 +1370,7 @@ export function discoveryNarrationPacket(encounter, state = null) {
                 encounter.packTactic.description
             ]
             : []),
-        'Do not narrate an attack or assume a special ability was used before combat records it. Leave engaging, avoiding, negotiating, or retreating to the protagonists.'
+        'Do not resolve new combat attacks, abilities, injuries or victories ahead of the engine. Preserve previously established fictional events. Leave the protagonists’ next decision to the player.'
     ].join('\n');
 }
 

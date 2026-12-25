@@ -19974,7 +19974,6 @@ function composeAethermoorMemo(entries, state = null) {
     const sections = [];
 
     sections.push([
-    sections.push([
         '## AETHERMOOR MECHANICS',
         '- This handoff records the crew’s mechanical circumstances and results. It is not an exhaustive description of the surrounding world or its inhabitants.',
         '- The Narrator owns the wider fiction. Other inhabitants and Immortals pursue their own lives and adventures independently of the crew’s mechanical events.',

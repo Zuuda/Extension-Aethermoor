@@ -19796,7 +19796,6 @@ const COMPOSER_STEP_TYPES = new Set([
 ]);
 
 const STEP_DEFAULT_TITLES = {
-    no_quests_step: 'NO QUESTS THIS REPLY',
     zone_spine_request: 'GENERATE REGIONAL STORY SPINE',
     regional_identity_request: 'ESTABLISH REGIONAL IDENTITY',
     cosmetic_naming: 'NAME REGIONAL STOCK',
@@ -19810,47 +19809,13 @@ const STEP_DEFAULT_TITLES = {
     discovery: 'ENGINE EVENT'
 };
 
-function composerEntryHasWorkEvent(entry) {
-    if (!entry) return false;
-
-    // A pending social OFFER is a work event; a pending social rumor is not.
-    if (entry.pendingWorkReveal) {
-        return /\bQUEST FOUND!/.test(entry.packet || '');
-    }
-
-    // Only actual quest/contract offers suppress the deflection rule.
-    // Local rumors are unverified leads, NOT paying work — they must
-    // coexist with the NO QUESTS deflection, not replace it.
-    if (
-        entry.type === 'combat' ||
-        entry.type === 'discovery' ||
-        entry.type === 'rumor_arrival'
-    ) {
-        return /\b(?:QUEST FOUND!|QUEST OFFERED!|MAIN STORY CHAPTER OFFERED!)/.test(
-            entry.packet || ''
-        );
-    }
-
-    return false;
-}
-
-function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
+/*
+ * Chronological steps describe actual events and preparation requests.
+ * The absence of an event is not itself an event. Standing mechanical
+ * boundaries apply independently of whether a quest was offered.
+ */
+function buildChronologicalSteps(orderedEntries) {
     const built = [];
-
-    if (!hasWorkEvent) {
-        built.push({
-            title: 'NO UNSOLICITED WORK',
-            body:
-                'Do not invent a job, bounty, contract, employer or reward. ' +
-                'NPCs and Immortals have their own ordinary concerns; they ' +
-                'do not furnish adventures merely because the crew asks ' +
-                'about work or appears available. Existing accepted quests ' +
-                'and engine-issued rumors remain valid. If the optional GM ' +
-                'proposal tool is explicitly available, it may privately ' +
-                'register a concrete undertaking the crew has independently ' +
-                'chosen to pursue. Never manufacture a premise to justify a proposal.'
-        });
-    }
 
     for (let i = 0; i < orderedEntries.length; i++) {
         const entry = orderedEntries[i];
@@ -19909,7 +19874,6 @@ function buildChronologicalSteps(orderedEntries, hasWorkEvent) {
             const isCombatAch = Boolean(entry.encounterId);
             const canAttachToPrev =
                 prev &&
-                prev.title !== 'NO UNSOLICITED WORK' &&
                 (!isCombatAch || prev.isCombat === true);
             if (canAttachToPrev) {
                 prev.body = `${prev.body}\n\n${achBody}`;
@@ -19971,8 +19935,6 @@ function composeAethermoorMemo(entries, state = null) {
             if (deferTypes.has(candidates[i].type)) candidates.splice(i, 1);
         }
     }
-    const hasWorkEvent = candidates.some(composerEntryHasWorkEvent);
-
     const isLockedResult = entry =>
         COMPOSER_EVENT_TYPES.has(entry.type) ||
         Boolean(entry.pendingWorkReveal);
@@ -19990,18 +19952,20 @@ function composeAethermoorMemo(entries, state = null) {
             !COMPOSER_STEP_TYPES.has(entry.type)
     );
 
-    const steps = buildChronologicalSteps([...locked, ...ordinary], hasWorkEvent);
+    const steps = buildChronologicalSteps([...locked, ...ordinary]);
     const sections = [];
 
     sections.push([
-        '## HOW THIS WORLD WORKS (in force every reply)',
-        '- The extension owns saved mechanics, silver balances, XP, dice, combat, quests and rewards. Equipment, combat consumables, lodging and Aether-Net transactions use engine prices and UI payment exclusively.',
-        '- You own civilian commerce. Price mundane goods and services according to the Civilian Silver Standard and report purchases through EXPENSE. The extension deducts the silver.',
-        '- All AETHERMOOR reports belong inside the page footer’s single <plan> block.',
-        '- Never mention the extension, reporting tags or administrative instructions in story prose.',
-        '- The System announces rewards with HTML cards; ordinary people cannot see them. All card payouts (XP, silver, salvage) are paid by The System invisibly at completion — no NPC ever provides, owes, promises, or handles them, and an NPC describing a problem is never an employer quoting wages.',
-        '- Quests exist only when a handoff announces one with a System offer card. Never invent quests, contract terms, gates, extra encounters, or rewards beyond what a card shows, and never merge two quests into one.',
-        '- The crew decides whether to accept or decline an offered card; never accept or decline for them.'
+    sections.push([
+        '## AETHERMOOR MECHANICS',
+        '- This handoff records the crew’s mechanical circumstances and results. It is not an exhaustive description of the surrounding world or its inhabitants.',
+        '- The Narrator owns the wider fiction. Other inhabitants and Immortals pursue their own lives and adventures independently of the crew’s mechanical events.',
+        '- The extension owns the crew’s XP, silver balance, equipment, combat, rewards, registered discoveries, quest progression and map movement. Preserve its established results. Background fiction does not alter these mechanics.',
+        '- Asking about work does not generate a job. Never invent an unsolicited assignment, bounty, contract or promised compensation for the crew. New tracked work requires an engine offer or an accepted GM proposal.',
+        '- Preserve distinct quest objectives and completion conditions. The player decides whether to accept or decline offers. The System pays registered rewards invisibly; ordinary NPCs cannot see System cards or administer their payouts.',
+        '- Resolve fights involving the crew through the encounter system. Use REQUEST_ENCOUNTER for new fictional confrontations only when that tool is available. Other people’s independent battles are ordinary fiction.',
+        '- Equipment, combat consumables, lodging and Aether-Net transactions use engine prices and UI payment. Price civilian commerce according to the Civilian Silver Standard and report purchases through EXPENSE.',
+        '- Put all AETHERMOOR reports inside the page footer’s single <plan> block. Keep administrative instructions and reporting tags out of story prose.'
     ].join('\n'));
 
     if (state?.crew) {

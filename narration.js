@@ -868,36 +868,47 @@ function rumorDeliveryLines(rumor, fallbackDelivery = 'overheard_pair') {
     ];
 
 }
-
 function socialSeedNarrationLines(social) {
     if (!social) return [];
 
-    // Immortal (player) seed — disposition ingredients, not a scripted scenario
-    if (social.actorType === 'immortal' || (social.socialStance && social.groupPosture)) {
+    // Seeds establish the featured party's initial disposition.
+    // Their circumstances and activities belong to the GM.
+    if (
+        social.actorType === 'immortal' ||
+        (social.socialStance && social.groupPosture)
+    ) {
         return [
-            'CORE TRUTH: <Immortal> characters are 21st-century humans logged into a VR game—never portray them as native peasants, wilderness dwellers, or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or hanging out.',
-            `Player setup: ${social.groupPosture}.`,
-            `Gamer mindset: ${social.mindset}.`,
-            `Toward the crew: ${social.socialStance}.`,
-            `Handle style: ${social.handleStyle}.`,
-            'Ground what they are actually doing in the current region, terrain, settlement, or regional tension—do NOT invent specific monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag instead.',
-            'Play with everyday restraint—characterization only, no invented quests or combat.'
+            'Featured Immortals: contemporary humans playing Aethermoor.',
+            `Party: ${social.groupPosture}.`,
+            `Motivation: ${social.mindset}.`,
+            `Initial attitude toward the crew: ${social.socialStance}.`,
+            `Handle style if named: ${social.handleStyle}.`,
+            'Establish what brought them here and what occupies them from their own perspective. Their motivation need not be explained aloud.'
         ];
     }
 
     if (social.stance && social.temperament) {
         return [
-            `Posture (for the notable figure, if they interact): ${social.stance}.`,
+            `Featured local’s initial manner: ${social.stance}.`,
             `Outlook: ${social.temperament}.`,
             ...(social.wrinkle
                 ? [
-                    `Optional wrinkle: ${social.wrinkle}.`,
-                    'If this wrinkle comes up and matters later, lock it in a 1-line <template>.'
+                    `Private wrinkle: ${social.wrinkle}.`,
+                    'Record it in <template> if it becomes consequential.'
                 ]
                 : []),
-            'Play these with everyday restraint—characterization only, no invented quests or combat.'
+            'Draw their present circumstances from the region and their own interests.'
         ];
     }
+
+    // Historical travel receipts retain their original characterization.
+    return [
+        `Initial manner: ${social.demeanor || 'grounded'}.`,
+        ...(social.inclination && social.inclination !== 'no_hidden_complication'
+            ? [`Private inclination: ${social.inclination.replaceAll('_', ' ')}.`]
+            : [])
+    ];
+}
 
     // Legacy fallback for older saved travel steps
     return [
@@ -951,10 +962,7 @@ function environmentalDiscoveryGuidance(result, state) {
 
     return [
         'ENVIRONMENTAL INTRODUCTION: ' + cue,
-        'Choose the detail yourself from the actual terrain, regional culture and discovery below. Keep it brief and natural. ' +
-        'Reveal the established result in THIS SAME REPLY as part of ordinary exploration. ' +
-        'Do not stop at the evidence, ask whether to investigate, invent a separate mystery, or require a deliberate action from either protagonist. ' +
-        'Preserve all subsequent decisions about engagement, conversation or entering a site.'
+        'Lead naturally into the established discovery within this reply. The introductory detail is part of that discovery, not a separate investigation. Subsequent decisions remain with the crew.'
     ];
 }
 
@@ -1019,20 +1027,12 @@ export function travelNarrationPacket(result, state = null) {
         );
     } else if (result.event === 'quiet_travel') {
         lines.push(
-            'Nothing mechanically noteworthy was discovered on this stretch. ' +
-            'Let the existing terrain, regional atmosphere and ordinary life carry the transition. ' +
-            'Keep it brief unless the protagonists have their own business here. ' +
-            'Do not manufacture a mystery, warning sign or hidden opportunity.'
+            'Ordinary travel. No additional mechanical discovery or adventure hook for the crew on this stretch.'
         );
 
     } else if (result.event === 'passing_vignette') {
         lines.push(
-            'PASSING VIGNETTE — give the crew one brief living-world observation fitting this particular terrain, regional culture or their present circumstances. ' +
-            'Ordinary locals and Immortals may be occupied with their own affairs independently of the protagonists. ' +
-            'Background Immortals are contemporary people playing a VRMMO and may be traveling, exploring, socializing, testing abilities or fighting unrelated enemies in the distance. ' +
-            'They need no names, introductions or interaction unless the protagonists take an interest.',
-            'Keep this incidental. Background activity grants the crew no loot, silver, quest, encounter or rumor destination. ' +
-            'Do not convert an observation into an obligation to intervene.'
+            'PASSING VIGNETTE: Give one incidental aspect of the surrounding world a little narrative attention. Draw it from the actual location, its inhabitants and present circumstances. It has no attached adventure hook.'
         );
 
     } else if (result.event === 'hidden_cache' && result.cache) {
@@ -1087,16 +1087,14 @@ export function travelNarrationPacket(result, state = null) {
         );
     } else if (result.event === 'social_opportunity') {
         lines.push(
-            'The crew crosses paths with a traveler or small passing group.',
+            'The crew crosses paths with the following person or party. Establish the circumstances naturally within the current scene.',
             ...socialSeedNarrationLines(result.social)
         );
 
         if (result.rumor) {
             lines.push(...rumorDeliveryLines(result.rumor, 'overheard_pair'));
         } else {
-            lines.push(
-                'No rumor or quest lead surfaces here—keep it a grounded passing encounter.'
-            );
+            lines.push('No registered rumor accompanies this meeting.');
         }
     }
 
@@ -3667,11 +3665,10 @@ export function gmProposalContextPacket(state) {
     }
 
     return [
-        ' - QUEST PROPOSAL — when an organic plot the crew is genuinely investigating or biting on (a conspiracy, a site to raid, a scheme to unravel) could grow into real tracked work, you may propose it once inside <plan>:',
-        ' - <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="1–3 sentence pitch of the plot and what pursuing it would involve" />',
-        'kind="local" is an overland/investigation thread; kind="site" signals a hostile location worth raiding. The engine decides the mechanical shape, rewards, and destination — keep those out of the tag.',
-        '- Use this only after the crew independently commits to a concrete undertaking that already exists in the fiction. Curiosity, casual conversation, asking for work, a passing observation or hearing a rumor is insufficient.',
-        '- Do not prompt the crew toward an undertaking just to make it eligible. Ordinary settlement conversations do not generate contracts. A private proposal is not an offer card, acceptance, reward or established quest; the player decides through the extension.',
+        '- OPTIONAL QUEST PROPOSAL: Only after the crew independently commits to a concrete undertaking already established in the fiction, you may privately propose tracking it inside <plan>:',
+        '  <AETHERMOOR:PROPOSE_QUEST kind="local" title="Short title" pitch="Brief description of the established undertaking" />',
+        '- Use kind="local" for an investigation or field objective and kind="site" for a hostile delve. The engine determines mechanics, destination and rewards; the player decides whether to accept.',
+        '- Curiosity, conversation, hearing a rumor or asking for work is insufficient. Never manufacture an undertaking to justify a proposal.',
         ...encounterRequestLines
     ].join('\n');
 }
@@ -3757,7 +3754,7 @@ export function zoneSpineRequestPacket(state, targetZone) {
         'Skip recycled town clichés: no corrupt officials, skimming clerks, crooked guards, or extortion thugs squeezing local tradesmen.',
         `<AETHERMOOR:ZONE_SPINE zone=${targetZone}>{"publicTension":"One sentence describing the visible regional disruption, threat, or pressure","hiddenTruth":"One sentence describing the underlying cause, mechanism, or what must be overcome to stop it (kept private until later chapters)","keyFactions":["Force 1","Force 2"],"bossConcept":"Short concept for the region's unambiguously hostile non-human Zone Boss (construct, golem, revenant/shade, or warped horror)"}</AETHERMOOR:ZONE_SPINE>`,
         'For keyFactions, list 1–3 involved forces, systems, guilds, or local groups fitting the rolled seeds.',
-        'The spine exists only inside the tag: keep hiddenTruth and bossConcept out of story prose for now, and until the engine spawns something, the region\'s trouble stays background tension — no creatures, tracks, or danger signs in this reply\'s narration.'
+        'This is private story preparation. Keep hiddenTruth and bossConcept concealed. Do not initiate the regional adventure or introduce evidence specifically leading the crew into it merely because its spine is being established. Preserve any separately established events.'
     ].join('\n');
 }
 
@@ -3860,7 +3857,7 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
 
     if (nameRows.length > 0) {
         lines.push(
-            'NAME LEDGER: If any character must be named this reply (local or traveler), take names in order from this ledger; never invent one (skip if nobody needs a name this reply):',
+            'NATIVE NAME LEDGER: When naming new native inhabitants, including travelers, use available names in order. Immortal player handles follow their own naming conventions. Existing names take precedence.',
             ...nameRows.map((row, index) =>
                 ` - ${index + 1}. ${row.masc} (fem: ${row.fem})`
             )
@@ -3878,7 +3875,7 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
                     ? `  - Wrinkle: ${profile.wrinkle}`
                     : '')
             ),
-            '- Show each profile through word choice, pacing, and priorities rather than caricature. These are characterization seeds only — a seeded NPC is never a quest-giver, broker, or combat encounter.'
+            '- These profiles establish initial characterization for newly introduced individuals. Apply them through conduct, priorities and speech. Established characters retain their own history and relationships.'
         );
     }
 
@@ -3894,13 +3891,12 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
     }
 
     lines.push(
-        '\n- PLAYERS (IMMORTALS): <Immortal> characters are 21st-century humans logged into a VR game, never native peasants or members of native bandit/monster factions; their stakes are gameplay, progression, silver, curiosity, or company.',
-        '- If an unseeded player naturally appears or the crew engages one, use this seed. *(Skip if no player needs a name this reply.)*',
-        `  - Setup: ${immortalProfile.groupPosture}`,
-        `  - Mindset: ${immortalProfile.mindset}`,
-        `  - Toward the crew: ${immortalProfile.socialStance}`,
+        '\n- IMMORTAL CHARACTERIZATION: For the first new, individually characterized player or party without an existing profile, use the following seed if needed.',
+        `  - Party: ${immortalProfile.groupPosture}`,
+        `  - Motivation: ${immortalProfile.mindset}`,
+        `  - Initial attitude toward the crew: ${immortalProfile.socialStance}`,
         `  - Handle style: ${immortalProfile.handleStyle}`,
-        '- Ground them in the actual region, terrain, settlement, or regional tension — do not invent monster packs, camps, or site claims the extension has not spawned; if the fiction calls for a real fight (e.g. the crew agrees to help a player looking for backup), use the encounter request tag.'
+        '- This seed concerns that individual or party only. Background population and established characters are independent of it.'
     );
 
     return lines.join('\n');

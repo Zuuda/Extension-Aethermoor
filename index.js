@@ -127,6 +127,7 @@ import {
     regionNodeDisplayLabel,
     equippedKitLine,
     crewLocationStatusLine,
+    currentEncounterContextPacket,
     settlementShopBriefingPacket,
     civilianExpensePacket,
     npcIntroductionPacket,
@@ -20027,7 +20028,11 @@ function composeAethermoorMemo(entries, state = null) {
             statusLine,
             crewLocationStatusLine(state),
             equippedKitLine(state),
-            ...(hasCombat
+            ...(() => {
+                const currentEncounter = currentEncounterContextPacket(state);
+                return currentEncounter ? ['', currentEncounter, ''] : [];
+            })(),
+            ...(hasCombat || state.encounter?.status === 'active'
                 ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood (only 0 shatters it and downs her)."]
                 : []),
             `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`

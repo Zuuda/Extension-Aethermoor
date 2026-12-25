@@ -3461,6 +3461,69 @@ export function regionNodeDisplayLabel(state, regionMap, nodeId) {
     return proseRegionLabel(state.places?.[nodeId]?.label || node.label);
 }
 
+/*
+ * Encounter discovery is a one-time event. The continued presence
+ * of the opposition is a standing scene fact, even when several
+ * ordinary roleplay replies occur before engagement.
+ *
+ * Read the live encounter, never its original blueprint or an old
+ * victory receipt. Do not repeat discovery or initiate combat.
+ */
+export function currentEncounterContextPacket(state) {
+    const encounter = state?.encounter;
+
+    if (!['spotted', 'active'].includes(encounter?.status)) {
+        return null;
+    }
+
+    const living = (encounter.foes || [])
+        .filter(foe => foe.hp > 0);
+
+    if (!living.length) return null;
+
+    const spotted = encounter.status === 'spotted';
+    const instance = encounter.instanceId
+        ? state.instances?.[encounter.instanceId]
+        : null;
+    const room = instance?.rooms?.[encounter.instanceRoomId];
+    const quest = encounter.questTerminal?.questId
+        ? findSavedQuest(state, encounter.questTerminal.questId)
+        : null;
+
+    const lines = [
+        `**CURRENT ENCOUNTER: ${spotted ? 'SPOTTED' : 'ACTIVE'}**`,
+        ...(instance ? [
+            `Site: ${instance.label}.`,
+            ...(room ? [`Current chamber: ${room.label}.`] : [])
+        ] : []),
+        ...(quest ? [
+            `Linked objective: ${quest.title} — ${quest.currentGate?.objective || quest.pitch}`,
+            'This is the actual opposition associated with that objective, not a preliminary encounter or a lead toward another group.'
+        ] : []),
+        `Present opposition: ${living.length} remaining opponent(s).`,
+        ...living.map(foe => {
+            const role = NARRATIVE_FOE_ROLE_NAMES[foe.role] || foe.role;
+            const passive = COMBAT_AFFLICTIONS[foe.passive];
+            const identity = foe.identity || 'Identity not registered';
+
+            return `- ${identity} | ${role} | Lv ${foe.level} | ` +
+                `${foe.hp}/${foe.maxHp} HP` +
+                (passive ? ` | Passive: ${passive.name}` : '') +
+                (foe.nextTelegraph
+                    ? ` | Preparing: ${foe.nextTelegraph.replaceAll('_', ' ')}`
+                    : '');
+        }),
+        'This is the current opposition at the crew’s actual location. Preserve its established fictional identities, circumstances and presence. Do not relocate these opponents elsewhere or substitute another group.',
+        'Mechanical roles describe capabilities, not fictional identities. Previously defeated opponents, prisoners and bystanders are not additional combatants in this roster.',
+        spotted
+            ? 'Engagement is pending. Continue the existing scene naturally, including dialogue or negotiations where appropriate. Do not restart introductions, assume mutual awareness or resolve attacks, injuries, defeat or surrender of the mechanical opposition ahead of the engine.'
+            : 'Combat is underway. Preserve the established confrontation and surviving opposition. Only portray combat outcomes supplied by the engine; leave subsequent actions to the player.',
+        'This is standing context, not a new discovery or a requirement to advance the confrontation in this reply.'
+    ];
+
+    return lines.join('\n');
+}
+
 export function equippedKitLine(state) {
     const fmtOwner = owner => {
         const gear = state.crew?.gear?.[owner] || {};

@@ -14770,7 +14770,13 @@ function resolveRegionalIdentity(test) {
         'Regional identity requires the current visited region'
     );
 
-    if (record.regionalIdentity) {
+    const sameSlotSwipe =
+        Number.isInteger(test.replySlot) &&
+        record.regionalIdentity?.establishedAtSlot === test.replySlot &&
+        record.regionalIdentity?.establishedForUserHash === test.userHash &&
+        test.isSwipeOrRegen === true;
+
+    if (record.regionalIdentity && !sameSlotSwipe) {
         return {
             ok: true,
             created: false,
@@ -14811,9 +14817,30 @@ function resolveRegionalIdentity(test) {
         identity[key] = cleaned;
     }
 
+    if (
+        sameSlotSwipe &&
+        Object.keys(identity).every(
+            key => record.regionalIdentity[key] === identity[key]
+        )
+    ) {
+        return {
+            ok: true,
+            created: false,
+            action: 'regional_identity',
+            zone,
+            state
+        };
+    }
+
     record.regionalIdentity = {
         version: 1,
-        ...identity
+        ...identity,
+        ...(Number.isInteger(test.replySlot)
+            ? { establishedAtSlot: test.replySlot }
+            : {}),
+        ...(Number.isInteger(test.userHash)
+            ? { establishedForUserHash: test.userHash }
+            : {})
     };
 
     return {
@@ -18769,6 +18796,7 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                 (oneCase.kind === 'curio' && oneCase.action === 'rename') ||
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
+                oneCase.kind === 'regional_identity' ||
                 oneCase.kind === 'spine_log' ||
                 oneCase.kind === 'gm_proposal' ||
                 oneCase.kind === 'msq' ||
@@ -20279,21 +20307,6 @@ async function commitRetainedAethermoorReply(owner) {
 
             for (const event of events) {
                 switch (event.event) {
-                    case 'regional_identity': {
-                        if (
-                            pending.identityRequested === true &&
-                            event.zone === pending.zone &&
-                            state.zone === pending.zone &&
-                            !state.world?.zones?.[event.zone]?.regionalIdentity
-                        ) {
-                            applyBackground({
-                                kind: 'regional_identity',
-                                zone: event.zone,
-                                identity: event.identity
-                            });
-                        }
-                        break;
-                    }
 
                     case 'request_encounter': {
                         if (
@@ -20944,9 +20957,12 @@ async function processAethermoorAssistantEvents(data) {
     // before the next ordinary generation, never from a discarded swipe.
     const deferredKinds = new Set([
         'expense', 'supplies', 'cast', 'subplot', 'spine_log',
-        'request_encounter', 'regional_identity'
+        'request_encounter'
     ]);
 
+    // Worldbuilding belongs to the generation that requested it.
+    // Capture its authorization before asynchronous event processing.
+    const identityHandoff = aethermoorInjectedHandoff;
     const rawEvents = extractAethermoorQuestEvents(message.text)
         .filter(event => !deferredKinds.has(event.event));
     if (rawEvents.length === 0) return;
@@ -21148,6 +21164,32 @@ async function processAethermoorAssistantEvents(data) {
                         names: event.names
                     }]
                 });
+            } else if (event.event === 'regional_identity') {
+                // Like the regional spine, save descriptive worldbuilding
+                // immediately. The player may remove their directions
+                // before sending the next page of the interactive novel.
+                if (
+                    !identityHandoff ||
+                    identityHandoff.metadata !== owner.metadata ||
+                    identityHandoff.owner?.worldSeed !== owner.worldSeed ||
+                    identityHandoff.turnPosition + 1 !== replySlot ||
+                    !identityHandoff.ids.includes(
+                        `regional-identity-request-${event.zone}`
+                    )
+                ) continue;
+
+                result = await runStoredMechanic({
+                    cases: [{
+                        name: 'assistant_regional_identity',
+                        kind: 'regional_identity',
+                        zone: event.zone,
+                        identity: event.identity,
+                        userHash: identityHandoff.userHash,
+                        isSwipeOrRegen: identityHandoff.isSwipeOrRegen,
+                        ...slotArg
+                    }]
+                }, owner);
+
             } else if (event.event === 'zone_spine') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -21159,6 +21201,7 @@ async function processAethermoorAssistantEvents(data) {
                         ...slotArg
                     }]
                 });
+
             } else if (event.event === 'delivered') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -21969,6 +22012,19 @@ globalThis.aethermoorMechanicsInterceptor =
                 contextState.gmQuestProposals.pending = null;
             }
             const curZoneRec = contextState.world?.zones?.[contextState.zone];
+
+            // A swipe of the original worldbuilding reply receives the
+            // same creative opportunity, without seeing its prior draft.
+            // Only the detached prompt context is modified here.
+            if (
+                curZoneRec?.regionalIdentity?.establishedAtSlot ===
+                    activeSwipeReplySlot &&
+                curZoneRec.regionalIdentity.establishedForUserHash ===
+                    lastUserHash
+            ) {
+                delete curZoneRec.regionalIdentity;
+            }
+
             if (Array.isArray(curZoneRec?.spineLogs)) {
                 curZoneRec.spineLogs = curZoneRec.spineLogs.filter(
                     entry => entry?.replySlot !== activeSwipeReplySlot
@@ -22675,9 +22731,6 @@ async function consumeAethermoorHandoff(injected) {
                 worldSeed: injected.owner.worldSeed,
                 zone: stored.state.zone,
                 locationId: stored.state.currentLocationId,
-                identityRequested: injected.ids.includes(
-                    `regional-identity-request-${stored.state.zone}`
-                ),
                 manualSupplies: sameReply && prior.manualSupplies === true,
                 nameRows: sameReply
                     ? clone(prior.nameRows || [])

@@ -240,6 +240,24 @@ import { createAethermoorUi } from './ui.js';
  *    - Keystone reforging was retired intentionally. Four abilities
  *      and repeatable acquisition opportunities make it unnecessary.
  *
+ * 11. FICTIONAL AND MECHANICAL AUTHORITY:
+ *    - Aethermoor is a shared, inhabited VRMMO. The scenario owns
+ *      population, culture and the ordinary use of geographical space.
+ *    - Mechanical events describe the crew's adventure, not the
+ *      totality of activity taking place around them.
+ *    - Quiet travel means no additional mechanical discovery. It does
+ *      not imply solitude, silence or a required narrative length.
+ *    - Vignettes direct narrative attention. Social seeds establish
+ *      initial characterization. Neither authorizes population itself.
+ *    - Other people's activities, equipment and adventures belong to
+ *      the GM unless they affect the crew's mechanical state.
+ *    - Keep prohibitions scoped to the event they protect. Avoid
+ *      recurring absence-of-content steps and example-driven lists
+ *      of ambient activities. Broad examples become repeated scenes.
+ *    - Asking for work must not spontaneously produce assignments.
+ *      Preserve the distinction between independently chosen activity
+ *      and unsolicited GM-generated adventure hooks.
+ *
  * PLAYTEST BACKLOG - NOT RELEASE BLOCKERS.
  * These are known follow-up items, not instructions to interrupt
  * playtesting or reopen a full audit on every unrelated patch.

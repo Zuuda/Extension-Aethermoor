@@ -3,6 +3,7 @@
 import {
     WORLD_SCHEMA_VERSION,
     WORLD_FLAVOR_COOLDOWN,
+    REGION_PROGRESSION,
     WORLD_GEOGRAPHY,
     WORLD_FLAVORS,
     WORLD_ZONE_OVERRIDES,
@@ -27,7 +28,12 @@ import {
     zoneDisplayName,
     zoneNumber,
     ZONE_DIFFICULTIES,
+    regionalProgressionSnapshot,
     zoneBaseLevel,
+    zoneEquipmentLevel,
+    zoneEconomicLevel,
+    zoneEconomicTier,
+    zoneContractSilverUnit,
     zoneGearBase,
     zoneMobLevels,
     zoneEliteLevels,
@@ -187,11 +193,28 @@ import { createAethermoorUi } from './ui.js';
  *      Shadow-Mender).
  * 5. Deterministic buttons over feast-or-famine RNG: pressing an active skill
  *    or equipping a Keystone Trinket must produce a reliable tactical result rather than praying for a d6 roll.
- * 6. Zones are difficulty sliders: punch-up XP exists so an over-geared crew
- *    can jump into a harder zone instead of sitting in a solved one.
- * 7. Ideal progression pacing: Zone 1 = Stun/Vitals basics (3-mob packs); Zone 2 =
- *    4–5 mob packs (Bodyguard, Visor, Ice Patch + Overrun); Lv 10 (~Zone 3)
- *    = Q'tik First Awakening & Tansy's Shadow Deck.
+ * 6. REGIONAL PROGRESSION:
+ * - Difficulty is a player-selected punch-up opportunity, not
+ *   continuous enemy scaling or an equipment-quality multiplier.
+ * - The region permanently snapshots its progression references
+ *   upon actual first arrival, never during road selection,
+ *   destination naming or advance world preparation.
+ * - baseLevel controls enemy progression.
+ * - equipmentLevel controls Blacksmith stock and newly acquired
+ *   equipment or crafting material power.
+ * - economicLevel controls regional contract and treasure values.
+ * - Combat silver remains tied to individual enemy levels.
+ * - Civilian commerce remains independent of these references.
+ * - Thornhaven retains introductory Level 1 progression.
+ * - Previously visited regions preserve their original progression.
+ * - Crew level increases never rewrite established regional values.
+ * - New Elite and Boss minimum-level rules remain separate from
+ *   regional snapshots. Persistent encounters retain locked rosters.
+ * - Consult REGION_PROGRESSION and regionalProgressionSnapshot()
+ *   rather than duplicating difficulty or progression arithmetic.
+ * 7. Ideal progression pacing: Zone 1 = Stun/Vitals basics (3-mob packs);
+ *    Zone 2 = 4–5 mob packs (Bodyguard, Visor, Ice Patch + Overrun);
+ *    Lv 10 (~Zone 3) = Q'tik First Awakening & Tansy's Shadow Deck.
  * 8. Overland vs. Instance split:
  *    - Overland = exploration, lore, scenic landmarks, NPCs, rumors, and RP beats.
  *    - Instances = action, delving, combat, and treasure (never empty lore/scenic
@@ -678,6 +701,163 @@ function resolveWorldAction(test) {
     };
 }
 
+/*
+ * Establish the progression of a newly visited region exactly once.
+ *
+ * Both physical border crossings and historical saved journeys use
+ * this transaction. Preparing an onward destination must never count
+ * as arrival, consume flavor history or establish progression.
+ *
+ * Future first-arrival privileges, such as starting reputation,
+ * belong here rather than in settlement record creation.
+ */
+function establishRegionalArrival(
+    state,
+    fromZone,
+    destinationZone
+) {
+    const world = state.world;
+    const previous = world?.zones?.[fromZone];
+    const destination = world?.zones?.[destinationZone];
+
+    assert(
+        previous && destination,
+        'Regional arrival requires established world records'
+    );
+
+    assert(
+        destinationZone === fromZone + 1,
+        'Regional arrival must follow the next onward region'
+    );
+
+    assert(
+        destination.visited !== true,
+        'Regional progression has already been established'
+    );
+
+    const requestedDifficulty =
+        previous.onwardDifficulty ||
+        REGION_PROGRESSION.defaultDifficulty;
+
+    const difficulty =
+        ZONE_DIFFICULTIES[requestedDifficulty]?.id ===
+        requestedDifficulty
+            ? requestedDifficulty
+            : REGION_PROGRESSION.defaultDifficulty;
+
+    const snapshot = regionalProgressionSnapshot(
+        destinationZone,
+        int(state.crew?.level, 'regional entry crew level', 1),
+        difficulty
+    );
+
+    Object.assign(destination, snapshot);
+    destination.visited = true;
+
+    const flavor = destination.flavor;
+
+    if (flavor?.id && flavor.id !== 'frontier') {
+        world.flavorHistory ||= {};
+
+        const prior = world.flavorHistory[flavor.id];
+
+        flavor.splinterVariant = Boolean(
+            prior && prior.usedCount > 0
+        );
+
+        flavor.previousRegionName =
+            prior?.lastRegionName || null;
+
+        world.flavorHistory[flavor.id] = {
+            usedCount: (prior?.usedCount || 0) + 1,
+            lastZone: destinationZone,
+            lastRegionName:
+                destination.nameSource === 'established'
+                    ? destination.name
+                    : null
+        };
+    }
+
+    return destination;
+}
+
+/*
+ * Historical campaigns used one regional base for combat,
+ * equipment generation and regional economic calculations.
+ *
+ * Preserve that exact reference on all three axes. Reconstructing
+ * equipment from the new difficulty offsets would invalidate
+ * previously locked encounter rewards and change existing stock.
+ *
+ * Missing historical entry levels remain unknown. They cannot be
+ * inferred reliably from a combat base alone because older builds
+ * used different difficulty offsets and introductory rules.
+ *
+ * Migration never advances RNG, establishes a new visit, applies
+ * first-arrival bonuses or changes regional flavor history.
+ */
+function migrateRegionalProgression(record, zone) {
+    if (!record || record.visited !== true) {
+        return false;
+    }
+
+    if (
+        record.progressionVersion === REGION_PROGRESSION.version
+    ) {
+        return false;
+    }
+
+    assert(
+        record.progressionVersion == null,
+        `Unsupported regional progression version in Zone ${zone}`
+    );
+
+    const validLevel = value =>
+        Number.isInteger(value) && value >= 1;
+
+    const historicalBase = validLevel(record.baseLevel)
+        ? record.baseLevel
+        : Math.max(1, 5 * zone - 4);
+
+    const introductory =
+        zone === REGION_PROGRESSION.introductoryZone;
+
+    record.baseLevel = historicalBase;
+
+    record.entryLevel = validLevel(record.entryLevel)
+        ? record.entryLevel
+        : introductory
+            ? REGION_PROGRESSION.introductoryLevel
+            : null;
+
+    record.equipmentLevel = validLevel(record.equipmentLevel)
+        ? record.equipmentLevel
+        : historicalBase;
+
+    record.economicLevel = validLevel(record.economicLevel)
+        ? record.economicLevel
+        : historicalBase;
+
+    record.difficulty ||=
+        REGION_PROGRESSION.defaultDifficulty;
+
+    if (
+        !Array.isArray(record.levelRange) ||
+        record.levelRange.length !== 2 ||
+        !record.levelRange.every(validLevel)
+    ) {
+        record.levelRange = [
+            historicalBase,
+            historicalBase + 4
+        ];
+    }
+
+    record.progressionVersion = REGION_PROGRESSION.version;
+    record.legacyProgression = true;
+
+    return true;
+}
+
 function ensureWorldRecords(state) {
     let changed = false;
 
@@ -689,6 +869,7 @@ function ensureWorldRecords(state) {
             settlements: {},
             flavorHistory: {}
         };
+
         changed = true;
     }
 
@@ -737,13 +918,14 @@ function ensureWorldRecords(state) {
     for (let number = 1; number <= lastZone; number++) {
         if (world.zones[number]) {
             if (
-                world.zones[number].visited === true &&
-                !Number.isInteger(world.zones[number].baseLevel)
+                migrateRegionalProgression(
+                    world.zones[number],
+                    number
+                )
             ) {
-                world.zones[number].baseLevel = Math.max(1, 5 * number - 4);
-                world.zones[number].difficulty ||= 'standard';
                 changed = true;
             }
+
             continue;
         }
 
@@ -761,16 +943,46 @@ function ensureWorldRecords(state) {
         const established = override.settlementNameEstablished === true;
 
         const visitedNow = number <= state.zone;
-        const initialBaseLevel = visitedNow ? Math.max(1, 5 * number - 4) : null;
+
+        /*
+         * Fresh campaigns establish Thornhaven directly.
+         * Other missing historical regions retain the previous
+         * zone-number fallback rather than borrowing today's
+         * crew level for a visit that happened in the past.
+         *
+         * Unvisited onward records receive no progression snapshot.
+         */
+        let progression = {};
+
+        if (
+            visitedNow &&
+            number === REGION_PROGRESSION.introductoryZone
+        ) {
+            progression = regionalProgressionSnapshot(
+                number,
+                REGION_PROGRESSION.introductoryLevel
+            );
+        } else if (visitedNow) {
+            const historicalBase = Math.max(1, 5 * number - 4);
+
+            progression = {
+                progressionVersion: REGION_PROGRESSION.version,
+                entryLevel: null,
+                baseLevel: historicalBase,
+                equipmentLevel: historicalBase,
+                economicLevel: historicalBase,
+                difficulty: REGION_PROGRESSION.defaultDifficulty,
+                levelRange: [historicalBase, historicalBase + 4],
+                legacyProgression: true
+            };
+        }
 
         world.zones[number] = {
             id: `zone-${number}`,
             number,
             name: override.regionName || `Uncharted ${geography.label}`,
             levelRange: [5 * number - 4, 5 * number],
-            ...(initialBaseLevel !== null
-                ? { baseLevel: initialBaseLevel, difficulty: 'standard' }
-                : {}),
+            ...progression,
             primarySettlementId: settlementId,
             nameSource: established ? 'established' : 'pending_arrival',
             visited: visitedNow,
@@ -3628,9 +3840,14 @@ function validate(state) {
             const expectedRawStat = lootStatFromRarity(
                 encounter.zone,
                 foe.role === 'elite' ? 'uncommon' : 'epic',
-                zoneBaseLevel(state, encounter.zone)
+                zoneEquipmentLevel(state, encounter.zone)
             );
-            assert(gear.rawStat === expectedRawStat, `${foe.id} guaranteed gear stat is invalid`);
+
+            assert(
+                gear.rawStat === expectedRawStat,
+                `${foe.id} guaranteed gear stat is invalid`
+            );
+
             assert(gear.pawnSilver === 2 * gear.rawStat, `${foe.id} guaranteed gear pawn value is invalid`);
         }
     }
@@ -3660,9 +3877,13 @@ function validate(state) {
         const expectedRawStat = lootStatFromRarity(
             encounter.zone,
             encounter.type === 'elite' ? 'uncommon' : 'epic',
-            zoneBaseLevel(state, encounter.zone)
+            zoneEquipmentLevel(state, encounter.zone)
         );
-        assert(gear.rawStat === expectedRawStat, `${encounter.type} guaranteed gear stat does not match zone`);
+
+        assert(
+            gear.rawStat === expectedRawStat,
+            `${encounter.type} guaranteed gear stat does not match zone`
+        );
         assert(gear.pawnSilver === 2 * gear.rawStat, `${encounter.type} guaranteed gear pawn value does not match raw stat`);
     }
 
@@ -7349,7 +7570,13 @@ function spawnEncounter(test) {
         questTerminal = { questId: activeQuest.id, kind: lockedThreat.kind, zone: lockedThreat.zone };
     }
 
+    /*
+     * Combat difficulty determines enemy levels.
+     * Regional equipment progression determines reward power.
+     * Harder encounters must not automatically inflate gear.
+     */
     const baseLevel = zoneBaseLevel(state, test.zone);
+    const equipmentLevel = zoneEquipmentLevel(state, test.zone);
     const crewLevel = Number(state.crew?.level || 1);
 
     if (kind === 'elite_escort') {
@@ -7414,15 +7641,27 @@ function spawnEncounter(test) {
         const rewards = {
             kind: 'declared',
             resolved: false,
+
             guaranteedGear: foes
-                .filter(foe => foe.role === 'elite' || foe.role === 'boss')
+                .filter(foe =>
+                    foe.role === 'elite' ||
+                    foe.role === 'boss'
+                )
                 .map(foe => {
                     const rawStat = lootStatFromRarity(
                         test.zone,
-                        foe.role === 'elite' ? 'uncommon' : 'epic',
-                        baseLevel
+                        foe.role === 'elite'
+                            ? 'uncommon'
+                            : 'epic',
+                        equipmentLevel
                     );
-                    return { foeId: foe.id, source: foe.role, rawStat, pawnSilver: 2 * rawStat };
+
+                    return {
+                        foeId: foe.id,
+                        source: foe.role,
+                        rawStat,
+                        pawnSilver: 2 * rawStat
+                    };
                 })
         };
 
@@ -7485,8 +7724,9 @@ function spawnEncounter(test) {
         const rawStat = lootStatFromRarity(
             test.zone,
             kind === 'elite' ? 'uncommon' : 'epic',
-            baseLevel
+            equipmentLevel
         );
+
         const encounterRewards = {
             kind,
             baseKillXp: mobStats(level, kind).xpBase,
@@ -8922,9 +9162,17 @@ function resolveInstanceChestOpen(test) {
             bound: false
         };
         state.inventory.bagReserves.push(gear);
-        const econTier = Math.max(1, Math.round((zoneBaseLevel(state, instance.zone) + 4) / 5));
+
+        const econTier = zoneEconomicTier(
+            state,
+            instance.zone
+        );
+
         const haul = (roll(state, 6) + 6) * econTier;
-        state.crew.purse = int(state.crew.purse, 'crew purse') + haul;
+
+        state.crew.purse =
+            int(state.crew.purse, 'crew purse') + haul;
+
         loot = {
             kind: 'gear',
             item: gear,
@@ -9133,42 +9381,19 @@ function applyArrivalLocation(state, locationId, outcome) {
         const nextZoneRecord =
             state.world.zones?.[destinationZone];
 
-        if (nextZoneRecord && nextZoneRecord.visited !== true) {
-            const diffKey = previousZoneRecord?.onwardDifficulty || 'standard';
-            const diffDef = ZONE_DIFFICULTIES[diffKey] || ZONE_DIFFICULTIES.standard;
-            const snapBaseLevel = Math.max(
-                1,
-                Number(state.crew?.level || 1) + diffDef.offset
+        if (
+            nextZoneRecord &&
+            nextZoneRecord.visited !== true
+        ) {
+            establishRegionalArrival(
+                state,
+                previousZone,
+                destinationZone
             );
-
-            nextZoneRecord.difficulty = diffDef.id;
-            nextZoneRecord.baseLevel = snapBaseLevel;
-            nextZoneRecord.levelRange = [snapBaseLevel, snapBaseLevel + 4];
-            nextZoneRecord.visited = true;
-
-            const flavor = nextZoneRecord.flavor;
-            if (flavor?.id && flavor.id !== 'frontier') {
-                state.world.flavorHistory ||= {};
-                const prevHistory = state.world.flavorHistory[flavor.id];
-                flavor.splinterVariant = Boolean(
-                    prevHistory && prevHistory.usedCount > 0
-                );
-                flavor.previousRegionName =
-                    prevHistory?.lastRegionName || null;
-
-                state.world.flavorHistory[flavor.id] = {
-                    usedCount: (prevHistory?.usedCount || 0) + 1,
-                    lastZone: destinationZone,
-                    lastRegionName: nextZoneRecord.nameSource === 'established'
-                        ? nextZoneRecord.name
-                        : null
-                };
-            }
         }
 
-        // Pre-roll the 3 onward roads out of the newly reached region.
+        // Prepare onward roads without establishing their progression.
         ensureWorldRecords(state);
-
         outcome.zoneTransition = {
             fromZone: previousZone,
             toZone: destinationZone,
@@ -9395,7 +9620,7 @@ function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
     state.inventory.bagReserves ||= [];
     state.inventory.curios ||= [];
 
-    const econTier = Math.max(1, Math.round((zoneBaseLevel(state, zone) + 4) / 5));
+    const econTier = zoneEconomicTier(state, zone);
     const lootRoll = roll(state, 10);
 
     // Instance vaults always pay real delve treasure (no single-potion duds).
@@ -9723,15 +9948,23 @@ function resolveTravelStep(test) {
             }
         }
 
-        applyOnwardOptionToNextZone(state, fromZone, option);
-        const next = savedZoneRecord(state, toZone);
-        const diff = ZONE_DIFFICULTIES[oldZone.onwardDifficulty] ||
-            ZONE_DIFFICULTIES.standard;
-        const base = Math.max(1, state.crew.level + diff.offset);
-        next.baseLevel = base;
-        next.levelRange = [base, base + 4];
-        next.difficulty = diff.id;
-        next.visited = true;
+        applyOnwardOptionToNextZone(
+            state,
+            fromZone,
+            option
+        );
+
+        /*
+         * The confirmed physical crossing owns progression.
+         * Selecting a road, swerving it or assigning its names
+         * never locks the crew's entry level or difficulty.
+         */
+        const next = establishRegionalArrival(
+            state,
+            fromZone,
+            toZone
+        );
+
         next.arrivalFrom = {
             zone: fromZone,
             direction: option.direction,
@@ -9739,18 +9972,6 @@ function resolveTravelStep(test) {
         };
 
         const flavor = next.flavor;
-        if (flavor?.id && flavor.id !== 'frontier') {
-            const history = state.world.flavorHistory;
-            const prior = history[flavor.id];
-            flavor.splinterVariant = Boolean(prior?.usedCount);
-            flavor.previousRegionName = prior?.lastRegionName || null;
-            history[flavor.id] = {
-                usedCount: (prior?.usedCount || 0) + 1,
-                lastZone: toZone,
-                lastRegionName: next.nameSource === 'established'
-                    ? next.name : null
-            };
-        }
 
         state.zone = toZone;
         state.currentJourney = null;
@@ -11801,21 +12022,46 @@ function resolveQuestSeed(test) {
         `New quest archetype ${archetype.id} lacks a complete V2 plan`
     );
 
-    const baseLevel = zoneBaseLevel(state, zone);
-    const silverUnit = 2 * baseLevel + 4;
-    const finalQuestXp = scaledContractXp(state.crew.level, isSiteContract ? 0.20 : 0.18);
-    const silverPayout = silverUnit * (isSiteContract ? 3 : 2);
+    /*
+     * Regional wealth determines silver compensation.
+     * Equipment progression determines any material or salvage
+     * reward. Combat difficulty affects neither directly.
+     */
+    const silverUnit = zoneContractSilverUnit(state, zone);
+
+    const finalQuestXp = scaledContractXp(
+        state.crew.level,
+        isSiteContract ? 0.20 : 0.18
+    );
+
+    const silverPayout =
+        silverUnit * (isSiteContract ? 3 : 2);
+
     const repSteps = isSiteContract ? 2 : 1;
 
     // Only Sealed Pre-Calamity Cache pays a gear piece directly; site contracts drop
     // gear off their Elite, and local contracts pay clean XP + silver + Rep.
     let salvage = null;
+
     if (archetype.id === 'sealed_cache') {
-        const salvageSlotRoll = roll(state, QUEST_SALVAGE_SLOTS.length);
-        salvage = makeQuestSalvage(state, zone, salvageSlotRoll, {
-            salvageRarity: 'uncommon',
-            salvageStat: lootStatFromRarity(zone, 'uncommon', baseLevel)
-        });
+        const salvageSlotRoll = roll(
+            state,
+            QUEST_SALVAGE_SLOTS.length
+        );
+
+        salvage = makeQuestSalvage(
+            state,
+            zone,
+            salvageSlotRoll,
+            {
+                salvageRarity: 'uncommon',
+                salvageStat: lootStatFromRarity(
+                    zone,
+                    'uncommon',
+                    zoneEquipmentLevel(state, zone)
+                )
+            }
+        );
     }
 
     const questGatesData = clone(structureV2.gates);
@@ -13868,11 +14114,23 @@ function resolveVendorAction(test) {
 
     const zone = test.zone;
     const zoneInfo = ZONES[zone];
+
+    /*
+     * Blacksmith equipment follows the regional equipment
+     * reference, independently of the selected combat difficulty.
+     *
+     * Commission and refit pricing replace this transitional
+     * vendor price during the Blacksmith overhaul.
+     */
     const stat = zoneGearBase(
         zone,
-        test.state ? zoneBaseLevel(test.state, zone) : null
+        test.state
+            ? zoneEquipmentLevel(test.state, zone)
+            : null
     );
+
     const basePrice = stat * 8;
+
     const zoneSettlement = test.state?.world?.zones?.[zone]
         ? (currentZoneSettlement(test.state) || savedPrimarySettlement(test.state, zone))
         : null;
@@ -15592,9 +15850,16 @@ function buildMsqChapterQuest(state, zone, { atSettlement = true } = {}) {
         `MSQ chapter ${nextChapter} lacks a complete V2 plan`
     );
 
-    const silverUnit = 2 * zoneBaseLevel(state, zone) + 4;
-    const finalQuestXp = scaledContractXp(state.crew.level, isClimax ? 0.3 : 0.22);
-    const silverPayout = silverUnit * (isClimax ? 6 : 4);
+    const silverUnit = zoneContractSilverUnit(state, zone);
+
+    const finalQuestXp = scaledContractXp(
+        state.crew.level,
+        isClimax ? 0.30 : 0.22
+    );
+
+    const silverPayout =
+        silverUnit * (isClimax ? 6 : 4);
+
     const repSteps = isClimax ? 3 : 2;
 
     const problemLens = !isSiteBeat ? pickQuestProblemLens(state) : null;
@@ -18482,13 +18747,24 @@ function checkImportedState(state) {
 
     return stats;
 }
-
 function stateSummary(state, revision) {
     const stats = derived(state.crew);
+    const region = state.world?.zones?.[state.zone];
 
     return {
         revision,
         zone: state.zone,
+
+        progression: {
+            entryLevel: region?.entryLevel ?? null,
+            difficulty: region?.difficulty ?? null,
+            combatBase: zoneBaseLevel(state),
+            equipmentLevel: zoneEquipmentLevel(state),
+            economicLevel: zoneEconomicLevel(state),
+            economicTier: zoneEconomicTier(state),
+            legacy: region?.legacyProgression === true
+        },
+
         level: state.crew.level,
         xp: state.crew.xp,
         nextXp: nextXp(state.crew.level),

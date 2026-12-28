@@ -12,6 +12,8 @@ import {
     AETHERMOOR_ACHIEVEMENTS,
     ORDINARY_GEAR_PROFILES,
     GEAR_QUALITY_MULTIPLIERS,
+    AETHER_MATRIX_CATALOG,
+    EQUIPMENT_IDENTITY_VERSION,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES
 } from './data.js';
@@ -473,12 +475,412 @@ export function gearProfile(owner, slot) {
     return profile;
 }
 
+/*
+ * ================================================================
+ * PERMANENT EQUIPMENT IDENTITY
+ * ================================================================
+ *
+ * A wearable item is an individual physical possession. Its
+ * equipmentId survives equipping, displacement and future refits.
+ *
+ * Identity is independent of rarity, raw stat, allocation, cosmetic
+ * name and current slot. In particular, changing ring fingers does
+ * not create a different ring.
+ *
+ * IDs use a campaign-local sequence rather than RNG. Creating or
+ * migrating equipment must never affect combat or treasure rolls.
+ *
+ * Historical receipts, pending quest rewards and encounter reward
+ * plans are not owned equipment and do not receive individual IDs.
+ */
+
+export function isCrewEquipment(item) {
+    if (
+        !item ||
+        typeof item !== 'object' ||
+        Array.isArray(item) ||
+        item.classRestricted === true
+    ) {
+        return false;
+    }
+
+    const slots = item.owner === 'tansy'
+        ? TANSY_SLOTS
+        : item.owner === 'qtik'
+            ? QTIK_SLOTS
+            : null;
+
+    if (!slots || !slots.includes(item.slot)) {
+        return false;
+    }
+
+    const stat = item.stat ?? item.rawStat;
+
+    return Number.isInteger(stat) && stat > 0;
+}
+
+/*
+ * Capture original commissioning identity once.
+ *
+ * Store both stable world-record IDs and historical display names.
+ * This keeps favorite equipment descriptive even if old regional
+ * world records are eventually compacted for long campaigns.
+ *
+ * Only genuine Blacksmith commissions should call this helper.
+ * Do not manufacture provenance for found or historical items.
+ */
+export function equipmentCommissionProvenance(state, settlement) {
+    assert(
+        state?.world?.zones &&
+        settlement &&
+        typeof settlement === 'object',
+        'Equipment provenance requires a saved settlement'
+    );
+
+    const zone = int(
+        settlement.zone,
+        'Commissioning region',
+        1
+    );
+
+    const region = state.world.zones[zone];
+
+    assert(
+        region?.visited === true &&
+        state.world.settlements?.[settlement.id]?.zone === zone &&
+        zone === state.zone &&
+        settlement.locationId === state.currentLocationId,
+        'Commissioning settlement does not match the current region'
+    );
+
+    const savedSettlement =
+        state.world.settlements[settlement.id];
+
+    assert(
+        savedSettlement.locationId === settlement.locationId,
+        'Commissioning settlement location is invalid'
+    );
+
+    return {
+        zone,
+        regionName: zoneDisplayName(state, zone),
+        settlementId: savedSettlement.id,
+        settlementName: savedSettlement.label
+    };
+}
+
+/*
+ * The equipment sequence lives in inventory but is never reduced
+ * when an item is sold or otherwise removed from ownership.
+ */
+function allocateEquipmentId(inventory) {
+    const sequence = inventory.nextEquipmentId ?? 1;
+
+    assert(
+        Number.isSafeInteger(sequence) &&
+        sequence >= 1 &&
+        sequence < Number.MAX_SAFE_INTEGER,
+        'Equipment identity sequence is invalid or exhausted'
+    );
+
+    inventory.nextEquipmentId = sequence + 1;
+
+    return `equipment-${sequence}`;
+}
+
+function validateEquipmentProvenance(provenance) {
+    if (provenance === null) {
+        return;
+    }
+
+    assert(
+        provenance &&
+        typeof provenance === 'object' &&
+        !Array.isArray(provenance) &&
+        Number.isSafeInteger(provenance.zone) &&
+        provenance.zone >= 1 &&
+        typeof provenance.regionName === 'string' &&
+        provenance.regionName.trim().length > 0 &&
+        typeof provenance.settlementId === 'string' &&
+        provenance.settlementId.trim().length > 0 &&
+        typeof provenance.settlementName === 'string' &&
+        provenance.settlementName.trim().length > 0,
+        'Invalid equipment commissioning provenance'
+    );
+}
+
+function validateEquipmentIdentity(item) {
+    assert(
+        item.equipmentIdentityVersion === EQUIPMENT_IDENTITY_VERSION,
+        'Unsupported equipment identity version'
+    );
+
+    assert(
+        typeof item.equipmentId === 'string' &&
+        /^equipment-[1-9]\d*$/.test(item.equipmentId),
+        'Invalid permanent equipment ID'
+    );
+
+    const sequence = Number(
+        item.equipmentId.slice('equipment-'.length)
+    );
+
+    assert(
+        Number.isSafeInteger(sequence) &&
+        sequence >= 1 &&
+        sequence < Number.MAX_SAFE_INTEGER,
+        'Invalid equipment identity sequence'
+    );
+
+    validateEquipmentProvenance(item.provenance);
+
+    assert(
+        Number.isSafeInteger(item.refitCount) &&
+        item.refitCount >= 0,
+        'Invalid equipment refit count'
+    );
+
+    assert(
+        Array.isArray(item.refitZones) &&
+        item.refitZones.every(zone =>
+            Number.isSafeInteger(zone) && zone >= 1
+        ) &&
+        new Set(item.refitZones).size === item.refitZones.length &&
+        item.refitZones.length <= item.refitCount,
+        'Invalid equipment refit region history'
+    );
+
+    return sequence;
+}
+
+/*
+ * Apply identity to a genuinely new, owned item.
+ *
+ * The future commission transaction supplies real provenance.
+ * Transitional drops and historical items receive null provenance.
+ * A refit must preserve an existing identity, not call this helper.
+ */
+export function establishEquipmentIdentity(
+    inventory,
+    item,
+    provenance = null
+) {
+    assert(
+        inventory &&
+        typeof inventory === 'object' &&
+        !Array.isArray(inventory),
+        'Equipment identity requires inventory'
+    );
+
+    assert(
+        isCrewEquipment(item),
+        'Only crew-wearable equipment receives permanent identity'
+    );
+
+    assert(
+        item.equipmentId == null &&
+        item.equipmentIdentityVersion == null,
+        'Equipment already has an established identity'
+    );
+
+    validateEquipmentProvenance(provenance);
+
+    item.equipmentId = allocateEquipmentId(inventory);
+    item.equipmentIdentityVersion = EQUIPMENT_IDENTITY_VERSION;
+    item.provenance = provenance ? clone(provenance) : null;
+    item.refitCount = 0;
+    item.refitZones = [];
+
+    validateEquipmentIdentity(item);
+
+    return item;
+}
+
+/*
+ * Record a successful refit without storing an ever-growing ledger
+ * of obsolete Matrix strengths or every Blacksmith transaction.
+ *
+ * Total refits and distinct refit regions support separate future
+ * achievement conditions. This does not replace any item stats or
+ * consume material; the Blacksmith owns the complete transaction.
+ */
+export function recordEquipmentRefit(item, zone) {
+    validateEquipmentIdentity(item);
+
+    assert(
+        Number.isSafeInteger(zone) && zone >= 1,
+        'Invalid equipment refit region'
+    );
+
+    assert(
+        item.refitCount < Number.MAX_SAFE_INTEGER,
+        'Equipment refit count is exhausted'
+    );
+
+    item.refitCount += 1;
+
+    if (!item.refitZones.includes(zone)) {
+        item.refitZones.push(zone);
+    }
+
+    return item;
+}
+
+/*
+ * Initialize and validate identity across actual owned equipment.
+ *
+ * Worn slots historically established owner and slot implicitly.
+ * Restore those fields where absent without recalculating the
+ * equipment's saved allocation or its maximum-HP contribution.
+ *
+ * Scan existing identities before assigning new IDs so partially
+ * migrated inventories cannot reuse an existing sequence number.
+ *
+ * Never inspect reward receipts, historical encounters, abandoned
+ * quest salvage or other non-owned copies of equipment.
+ */
+export function normalizeEquipmentIdentities(state) {
+    const inventory = state?.inventory;
+    const gear = state?.crew?.gear;
+
+    assert(
+        inventory &&
+        gear?.tansy &&
+        gear?.qtik &&
+        Array.isArray(inventory.bagReserves),
+        'Equipment identity requires crew gear and bag reserves'
+    );
+
+    let changed = false;
+    const owned = [];
+
+    for (const [owner, slots] of [
+        ['tansy', TANSY_SLOTS],
+        ['qtik', QTIK_SLOTS]
+    ]) {
+        for (const slot of slots) {
+            const item = gear[owner][slot];
+
+            if (
+                !item ||
+                typeof item !== 'object' ||
+                Array.isArray(item) ||
+                Object.keys(item).length === 0
+            ) {
+                continue;
+            }
+
+            const stat = item.stat ?? item.rawStat;
+
+            if (!(Number(stat) > 0)) {
+                continue;
+            }
+
+            if (item.owner == null) {
+                item.owner = owner;
+                changed = true;
+            }
+
+            if (item.slot == null) {
+                item.slot = slot;
+                changed = true;
+            }
+
+            assert(
+                item.owner === owner &&
+                item.slot === slot,
+                `Equipped item identity does not match ${owner}.${slot}`
+            );
+
+            /*
+             * Legacy worn equipment may have only its worn stat.
+             * Preserve that exact power for future displacement
+             * and refitting rather than applying regional formulas.
+             */
+            if (item.rawStat == null) {
+                item.rawStat = Number(stat);
+                changed = true;
+            }
+
+            if (item.stat == null) {
+                item.stat = Number(stat);
+                changed = true;
+            }
+
+            assert(
+                isCrewEquipment(item),
+                `Invalid wearable equipment in ${owner}.${slot}`
+            );
+
+            owned.push(item);
+        }
+    }
+
+    for (const item of inventory.bagReserves) {
+        if (isCrewEquipment(item)) {
+            owned.push(item);
+        }
+    }
+
+    let nextSequence = inventory.nextEquipmentId ?? 1;
+
+    assert(
+        Number.isSafeInteger(nextSequence) &&
+        nextSequence >= 1 &&
+        nextSequence < Number.MAX_SAFE_INTEGER,
+        'Invalid saved equipment identity sequence'
+    );
+
+    const seen = new Set();
+    const unassigned = [];
+
+    for (const item of owned) {
+        if (
+            item.equipmentId == null &&
+            item.equipmentIdentityVersion == null
+        ) {
+            unassigned.push(item);
+            continue;
+        }
+
+        const sequence = validateEquipmentIdentity(item);
+
+        assert(
+            !seen.has(item.equipmentId),
+            `Duplicate owned equipment ID: ${item.equipmentId}`
+        );
+
+        seen.add(item.equipmentId);
+        nextSequence = Math.max(nextSequence, sequence + 1);
+    }
+
+    if (inventory.nextEquipmentId !== nextSequence) {
+        inventory.nextEquipmentId = nextSequence;
+        changed = true;
+    }
+
+    for (const item of unassigned) {
+        establishEquipmentIdentity(inventory, item);
+
+        assert(
+            !seen.has(item.equipmentId),
+            `Equipment ID was reused: ${item.equipmentId}`
+        );
+
+        seen.add(item.equipmentId);
+        changed = true;
+    }
+
+    return changed;
+}
+
 export function gearAllocation(
     owner,
     slot,
     rawStat,
     qualityRoll = 2
 ) {
+
     assert(
         Number.isInteger(rawStat) && rawStat > 0,
         'Gear rawStat must be a positive integer'
@@ -1368,6 +1770,374 @@ export function lootStatFromRarity(
     }
 
     throw new Error(`Unsupported loot rarity: ${rarity}`);
+}
+
+/*
+ * ================================================================
+ * AETHER MATRICES
+ * ================================================================
+ *
+ * Matrices are universal materials, not equippable items.
+ *
+ * Saved stack shape:
+ *
+ *     { rarity: 'rare', rawStat: 5, quantity: 2 }
+ *
+ * The originating region determines rawStat once, at acquisition.
+ * No subsequent operation recalculates it from the current region.
+ *
+ * These helpers do not consume campaign RNG. Reward-category rolls
+ * belong to the individual treasure sources.
+ */
+
+/*
+ * Resolve a supported material definition. Common is a legitimate
+ * commissioning grade, but not a physical inventory material.
+ */
+export function matrixDefinition(rarity) {
+    assert(
+        typeof rarity === 'string' &&
+        Object.hasOwn(AETHER_MATRIX_CATALOG, rarity),
+        `Unknown Aether Matrix rarity: ${rarity}`
+    );
+
+    const definition = AETHER_MATRIX_CATALOG[rarity];
+
+    assert(
+        definition.enabled === true,
+        `Aether Matrix rarity is not available: ${rarity}`
+    );
+
+    return definition;
+}
+
+function physicalMatrixDefinition(rarity) {
+    const definition = matrixDefinition(rarity);
+
+    assert(
+        definition.suppliedBySmith !== true,
+        'Common material is supplied by the Blacksmith'
+    );
+
+    return definition;
+}
+
+function matrixPositiveInteger(value, label) {
+    assert(
+        Number.isSafeInteger(value) && value >= 1,
+        `${label} must be a positive safe integer`
+    );
+
+    return value;
+}
+
+/*
+ * Canonical stack identity. Do not include purchase region,
+ * discovery source, market value or equipment destination.
+ */
+export function matrixStackKey(rarity, rawStat) {
+    physicalMatrixDefinition(rarity);
+    matrixPositiveInteger(rawStat, 'Matrix raw stat');
+
+    return `${rarity}:${rawStat}`;
+}
+
+/*
+ * Generate a physical material from a visited region's permanent
+ * equipment reference. This does not award it to inventory.
+ *
+ * A saved Matrix may subsequently be used in any settlement,
+ * irrespective of the crew's level or current regional progression.
+ */
+export function createAetherMatrix(
+    state,
+    rarity,
+    zone = state?.zone,
+    quantity = 1
+) {
+    physicalMatrixDefinition(rarity);
+
+    matrixPositiveInteger(zone, 'Matrix origin zone');
+    matrixPositiveInteger(quantity, 'Matrix quantity');
+
+    const region = state?.world?.zones?.[zone];
+
+    assert(
+        region?.visited === true,
+        'Matrix generation requires a visited origin region'
+    );
+
+    const equipmentLevel = zoneEquipmentLevel(state, zone);
+
+    const rawStat = lootStatFromRarity(
+        zone,
+        rarity,
+        equipmentLevel
+    );
+
+    matrixPositiveInteger(rawStat, 'Generated Matrix raw stat');
+
+    return {
+        rarity,
+        rawStat,
+        quantity
+    };
+}
+
+/*
+ * A Matrix's base reclamation value is distinct from the resale
+ * value of equipment made with that Matrix.
+ *
+ * Achievement modifiers belong to the future transaction quote.
+ * Returning a per-unit base here lets the transaction engine apply
+ * additive percentage bonuses to the full sale before rounding.
+ */
+export function matrixBaseResaleValue(rarity, rawStat) {
+    const definition = physicalMatrixDefinition(rarity);
+
+    matrixPositiveInteger(rawStat, 'Matrix raw stat');
+
+    const value = rawStat * definition.resalePerStat;
+
+    return matrixPositiveInteger(
+        value,
+        'Matrix base resale value'
+    );
+}
+
+/*
+ * Shared presentation for inventory, reward cards and Blacksmith
+ * quotations. Quantity is optional so an individual material can
+ * be described without implying a stack.
+ */
+export function matrixDisplayName(matrix, includeQuantity = false) {
+    assert(
+        matrix && typeof matrix === 'object',
+        'Matrix display requires a material'
+    );
+
+    physicalMatrixDefinition(matrix.rarity);
+    matrixPositiveInteger(matrix.rawStat, 'Matrix raw stat');
+
+    const rarityInfo = LOOT_RARITY_INFO[matrix.rarity];
+
+    assert(
+        rarityInfo,
+        `Missing rarity presentation: ${matrix.rarity}`
+    );
+
+    const label =
+        `Aether Matrix · ${rarityInfo.label} · S${matrix.rawStat}`;
+
+    if (!includeQuantity) {
+        return label;
+    }
+
+    const quantity = matrixPositiveInteger(
+        matrix.quantity,
+        'Matrix quantity'
+    );
+
+    return `${label} ×${quantity}`;
+}
+
+/*
+ * Read-only inventory lookup. Never initialize or mutate inventory
+ * merely because a UI preview requests the quantity available.
+ */
+export function matrixQuantity(inventory, rarity, rawStat) {
+    matrixStackKey(rarity, rawStat);
+
+    const stacks = inventory?.matrices ?? [];
+
+    assert(
+        Array.isArray(stacks),
+        'inventory.matrices must be an array'
+    );
+
+    const stack = stacks.find(entry =>
+        entry.rarity === rarity &&
+        entry.rawStat === rawStat
+    );
+
+    if (!stack) {
+        return 0;
+    }
+
+    return matrixPositiveInteger(
+        stack.quantity,
+        'Matrix quantity'
+    );
+}
+
+/*
+ * Idempotent inventory initialization and validation.
+ *
+ * Earlier campaigns have no Matrix collection. Initialize it empty.
+ * Equivalent stacks are consolidated without discarding materials.
+ * Malformed or unsupported records are rejected rather than silently
+ * deleted, converted to silver or upgraded to a modern material.
+ *
+ * Returns true only if a saved-state change is necessary.
+ */
+export function normalizeMatrixInventory(inventory) {
+    assert(
+        inventory &&
+        typeof inventory === 'object' &&
+        !Array.isArray(inventory),
+        'Matrix inventory requires an inventory object'
+    );
+
+    if (inventory.matrices == null) {
+        inventory.matrices = [];
+        return true;
+    }
+
+    assert(
+        Array.isArray(inventory.matrices),
+        'inventory.matrices must be an array'
+    );
+
+    const combined = new Map();
+    let changed = false;
+
+    for (const entry of inventory.matrices) {
+        assert(
+            entry &&
+            typeof entry === 'object' &&
+            !Array.isArray(entry),
+            'Invalid Aether Matrix stack'
+        );
+
+        const key = matrixStackKey(
+            entry.rarity,
+            entry.rawStat
+        );
+
+        const quantity = matrixPositiveInteger(
+            entry.quantity,
+            `${key} quantity`
+        );
+
+        const existing = combined.get(key);
+
+        if (existing) {
+            existing.quantity = matrixPositiveInteger(
+                existing.quantity + quantity,
+                `${key} combined quantity`
+            );
+
+            changed = true;
+        } else {
+            combined.set(key, {
+                rarity: entry.rarity,
+                rawStat: entry.rawStat,
+                quantity
+            });
+        }
+    }
+
+    if (changed) {
+        inventory.matrices = [...combined.values()];
+    }
+
+    return changed;
+}
+
+/*
+ * Award an already-established material to inventory.
+ *
+ * Return a detached receipt representing only this award, not the
+ * mutable inventory stack. Later consumption must not rewrite an
+ * earlier victory receipt or treasure discovery.
+ */
+export function addAetherMatrix(inventory, matrix) {
+    assert(
+        matrix &&
+        typeof matrix === 'object' &&
+        !Array.isArray(matrix),
+        'Adding a Matrix requires a material record'
+    );
+
+    const { rarity, rawStat } = matrix;
+
+    matrixStackKey(rarity, rawStat);
+
+    const quantity = matrixPositiveInteger(
+        matrix.quantity ?? 1,
+        'Matrix award quantity'
+    );
+
+    normalizeMatrixInventory(inventory);
+
+    const existing = inventory.matrices.find(entry =>
+        entry.rarity === rarity &&
+        entry.rawStat === rawStat
+    );
+
+    if (existing) {
+        existing.quantity = matrixPositiveInteger(
+            existing.quantity + quantity,
+            'Combined Matrix quantity'
+        );
+    } else {
+        inventory.matrices.push({
+            rarity,
+            rawStat,
+            quantity
+        });
+    }
+
+    return {
+        rarity,
+        rawStat,
+        quantity
+    };
+}
+
+/*
+ * Consume an exact material stack for a commission, refit or sale.
+ *
+ * Never substitute a stronger Matrix, another rarity or the current
+ * region's equipment reference when the selected material is absent.
+ * A refit destroys the previous material; this helper never refunds it.
+ *
+ * Call only inside a detached transaction state.
+ */
+export function consumeAetherMatrix(
+    inventory,
+    rarity,
+    rawStat,
+    quantity = 1
+) {
+    matrixStackKey(rarity, rawStat);
+    matrixPositiveInteger(quantity, 'Matrix consumption quantity');
+
+    normalizeMatrixInventory(inventory);
+
+    const index = inventory.matrices.findIndex(entry =>
+        entry.rarity === rarity &&
+        entry.rawStat === rawStat
+    );
+
+    const stack = inventory.matrices[index];
+
+    assert(
+        stack && stack.quantity >= quantity,
+        `Not enough ${matrixDisplayName({ rarity, rawStat })}`
+    );
+
+    stack.quantity -= quantity;
+
+    if (stack.quantity === 0) {
+        inventory.matrices.splice(index, 1);
+    }
+
+    return {
+        rarity,
+        rawStat,
+        quantity
+    };
 }
 
 export function lootBonus(

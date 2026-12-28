@@ -615,6 +615,83 @@ export const GEAR_QUALITY_MULTIPLIERS = {
     4: 1.10
 };
 
+/*
+ * AETHER MATRIX CATALOG
+ *
+ * Universal mimetic aetherwork materials. A Matrix has no owner,
+ * slot, finish, ability or recipe restriction beyond its rarity.
+ *
+ * Common material is supplied locally by the Blacksmith and never
+ * enters the crew's Matrix inventory.
+ *
+ * Physical Matrices retain their established raw stat permanently.
+ * Rarity and raw stat together determine stack identity.
+ *
+ * Commission and reclamation values are balancing constants, not
+ * permanent properties of acquired materials.
+ *
+ * Legendary is reserved for future progression. Its presence in
+ * the catalog does not authorize generation or commissioning.
+ */
+export const AETHER_MATRIX_CATALOG = {
+    common: {
+        id: 'common',
+        rank: 1,
+        enabled: true,
+        suppliedBySmith: true,
+        supportsKeystone: false,
+        commissionPerStat: 6,
+        resalePerStat: 0
+    },
+
+    uncommon: {
+        id: 'uncommon',
+        rank: 2,
+        enabled: true,
+        suppliedBySmith: false,
+        supportsKeystone: true,
+        commissionPerStat: 6,
+        resalePerStat: 3
+    },
+
+    rare: {
+        id: 'rare',
+        rank: 3,
+        enabled: true,
+        suppliedBySmith: false,
+        supportsKeystone: true,
+        commissionPerStat: 7,
+        resalePerStat: 4
+    },
+
+    epic: {
+        id: 'epic',
+        rank: 4,
+        enabled: true,
+        suppliedBySmith: false,
+        supportsKeystone: true,
+        commissionPerStat: 8,
+        resalePerStat: 5
+    },
+
+    legendary: {
+        id: 'legendary',
+        rank: 5,
+        enabled: false,
+        suppliedBySmith: false,
+        supportsKeystone: true,
+        commissionPerStat: 10,
+        resalePerStat: 0
+    }
+};
+
+/*
+ * Equipment identity is versioned independently from regional
+ * progression and world geography. Introducing equipment provenance
+ * must never regenerate the world or change saved item allocations.
+ */
+export const EQUIPMENT_IDENTITY_VERSION = 1;
+
 export const SKILL_TOME_CATALOG = {
     martial: {
         label: 'Martial',

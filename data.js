@@ -3,13 +3,59 @@
  * Static campaign catalogs for Aethermoor.
  * Pure data only — no runtime state, RNG, or imports from other modules.
  */
-
 export const ZONE_NAMES = {
     1: 'Thornhaven Valley'
 };
 
 export const WORLD_SCHEMA_VERSION = 1;
 export const WORLD_FLAVOR_COOLDOWN = 6;
+
+/*
+ * Regional progression is established once on actual arrival.
+ *
+ * Combat difficulty, equipment quality and regional purchasing
+ * power are deliberately independent progression references.
+ *
+ * Changing these settings affects future arrivals only.
+ * Previously visited regions retain their saved references.
+ *
+ * Thornhaven is an introductory region. Its equipment floor,
+ * local economy and enemy progression remain at Level 1.
+ */
+export const REGION_PROGRESSION = {
+    version: 1,
+
+    introductoryZone: 1,
+    introductoryLevel: 1,
+
+    equipmentOffset: 2,
+    economicOffset: 0,
+
+    defaultDifficulty: 'standard',
+
+    difficulties: {
+        relaxed: {
+            id: 'relaxed',
+            label: 'Relaxed',
+            offset: 0,
+            note: 'Combat base matches entry Lv'
+        },
+
+        standard: {
+            id: 'standard',
+            label: 'Standard',
+            offset: 3,
+            note: '+3 combat Lv vs entry'
+        },
+
+        hard: {
+            id: 'hard',
+            label: 'Hard',
+            offset: 5,
+            note: '+5 combat Lv vs entry'
+        }
+    }
+};
 
 /*
  * Profiles describe traversable geographic regions. Terrain flows

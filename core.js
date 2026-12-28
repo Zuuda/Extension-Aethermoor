@@ -7,6 +7,7 @@
 
 import {
     ZONE_NAMES,
+    REGION_PROGRESSION,
     KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
     ORDINARY_GEAR_PROFILES,
@@ -83,23 +84,175 @@ export function zoneNumber(key) {
             : null;
 }
 
-export const ZONE_DIFFICULTIES = {
-    relaxed:  { id: 'relaxed',  label: 'Relaxed',  offset: -1, note: '−1 Lv vs crew' },
-    standard: { id: 'standard', label: 'Standard', offset: 0,  note: 'Matches crew Lv' },
-    hard:     { id: 'hard',     label: 'Hard',     offset: 3,  note: '+3 Lv punch-up & higher gear' }
-};
+/*
+ * Public difficulty definitions remain available through core.js
+ * so existing UI and engine imports continue to work.
+ *
+ * Difficulty changes enemy progression only. It does not increase
+ * the power of equipment, crafting materials or civilian goods.
+ */
+export const ZONE_DIFFICULTIES =
+    REGION_PROGRESSION.difficulties;
 
-export function zoneBaseLevel(state, zone = state?.zone) {
-    const saved = state?.world?.zones?.[zone]?.baseLevel;
-    if (Number.isInteger(saved) && saved >= 1) return saved;
-    const z = Number.isInteger(zone) && zone >= 1 ? zone : 1;
-    return Math.max(1, 5 * z - 4);
+/*
+ * Historical fallback for old saves, isolated test fixtures and
+ * procedural records that have not established their references.
+ *
+ * Live regional arrivals use regionalProgressionSnapshot().
+ */
+function legacyZoneBaseLevel(zone) {
+    const number = Number.isInteger(zone) && zone >= 1
+        ? zone
+        : 1;
+
+    return Math.max(1, 5 * number - 4);
 }
 
-export function zoneGearBase(zone, baseLevel = null) {
-    if (Number.isInteger(baseLevel) && baseLevel >= 1) {
-        return Math.floor((baseLevel + 3) / 2);
+/*
+ * Calculate a new region's permanent progression references.
+ *
+ * This function is pure:
+ * - No campaign RNG.
+ * - No world mutation.
+ * - No dependency on the crew's future level.
+ *
+ * The engine installs this snapshot only on actual first arrival.
+ * Forecasts may also use it without committing a destination.
+ */
+export function regionalProgressionSnapshot(
+    zone,
+    entryLevel,
+    difficulty = REGION_PROGRESSION.defaultDifficulty
+) {
+    int(zone, 'regional progression zone', 1);
+    int(entryLevel, 'regional entry level', 1);
+
+    const definition = ZONE_DIFFICULTIES[difficulty];
+
+    assert(
+        definition &&
+        definition.id === difficulty &&
+        Number.isInteger(definition.offset),
+        `Unknown regional difficulty: ${difficulty}`
+    );
+
+    const introductory =
+        zone === REGION_PROGRESSION.introductoryZone;
+
+    const startingLevel = introductory
+        ? REGION_PROGRESSION.introductoryLevel
+        : entryLevel;
+
+    const baseLevel = introductory
+        ? startingLevel
+        : Math.max(1, startingLevel + definition.offset);
+
+    const equipmentLevel = introductory
+        ? startingLevel
+        : Math.max(
+            1,
+            startingLevel + REGION_PROGRESSION.equipmentOffset
+        );
+
+    const economicLevel = introductory
+        ? startingLevel
+        : Math.max(
+            1,
+            startingLevel + REGION_PROGRESSION.economicOffset
+        );
+
+    return {
+        progressionVersion: REGION_PROGRESSION.version,
+        entryLevel: startingLevel,
+        baseLevel,
+        equipmentLevel,
+        economicLevel,
+        difficulty: introductory
+            ? REGION_PROGRESSION.defaultDifficulty
+            : definition.id,
+        levelRange: [baseLevel, baseLevel + 4]
+    };
+}
+
+/*
+ * Enemy reference only.
+ *
+ * Ordinary enemy brackets, Elite brackets, regional Boss levels,
+ * reinforcements and combat tiers use this reference.
+ *
+ * Existing Elite and Boss minimum-level rules remain independent.
+ */
+export function zoneBaseLevel(state, zone = state?.zone) {
+    const saved = state?.world?.zones?.[zone]?.baseLevel;
+
+    return Number.isInteger(saved) && saved >= 1
+        ? saved
+        : legacyZoneBaseLevel(zone);
+}
+
+/*
+ * Equipment reference only.
+ *
+ * Blacksmith stock and newly generated equipment or materials
+ * use the originating region's saved equipment reference.
+ *
+ * Never use the crew's current level as a fallback. Historical
+ * equipment generation followed the regional combat reference,
+ * so an unmigrated record retains that behavior.
+ */
+export function zoneEquipmentLevel(state, zone = state?.zone) {
+    const saved = state?.world?.zones?.[zone]?.equipmentLevel;
+
+    return Number.isInteger(saved) && saved >= 1
+        ? saved
+        : zoneBaseLevel(state, zone);
+}
+
+/*
+ * Economic reference only.
+ *
+ * Regional contract payments, curio values and treasure silver
+ * use this reference. Ordinary civilian prices remain independent
+ * of regional progression. Combat silver follows enemy levels.
+ */
+export function zoneEconomicLevel(state, zone = state?.zone) {
+    const saved = state?.world?.zones?.[zone]?.economicLevel;
+
+    return Number.isInteger(saved) && saved >= 1
+        ? saved
+        : zoneBaseLevel(state, zone);
+}
+
+/*
+ * Preserve the existing treasure-value tier formula while
+ * decoupling it from enemy difficulty.
+ */
+export function zoneEconomicTier(state, zone = state?.zone) {
+    const level = zoneEconomicLevel(state, zone);
+
+    return Math.max(1, Math.round((level + 4) / 5));
+}
+
+/*
+ * Shared silver reference for ordinary contracts and MSQ chapters.
+ * Contract-specific multipliers remain owned by the quest engine.
+ */
+export function zoneContractSilverUnit(state, zone = state?.zone) {
+    return 2 * zoneEconomicLevel(state, zone) + 4;
+}
+
+/*
+ * Convert an equipment reference level into a Common raw stat.
+ * Rarity scaling is applied separately by lootStatFromRarity().
+ *
+ * The numeric argument is an EQUIPMENT reference, not necessarily
+ * the regional combat base.
+ */
+export function zoneGearBase(zone, equipmentLevel = null) {
+    if (Number.isInteger(equipmentLevel) && equipmentLevel >= 1) {
+        return Math.floor((equipmentLevel + 3) / 2);
     }
+
     return ZONES[zone].base;
 }
 
@@ -494,8 +647,17 @@ export function rollTrinketFromState(
     assert(ZONES[zone], `Unknown trinket zone: ${zone}`);
 
     const rarityInfo = LOOT_RARITY_INFO[rarity];
-    assert(rarityInfo, `Unsupported trinket rarity: ${rarity}`);
-    const rawStat = lootStatFromRarity(zone, rarity, zoneBaseLevel(state, zone));
+
+    assert(
+        rarityInfo,
+        `Unsupported trinket rarity: ${rarity}`
+    );
+
+    const rawStat = lootStatFromRarity(
+        zone,
+        rarity,
+        zoneEquipmentLevel(state, zone)
+    );
 
     const bestOwnedStat = new Map();
     const recordOwned = item => {
@@ -1171,21 +1333,36 @@ function lootRarityFromRoll(rollValue) {
     if (rollValue <= 5) return 'uncommon';
     return 'rare';
 }
+/*
+ * Shared rarity progression for equipment and Aether Matrices.
+ *
+ * The equipment reference belongs to the originating region.
+ * Once generated, the resulting raw stat is permanent until
+ * an explicit Blacksmith refit replaces it.
+ */
+export function lootStatFromRarity(
+    zone,
+    rarity,
+    equipmentLevel = null
+) {
+    const base = zoneGearBase(zone, equipmentLevel);
 
-export function lootStatFromRarity(zone, rarity, baseLevel = null) {
-    const base = zoneGearBase(zone, baseLevel);
-
-    if (rarity === 'common') return base;
+    if (rarity === 'common') {
+        return base;
+    }
 
     if (rarity === 'uncommon') {
         return Math.max(base + 1, Math.round(base * 1.25));
     }
+
     if (rarity === 'rare') {
         return Math.max(base + 3, Math.round(base * 1.45));
     }
+
     if (rarity === 'epic') {
         return Math.max(base + 5, Math.round(base * 1.7));
     }
+
     if (rarity === 'legendary') {
         return Math.max(base + 8, Math.round(base * 2));
     }
@@ -1264,7 +1441,6 @@ export function rollLootFromState(
         : source === 'elite'
             ? roll(state, 10)
             : undefined;
-
     const qualityRoll = roll(state, 4);
 
     return {
@@ -1274,8 +1450,9 @@ export function rollLootFromState(
             slotRoll,
             rarityRoll,
             qualityRoll,
-            baseLevel: zoneBaseLevel(state, zone)
+            equipmentLevel: zoneEquipmentLevel(state, zone)
         }, state),
+
         rolls: {
             slotRoll,
             rarityRoll,
@@ -1330,8 +1507,22 @@ export function resolveLootSeed(test, state = null) {
     }
 
     const rarityInfo = LOOT_RARITY_INFO[rarity];
-    const resolvedBaseLevel = test.baseLevel ?? (state ? zoneBaseLevel(state, test.zone) : null);
-    const rawStat = lootStatFromRarity(test.zone, rarity, resolvedBaseLevel);
+
+    /*
+     * Historical deterministic fixtures supplied baseLevel.
+     * Live callers now supply the equipment reference explicitly.
+     */
+    const equipmentLevel =
+        test.equipmentLevel ??
+        test.baseLevel ??
+        (state ? zoneEquipmentLevel(state, test.zone) : null);
+
+    const rawStat = lootStatFromRarity(
+        test.zone,
+        rarity,
+        equipmentLevel
+    );
+
     const fallbackName = lootItemName(
         ZONE_LOOT_MATERIALS[test.zone],
         loot

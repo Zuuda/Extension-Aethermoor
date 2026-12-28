@@ -67,6 +67,9 @@ import {
     detectPostCombatShadowImprints,
     shadowMechanics,
     achievementBonuses,
+    achievementPrivileges,
+    tradeListingCapacity,
+    concurrentRumorCapacity,
     landmarkProgress,
     formatAchievementBonus,
     derived,
@@ -304,6 +307,59 @@ import { createAethermoorUi } from './ui.js';
  *   Future pricing must prevent profitable circular transactions.
  * - Fictional civilian possessions are independent of combat gear
  *   and do not occupy equipment slots or grant combat attributes.
+ *
+ * ACHIEVEMENT AND SYSTEM PRIVILEGE ARCHITECTURE:
+ *
+ * - Levels establish natural power. Equipment establishes acquired
+ *   power. Achievements establish exceptional qualities and permanent
+ *   System privileges earned through the crew's adventures.
+ * - Earned achievement IDs on crew.achievements remain the sole
+ *   persistent source of permanent achievement benefits.
+ * - achievementBonuses() owns flat combat attributes only. Keep
+ *   merchant, treasure and progression privileges out of derived().
+ * - achievementPrivileges() aggregates capped permanent benefits.
+ *   Never scatter individual achievement ID checks through ordinary
+ *   gameplay calculations or duplicate totals in saved state.
+ * - ACHIEVEMENT_PRIVILEGES defines numeric reward vocabulary, units
+ *   and caps. SYSTEM_PRIVILEGE_RULES defines combined limits and
+ *   default capacities.
+ * - Percentage benefits stack additively, not multiplicatively.
+ *   Apply them to aggregate reward amounts before rounding.
+ * - Percentage-point treasure improvements redistribute an existing
+ *   reward table. They are not independent extra treasure rolls.
+ * - Combat XP privileges apply to the complete encounter XP after
+ *   level-gap adjustments. Contract and landmark XP remain distinct
+ *   reward sources, even when triggered by a combat victory.
+ * - Permanent XP privileges never modify level thresholds or death
+ *   penalties.
+ * - Equipment finishes select existing gearAllocation() outcomes.
+ *   Standard is always available. Alternative ordinary finishes
+ *   require earned privileges and must produce a distinct result.
+ *   Keystones always use the standard hybrid allocation.
+ * - availableEquipmentFinishes() and resolveEquipmentFinish() own
+ *   finish eligibility and rounding-related duplicate suppression.
+ * - Blacksmith reputation and achievement discounts share a combined
+ *   ceiling. Reclamation credit remains separate from discounts.
+ * - tradeListingCapacity() and concurrentRumorCapacity() own their
+ *   respective engine limits. Achievement requirements remain
+ *   independent of the crew's current capacity.
+ * - Starting reputation privileges belong to actual first regional
+ *   arrival, never settlement creation, road selection or migration.
+ * - achievementUnlockRewards() plans one-time payments exclusively
+ *   from genuinely new unlocks. Payment must occur atomically with
+ *   the achievement unlock, never on reload, migration, receipt
+ *   rendering or message replay.
+ * - Preserve existing earned IDs when requirements change. When
+ *   revising historical flat HP rewards, migrate current HP
+ *   proportionally using the previous and revised maximums.
+ * - Do not introduce permanent achievement benefits that replace
+ *   Veil attrition, debuff counterplay, summon constraints or
+ *   limited-use tactical abilities.
+ * - Transitional catalog: existing achievement rewards remain
+ *   unchanged until the coordinated achievement overhaul. Privilege
+ *   readers initially return neutral values. One-time payments,
+ *   revised XP and treasure payouts, starting reputation and revised
+ *   combat-stat rewards are not yet activated.
  *
  * 11. FICTIONAL AND MECHANICAL AUTHORITY:
  *    - Aethermoor is a shared, inhabited VRMMO. The scenario owns
@@ -7930,8 +7986,23 @@ function openZoneRumors(state, zone = state.zone) {
 }
 
 function pickZoneRumor(state, channel = 'overland') {
-    const open = openZoneRumors(state, state.zone);
-    if (open.length >= 2) return null;
+    const open = openZoneRumors(
+        state,
+        state.zone
+    );
+
+    /*
+     * The System determines how many simultaneous rumors the
+     * crew can pursue. Capacity does not manufacture additional
+     * discoveries or bypass the finite regional destination pool.
+     */
+    const capacity = concurrentRumorCapacity(
+        state.crew
+    );
+
+    if (open.length >= capacity) {
+        return null;
+    }
 
     /*
      * A finite regional map cannot produce unlimited off-map rumors.
@@ -7939,6 +8010,7 @@ function pickZoneRumor(state, channel = 'overland') {
      * advance the live campaign RNG or change the selected destination.
      * pickRumorTargetNode() only reads world/journal/lead records.
      */
+
     const regionMap = state.world?.zones?.[state.zone]?.regionMap;
     if (regionMap?.version === 2) {
         const probe = { ...state };
@@ -13772,8 +13844,26 @@ function resolveTradeAction(test) {
 
     if (test.action === 'list') {
         int(test.itemIndex, 'itemIndex', 0);
-        assert(state.inventory.activeTradeListings.length < 3, 'Aether-Net already has three active listings');
-        assert(test.itemIndex < state.inventory.bagReserves.length, `No bag item at index ${test.itemIndex}`);
+
+        /*
+         * Capacity is a permanent System privilege. It is distinct
+         * from the number of successful sales required by any
+         * individual achievement.
+         */
+        const listingCapacity = tradeListingCapacity(
+            state.crew
+        );
+
+        assert(
+            state.inventory.activeTradeListings.length <
+                listingCapacity,
+            `Aether-Net already has ${listingCapacity} active listings`
+        );
+
+        assert(
+            test.itemIndex < state.inventory.bagReserves.length,
+            `No bag item at index ${test.itemIndex}`
+        );
 
         const item = state.inventory.bagReserves[test.itemIndex];
         assert(
@@ -18840,6 +18930,15 @@ function checkImportedState(state) {
 function stateSummary(state, revision) {
     const stats = derived(state.crew);
     const region = state.world?.zones?.[state.zone];
+
+    /*
+     * Diagnostic totals are derived from earned achievement IDs.
+     * Do not persist a second copy of permanent privileges.
+     */
+    const privileges = achievementPrivileges(
+        state.crew
+    );
+
     return {
         revision,
         zone: state.zone,
@@ -18879,17 +18978,44 @@ function stateSummary(state, revision) {
         }))
 
         },
-
         bagItems: state.inventory.bagReserves.length,
 
         materials: {
-            matrixStacks: state.inventory.matrices?.length || 0,
+            matrixStacks:
+                state.inventory.matrices?.length || 0,
 
             matrixCount: (state.inventory.matrices || [])
                 .reduce(
-                    (total, stack) => total + stack.quantity,
+                    (total, stack) =>
+                        total + stack.quantity,
                     0
                 )
+        },
+
+        /*
+         * Show earned benefits separately from effective capacity.
+         * A default service such as Standard equipment finishing is
+         * not reported as an earned achievement privilege.
+         */
+        systemPrivileges: {
+            earned: Object.fromEntries(
+                Object.entries(privileges)
+                    .filter(([, value]) =>
+                        Array.isArray(value)
+                            ? value.length > 0
+                            : value > 0
+                    )
+            ),
+
+            tradeListingCapacity: tradeListingCapacity(
+                state.crew,
+                privileges
+            ),
+
+            concurrentRumorCapacity: concurrentRumorCapacity(
+                state.crew,
+                privileges
+            )
         },
 
         activeTradeListings:

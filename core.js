@@ -10,10 +10,13 @@ import {
     REGION_PROGRESSION,
     KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
+    ACHIEVEMENT_PRIVILEGES,
+    SYSTEM_PRIVILEGE_RULES,
     ORDINARY_GEAR_PROFILES,
     GEAR_QUALITY_MULTIPLIERS,
     AETHER_MATRIX_CATALOG,
     EQUIPMENT_IDENTITY_VERSION,
+    EQUIPMENT_FINISHES,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES
 } from './data.js';
@@ -1280,11 +1283,30 @@ export function shadowMechanics(crew) {
 }
 
 /*
- * Achievements are zero-RNG milestones with small flat stat rewards.
- * Unlocked IDs are stored on state.crew.achievements so derived() can
- * apply them automatically without changing any combat/UI callers.
- * Tiered entries share a `chain` key so the Unearned drawer & chat table
- * only display the next chaseable rung.
+ * ACHIEVEMENT REWARD ARCHITECTURE
+ *
+ * Unlocked achievement IDs remain the permanent source of truth
+ * on state.crew.achievements. Derived benefit totals are not saved.
+ *
+ * Three independent reward families:
+ *
+ * achievementBonuses(crew)
+ *     Flat combat attributes used by derived().
+ *
+ * achievementPrivileges(crew)
+ *     Permanent non-combat System privileges, additive percentages,
+ *     capacity increases and Blacksmith finish unlocks.
+ *
+ * achievementUnlockRewards(achievements)
+ *     Detached one-time payments for genuinely new unlocks only.
+ *     Never calculate these from the full earned achievement list.
+ *
+ * Separating these paths keeps commerce and treasure calculations
+ * out of the combat-stat hot path. None of these readers advances
+ * RNG, changes inventory or pays rewards.
+ *
+ * Tiered entries share a `chain` key so the Unearned drawer and
+ * chat table can display only the next chaseable rung.
  */
 
 /*
@@ -1312,16 +1334,36 @@ export function landmarkProgress(state) {
 
 export function achievementBonuses(crew) {
     const unlocked = new Set(
-
-        Array.isArray(crew?.achievements) ? crew.achievements : []
+        Array.isArray(crew?.achievements)
+            ? crew.achievements
+            : []
     );
-    const totals = { qtikHp: 0, tansyHp: 0, atk: 0, def: 0, luk: 0 };
 
+    const totals = {
+        qtikHp: 0,
+        tansyHp: 0,
+        atk: 0,
+        def: 0,
+        luk: 0
+    };
+
+    /*
+     * Combat attributes are deliberately flat. Merchant privileges,
+     * XP modifiers and starter supplies never enter this calculation.
+     */
     for (const ach of AETHERMOOR_ACHIEVEMENTS) {
-        if (!unlocked.has(ach.id) || !ach.bonus) continue;
+        if (!unlocked.has(ach.id) || !ach.bonus) {
+            continue;
+        }
+
         const sharedHp = Number(ach.bonus.hp || 0);
-        totals.qtikHp += sharedHp + Number(ach.bonus.qtikHp || 0);
-        totals.tansyHp += sharedHp + Number(ach.bonus.tansyHp || 0);
+
+        totals.qtikHp +=
+            sharedHp + Number(ach.bonus.qtikHp || 0);
+
+        totals.tansyHp +=
+            sharedHp + Number(ach.bonus.tansyHp || 0);
+
         totals.atk += Number(ach.bonus.atk || 0);
         totals.def += Number(ach.bonus.def || 0);
         totals.luk += Number(ach.bonus.luk || 0);
@@ -1330,20 +1372,929 @@ export function achievementBonuses(crew) {
     return totals;
 }
 
-export function formatAchievementBonus(bonus) {
-    if (!bonus) return 'None';
-    const parts = [];
-    if (bonus.hp) {
-        parts.push(`+${bonus.hp} Crew MaxHP`);
-    } else if (bonus.qtikHp && bonus.tansyHp && bonus.qtikHp === bonus.tansyHp) {
-        parts.push(`+${bonus.qtikHp} Crew MaxHP`);
-    } else {
-        if (bonus.qtikHp) parts.push(`+${bonus.qtikHp} Q'tik MaxHP`);
-        if (bonus.tansyHp) parts.push(`+${bonus.tansyHp} Tansy MaxHP`);
+/*
+ * ================================================================
+ * PERMANENT SYSTEM PRIVILEGES
+ * ================================================================
+ *
+ * All numeric privileges use non-negative whole units:
+ *
+ *     5% XP                         -> 5
+ *     3 percentage points of chance -> 3
+ *     1 additional listing slot    -> 1
+ *
+ * The achievement catalog supplies individual rewards.
+ * ACHIEVEMENT_PRIVILEGES supplies their labels, units and caps.
+ *
+ * Returned objects are detached, ordinary JavaScript data suitable
+ * for UI previews and diagnostics. They are never persisted as an
+ * alternative source of truth.
+ */
+
+function privilegeInteger(value, label, minimum = 0) {
+    assert(
+        Number.isSafeInteger(value) && value >= minimum,
+        `${label} must be a safe integer >= ${minimum}`
+    );
+
+    return value;
+}
+
+function privilegeDefinition(key) {
+    assert(
+        typeof key === 'string' &&
+        Object.hasOwn(ACHIEVEMENT_PRIVILEGES, key),
+        `Unknown achievement privilege: ${key}`
+    );
+
+    const definition = ACHIEVEMENT_PRIVILEGES[key];
+
+    privilegeInteger(
+        definition.cap,
+        `${key} cumulative cap`
+    );
+
+    return definition;
+}
+
+/*
+ * Shared finish validation. A valid finish ID describes an existing
+ * gearAllocation() outcome, not a free-form equipment modifier.
+ */
+export function equipmentFinishDefinition(id = 'standard') {
+    assert(
+        typeof id === 'string' &&
+        Object.hasOwn(EQUIPMENT_FINISHES, id),
+        `Unknown equipment finish: ${id}`
+    );
+
+    const definition = EQUIPMENT_FINISHES[id];
+
+    assert(
+        definition.id === id &&
+        Number.isInteger(definition.qualityRoll) &&
+        Object.hasOwn(
+            GEAR_QUALITY_MULTIPLIERS,
+            definition.qualityRoll
+        ),
+        `Invalid allocation for equipment finish: ${id}`
+    );
+
+    privilegeInteger(
+        definition.pricePct,
+        `${id} finish price percentage`,
+        100
+    );
+
+    return definition;
+}
+
+/*
+ * Derive permanent non-combat privileges from earned IDs.
+ *
+ * Duplicate saved IDs cannot multiply a benefit.
+ * Unknown historical achievement IDs contribute nothing.
+ * Duplicate finish unlocks collapse into one permanent privilege.
+ *
+ * Unknown privilege keys on a catalog definition are errors:
+ * silently ignoring a misspelling would advertise a reward that
+ * the player can never actually receive.
+ */
+export function achievementPrivileges(crew) {
+    const unlocked = new Set(
+        Array.isArray(crew?.achievements)
+            ? crew.achievements
+            : []
+    );
+
+    const totals = Object.fromEntries(
+        Object.keys(ACHIEVEMENT_PRIVILEGES)
+            .map(key => [key, 0])
+    );
+
+    const finishes = new Set();
+
+    for (const ach of AETHERMOOR_ACHIEVEMENTS) {
+        if (!unlocked.has(ach.id)) {
+            continue;
+        }
+
+        const privileges = ach.bonus?.privileges;
+
+        if (privileges == null) {
+            continue;
+        }
+
+        assert(
+            typeof privileges === 'object' &&
+            !Array.isArray(privileges),
+            `Invalid privileges on achievement ${ach.id}`
+        );
+
+        for (const [key, value] of Object.entries(privileges)) {
+            if (key === 'finishes') {
+                assert(
+                    Array.isArray(value),
+                    `Invalid finish unlocks on achievement ${ach.id}`
+                );
+
+                for (const id of value) {
+                    const finish = equipmentFinishDefinition(id);
+
+                    if (!finish.alwaysAvailable) {
+                        finishes.add(id);
+                    }
+                }
+
+                continue;
+            }
+
+            const definition = privilegeDefinition(key);
+
+            const amount = privilegeInteger(
+                value,
+                `${ach.id}.${key}`
+            );
+
+            totals[key] = Math.min(
+                definition.cap,
+                totals[key] + amount
+            );
+        }
     }
-    if (bonus.atk) parts.push(`+${bonus.atk} ATK`);
-    if (bonus.def) parts.push(`+${bonus.def} DEF`);
-    if (bonus.luk) parts.push(`+${bonus.luk} FIN`);
+
+    /*
+     * Use catalog order rather than achievement acquisition order.
+     * Character sheets and Blacksmith menus remain consistent.
+     *
+     * Standard is deliberately absent from earned finishes because
+     * it is a default service, not an achievement reward.
+     */
+    totals.finishes = Object.keys(EQUIPMENT_FINISHES)
+        .filter(id => finishes.has(id));
+
+    return totals;
+}
+
+/*
+ * ================================================================
+ * EQUIPMENT FINISH AVAILABILITY
+ * ================================================================
+ *
+ * Authorization and mechanical usefulness are separate questions.
+ * Unlocking Specialized does not guarantee that a particular S2
+ * item has enough HP to exchange for another primary attribute.
+ *
+ * The Blacksmith must never charge extra for a finish that resolves
+ * to an allocation already available at a lower price.
+ */
+
+export function equipmentFinishUnlocked(
+    crew,
+    finishId,
+    privileges = null
+) {
+    const finish = equipmentFinishDefinition(finishId);
+
+    if (finish.alwaysAvailable) {
+        return true;
+    }
+
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    return benefits.finishes.includes(finishId);
+}
+
+function sameGearAllocation(first, second) {
+    return ['atk', 'def', 'hp', 'luk'].every(
+        key => first[key] === second[key]
+    );
+}
+
+/*
+ * Return purchasable ordinary finishes with their exact allocations.
+ *
+ * Resolve Standard first, then compare unlocked alternatives in order
+ * of labor cost. Identical allocations retain their cheapest available
+ * finish. Catalog order breaks equal-price ties.
+ *
+ * Keystone callers receive Standard only, using the accessory's
+ * existing hybrid allocation rather than an ordinary slot profile.
+ *
+ * This function is read-only and suitable for both live transaction
+ * validation and UI previews.
+ */
+export function availableEquipmentFinishes(
+    crew,
+    owner,
+    slot,
+    rawStat,
+    privileges = null
+) {
+    privilegeInteger(
+        rawStat,
+        'Equipment finish raw stat',
+        1
+    );
+
+    assert(
+        owner === 'tansy' || owner === 'qtik',
+        `Invalid equipment finish owner: ${owner}`
+    );
+
+    const slots = owner === 'tansy'
+        ? TANSY_SLOTS
+        : QTIK_SLOTS;
+
+    assert(
+        slots.includes(slot),
+        `Invalid equipment finish slot: ${owner}.${slot}`
+    );
+
+    const isKeystone =
+        (owner === 'tansy' && slot === 'neck') ||
+        (owner === 'qtik' && slot === 'amulet');
+
+    if (isKeystone) {
+        const standard = equipmentFinishDefinition('standard');
+
+        return [{
+            ...standard,
+            allocation: keystoneAllocation(owner, rawStat)
+        }];
+    }
+
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    const candidates = Object.keys(EQUIPMENT_FINISHES)
+        .map(id => equipmentFinishDefinition(id))
+        .filter(finish =>
+            equipmentFinishUnlocked(
+                crew,
+                finish.id,
+                benefits
+            )
+        )
+        .sort((first, second) =>
+            first.pricePct - second.pricePct
+        );
+
+    const available = [];
+
+    for (const finish of candidates) {
+        const allocation = gearAllocation(
+            owner,
+            slot,
+            rawStat,
+            finish.qualityRoll
+        );
+
+        const redundant = available.some(entry =>
+            sameGearAllocation(
+                entry.allocation,
+                allocation
+            )
+        );
+
+        if (redundant) {
+            continue;
+        }
+
+        available.push({
+            ...finish,
+            allocation
+        });
+    }
+
+    assert(
+        available.some(entry => entry.id === 'standard'),
+        'Standard equipment finish must remain available'
+    );
+
+    return available;
+}
+
+/*
+ * Resolve only an actually available finish.
+ *
+ * The Blacksmith transaction must call this helper instead of
+ * trusting a finish ID or allocation supplied by the UI.
+ */
+export function resolveEquipmentFinish(
+    crew,
+    owner,
+    slot,
+    rawStat,
+    finishId = 'standard',
+    privileges = null
+) {
+    equipmentFinishDefinition(finishId);
+
+    const available = availableEquipmentFinishes(
+        crew,
+        owner,
+        slot,
+        rawStat,
+        privileges
+    );
+
+    const selected = available.find(
+        entry => entry.id === finishId
+    );
+
+    assert(
+        selected,
+        `The ${finishId} finish is locked, unavailable or redundant for this item`
+    );
+
+    return selected;
+}
+
+/*
+ * ================================================================
+ * ADDITIVE PERCENTAGE ARITHMETIC
+ * ================================================================
+ *
+ * Always combine applicable percentage bonuses before applying
+ * them to an aggregate base amount.
+ *
+ * Examples:
+ * - Sum combat XP for the defeated roster before applying XP perks.
+ * - Sum the value of a Matrix sale before applying resale perks.
+ * - Combine reputation and commission discounts before pricing.
+ *
+ * Multipliers must never be applied sequentially to the same base.
+ * Prices and payouts use integer silver or XP, rounded once.
+ *
+ * These helpers do not replace the underlying source formulas.
+ */
+
+export function percentageBonusAmount(base, percentage) {
+    privilegeInteger(
+        base,
+        'Percentage bonus base'
+    );
+
+    privilegeInteger(
+        percentage,
+        'Percentage bonus'
+    );
+
+    const product = base * percentage;
+
+    assert(
+        Number.isSafeInteger(product),
+        'Percentage bonus exceeds safe integer range'
+    );
+
+    return Math.round(product / 100);
+}
+
+export function amountWithPercentageBonus(base, percentage) {
+    const bonus = percentageBonusAmount(
+        base,
+        percentage
+    );
+
+    return privilegeInteger(
+        base + bonus,
+        'Amount after percentage bonus'
+    );
+}
+
+/*
+ * Shared price reduction. The caller supplies the combined discount
+ * after applying the appropriate service-specific cap.
+ *
+ * Retain existing merchant rounding toward the player's benefit.
+ * Positive-priced services never become free through rounding.
+ */
+export function discountedSilverCost(baseCost, discountPct) {
+    privilegeInteger(
+        baseCost,
+        'Base silver cost',
+        1
+    );
+
+    privilegeInteger(
+        discountPct,
+        'Silver discount'
+    );
+
+    assert(
+        discountPct < 100,
+        'A silver discount must be below 100%'
+    );
+
+    const product = baseCost * (100 - discountPct);
+
+    assert(
+        Number.isSafeInteger(product),
+        'Discounted silver cost exceeds safe integer range'
+    );
+
+    return Math.max(
+        1,
+        Math.floor(product / 100)
+    );
+}
+
+/*
+ * ================================================================
+ * XP PRIVILEGES
+ * ================================================================
+ *
+ * The source-specific bonus and All XP bonus are additive.
+ * The source remains explicit so a completed contract does not
+ * become combat XP merely because its objective was a fight.
+ *
+ * Earned XP amounts and crew XP penalties are separate operations.
+ * Never apply achievement XP improvements to a death penalty or
+ * to nextXp(), which defines the level threshold itself.
+ */
+const XP_PRIVILEGE_BY_SOURCE = {
+    combat: 'combatXpPct',
+    contract: 'contractXpPct',
+    landmark: 'landmarkXpPct',
+    other: null
+};
+
+export function achievementXpBonusPct(
+    crew,
+    source,
+    privileges = null
+) {
+    assert(
+        typeof source === 'string' &&
+        Object.hasOwn(XP_PRIVILEGE_BY_SOURCE, source),
+        `Unknown XP privilege source: ${source}`
+    );
+
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    const sourceKey = XP_PRIVILEGE_BY_SOURCE[source];
+
+    const allXp = privilegeInteger(
+        benefits.allXpPct,
+        'All XP privilege'
+    );
+
+    const sourceXp = sourceKey
+        ? privilegeInteger(
+            benefits[sourceKey],
+            `${source} XP privilege`
+        )
+        : 0;
+
+    return Math.min(
+        SYSTEM_PRIVILEGE_RULES.maxCombinedXpPct,
+        allXp + sourceXp
+    );
+}
+
+/*
+ * A detached XP quotation separates the original reward from the
+ * permanent System benefit for receipts and future UI inspection.
+ *
+ * Combat callers supply the complete encounter XP, after ordinary
+ * level-gap adjustments and before any achievement XP modifiers.
+ */
+export function achievementXpQuote(
+    crew,
+    baseXp,
+    source,
+    privileges = null
+) {
+    privilegeInteger(
+        baseXp,
+        'Base XP reward'
+    );
+
+    const bonusPct = achievementXpBonusPct(
+        crew,
+        source,
+        privileges
+    );
+
+    const totalXp = amountWithPercentageBonus(
+        baseXp,
+        bonusPct
+    );
+
+    return {
+        source,
+        baseXp,
+        bonusPct,
+        bonusXp: totalXp - baseXp,
+        totalXp
+    };
+}
+
+/*
+ * ================================================================
+ * BLACKSMITH AND CAPACITY PRIVILEGES
+ * ================================================================
+ *
+ * Reputation belongs to the current settlement.
+ * Achievement privileges belong to the crew permanently.
+ *
+ * Combine them additively without allowing either source to
+ * bypass the shared Blacksmith discount ceiling.
+ */
+
+export function blacksmithDiscountPct(
+    crew,
+    reputationPct = 0,
+    privileges = null
+) {
+    privilegeInteger(
+        reputationPct,
+        'Blacksmith reputation discount'
+    );
+
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    const achievementPct = privilegeInteger(
+        benefits.commissionDiscountPct,
+        'Blacksmith achievement discount'
+    );
+
+    return Math.min(
+        SYSTEM_PRIVILEGE_RULES.maxCombinedSmithDiscountPct,
+        reputationPct + achievementPct
+    );
+}
+
+export function tradeListingCapacity(
+    crew,
+    privileges = null
+) {
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    return (
+        SYSTEM_PRIVILEGE_RULES.baseTradeListings +
+        privilegeInteger(
+            benefits.extraTradeListings,
+            'Additional Aether-Net listings'
+        )
+    );
+}
+
+export function concurrentRumorCapacity(
+    crew,
+    privileges = null
+) {
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    return (
+        SYSTEM_PRIVILEGE_RULES.baseConcurrentRumors +
+        privilegeInteger(
+            benefits.extraRumors,
+            'Additional concurrent rumors'
+        )
+    );
+}
+
+export function startingReputationSteps(
+    crew,
+    privileges = null
+) {
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    return privilegeInteger(
+        benefits.startingRepSteps,
+        'Starting reputation steps'
+    );
+}
+
+/*
+ * ================================================================
+ * ONE-TIME ACHIEVEMENT REWARDS
+ * ================================================================
+ *
+ * Input is the newly unlocked achievement definitions from one
+ * successful evaluation, never the crew's complete earned ID list.
+ *
+ * This is a reward planner, not a payment transaction. It does not
+ * inspect campaign state, update the purse or modify inventory.
+ *
+ * Equipment, Matrices and random treasure are deliberately excluded.
+ * Starter supplies use explicitly identified consumable definitions
+ * rather than being generated from the current regional stock.
+ *
+ * The eventual payment transaction belongs to the same detached
+ * state and serialized save as the achievement unlock itself.
+ */
+
+export function achievementUnlockRewards(achievements) {
+    assert(
+        Array.isArray(achievements),
+        'Achievement unlock rewards require newly unlocked definitions'
+    );
+
+    const seen = new Set();
+    const consumables = new Map();
+
+    let silver = 0;
+
+    for (const achievement of achievements) {
+        assert(
+            achievement &&
+            typeof achievement.id === 'string' &&
+            achievement.id.length > 0,
+            'Achievement unlock reward requires a valid achievement ID'
+        );
+
+        if (seen.has(achievement.id)) {
+            continue;
+        }
+
+        seen.add(achievement.id);
+
+        const once = achievement.bonus?.once;
+
+        if (once == null) {
+            continue;
+        }
+
+        assert(
+            typeof once === 'object' &&
+            !Array.isArray(once) &&
+            Object.keys(once).every(key =>
+                ['silver', 'consumables'].includes(key)
+            ),
+            `Invalid one-time reward on achievement ${achievement.id}`
+        );
+
+        if (once.silver !== undefined) {
+            const amount = privilegeInteger(
+                once.silver,
+                `${achievement.id} silver reward`,
+                1
+            );
+
+            silver = privilegeInteger(
+                silver + amount,
+                'Combined achievement silver reward'
+            );
+        }
+
+        if (once.consumables === undefined) {
+            continue;
+        }
+
+        assert(
+            Array.isArray(once.consumables),
+            `Invalid consumables on achievement ${achievement.id}`
+        );
+
+        for (const entry of once.consumables) {
+            assert(
+                entry &&
+                typeof entry.id === 'string' &&
+                Object.hasOwn(CONSUMABLE_CATALOG, entry.id),
+                `Unknown starter consumable on achievement ${achievement.id}`
+            );
+
+            const quantity = privilegeInteger(
+                entry.quantity,
+                `${achievement.id}.${entry.id} quantity`,
+                1
+            );
+
+            const combined = privilegeInteger(
+                (consumables.get(entry.id) || 0) + quantity,
+                `${entry.id} combined achievement quantity`,
+                1
+            );
+
+            consumables.set(
+                entry.id,
+                combined
+            );
+        }
+    }
+
+    return {
+        silver,
+        consumables: [...consumables.entries()]
+            .map(([id, quantity]) => ({
+                id,
+                quantity
+            }))
+    };
+}
+
+/*
+ * ================================================================
+ * SHARED PRIVILEGE PRESENTATION
+ * ================================================================
+ *
+ * Individual achievement descriptions and consolidated earned
+ * privilege summaries use the same terminology and numeric units.
+ * Probability bonuses explicitly identify percentage POINTS.
+ */
+
+export function formatAchievementPrivilege(key, value) {
+    const definition = privilegeDefinition(key);
+
+    privilegeInteger(
+        value,
+        `${key} displayed privilege`
+    );
+
+    if (definition.unit === 'percent') {
+        return `+${value}% ${definition.label}`;
+    }
+
+    if (definition.unit === 'percentage_points') {
+        const unit = value === 1
+            ? 'percentage point'
+            : 'percentage points';
+
+        return `+${value} ${unit} to ${definition.label}`;
+    }
+
+    if (definition.unit === 'count') {
+        return `+${value} ${definition.label}`;
+    }
+
+    throw new Error(
+        `Unknown achievement privilege unit: ${definition.unit}`
+    );
+}
+
+/*
+ * Consolidated permanent privilege readout.
+ *
+ * Return structured rows rather than HTML so the character sheet,
+ * achievement window and copyable chat summary can share the data
+ * without duplicating formatting or achievement evaluation.
+ *
+ * One-time rewards are deliberately omitted: receiving a potion
+ * once is not a permanent ability to generate potions.
+ */
+export function achievementPrivilegeRows(
+    crew,
+    privileges = null
+) {
+    const benefits = privileges ?? achievementPrivileges(crew);
+    const rows = [];
+
+    for (const [key, definition] of Object.entries(
+        ACHIEVEMENT_PRIVILEGES
+    )) {
+        const value = benefits[key];
+
+        if (value <= 0) {
+            continue;
+        }
+
+        rows.push({
+            key,
+            category: definition.category,
+            label: definition.label,
+            unit: definition.unit,
+            value,
+            cap: definition.cap,
+            text: formatAchievementPrivilege(key, value)
+        });
+    }
+
+    for (const id of benefits.finishes) {
+        const finish = equipmentFinishDefinition(id);
+
+        rows.push({
+            key: `finish:${id}`,
+            category: 'blacksmith',
+            label: finish.label,
+            unit: 'unlock',
+            value: true,
+            text: `${finish.label} finish unlocked`
+        });
+    }
+
+    return rows;
+}
+
+export function formatAchievementBonus(bonus) {
+    if (!bonus) {
+        return 'None';
+    }
+
+    const parts = [];
+
+    /*
+     * Flat combat attributes.
+     *
+     * Preserve the existing familiar labels while allowing a future
+     * achievement to combine shared and individual HP rewards.
+     */
+    const sharedHp = Number(bonus.hp || 0);
+
+    const qtikHp =
+        sharedHp + Number(bonus.qtikHp || 0);
+
+    const tansyHp =
+        sharedHp + Number(bonus.tansyHp || 0);
+
+    if (qtikHp > 0 && qtikHp === tansyHp) {
+        parts.push(`+${qtikHp} Crew MaxHP`);
+    } else {
+        if (qtikHp > 0) {
+            parts.push(`+${qtikHp} Q'tik MaxHP`);
+        }
+
+        if (tansyHp > 0) {
+            parts.push(`+${tansyHp} Tansy MaxHP`);
+        }
+    }
+
+    if (bonus.atk) {
+        parts.push(`+${bonus.atk} ATK`);
+    }
+
+    if (bonus.def) {
+        parts.push(`+${bonus.def} DEF`);
+    }
+
+    if (bonus.luk) {
+        parts.push(`+${bonus.luk} FIN`);
+    }
+
+    /*
+     * Permanent non-combat System privileges.
+     */
+    const privileges = bonus.privileges;
+
+    if (privileges != null) {
+        assert(
+            typeof privileges === 'object' &&
+            !Array.isArray(privileges),
+            'Invalid achievement privilege presentation'
+        );
+
+        for (const [key, value] of Object.entries(privileges)) {
+            if (key === 'finishes') {
+                assert(
+                    Array.isArray(value),
+                    'Achievement finish unlocks must be an array'
+                );
+
+                const finishes = [...new Set(value)]
+                    .map(id => equipmentFinishDefinition(id))
+                    .filter(finish => !finish.alwaysAvailable)
+                    .map(finish => finish.label);
+
+                if (finishes.length > 0) {
+                    const suffix = finishes.length === 1
+                        ? 'finish'
+                        : 'finishes';
+
+                    parts.push(
+                        `Unlock ${finishes.join(' & ')} ${suffix}`
+                    );
+                }
+
+                continue;
+            }
+
+            const text = formatAchievementPrivilege(
+                key,
+                value
+            );
+
+            if (value > 0) {
+                parts.push(text);
+            }
+        }
+    }
+
+    /*
+     * One-time rewards are visibly distinguished from permanent
+     * benefits. Formatting must never issue the rewards.
+     */
+    if (bonus.once != null) {
+        const payment = achievementUnlockRewards([{
+            id: 'reward-preview',
+            bonus
+        }]);
+
+        if (payment.silver > 0) {
+            parts.push(
+                `${payment.silver} Silver (once)`
+            );
+        }
+
+        for (const entry of payment.consumables) {
+            const definition = consumableDefinition(entry.id);
+
+            parts.push(
+                `${definition.name} ×${entry.quantity} (once)`
+            );
+        }
+    }
+
     return parts.join(', ') || 'None';
 }
 

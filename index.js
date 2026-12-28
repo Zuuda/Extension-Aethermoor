@@ -51,6 +51,8 @@ import {
     mobStats,
     gearBonus,
     gearAllocation,
+    normalizeMatrixInventory,
+    normalizeEquipmentIdentities,
     lukTrinketMultiplier,
     equippedTrinket,
     trinketBudget,
@@ -237,12 +239,14 @@ import { createAethermoorUi } from './ui.js';
  *      remain at least one level above the crew. Neither floor applies
  *      retroactively to an already discovered encounter blueprint:
  *      leaving to improve gear or level before retrying is intentional.
- *    - Only instance Elites are eligible for bonus Keystone drops.
- *      Outdoor Elites still grant their ordinary guaranteed gear.
- *    - Skill Tomes are premium Aether-Net merchandise because learned
- *      skills persist while ordinary equipment is eventually replaced.
- *    - Regional progression is forward-only by design. Historical
- *      world records preserve continuity, not a promise of return travel.
+ * - Transitional random wearable equipment and Keystone drops
+ *   remain operational until Blacksmith commissioning and refitting
+ *   are functional. Their retirement belongs to the coordinated
+ *   treasure conversion, including reward validation and receipts.
+ * - Skill Tomes remain premium Aether-Net merchandise because
+ *   learned skills persist independently of equipment progression.
+ * - Regional progression is forward-only by design. Historical
+ *   world records preserve continuity, not a promise of return travel.
  *
  * 10. INTENTIONAL ENCOUNTER PROGRESSION AND ROLE DESIGN:
  *    - Ordinary trash mobs are NOT intended to threaten Q'tik
@@ -259,10 +263,47 @@ import { createAethermoorUi } from './ui.js';
  *      answer to crew resilience, not endlessly inflated trash stats.
  *    - Visor is utility: bypass Brute Guard and disrupt eligible
  *      responses. It must not become a chainable damage multiplier.
- *    - Shadow-Hexer provides DEF reduction, not direct ATK.
- *      Skirmishers are safe DPS; loose weasels are maximum DPS.
- *    - Keystone reforging was retired intentionally. Four abilities
- *      and repeatable acquisition opportunities make it unnecessary.
+ * - Shadow-Hexer provides DEF reduction, not direct ATK.
+ *   Skirmishers are safe DPS; loose weasels are maximum DPS.
+ * - Randomized Keystone ability reforging remains retired.
+ *   Future Blacksmith refitting preserves an existing ability.
+ *   A different ability requires a separate commission.
+ *
+ * EQUIPMENT, MATERIALS AND BLACKSMITH DESIGN:
+ *
+ * - Adventuring supplies exceptional materials. Civilization
+ *   supplies expertise. Silver pays for the Blacksmith's labor.
+ * - Pre-Calamity mimetic aetherwork adapts equipment to the
+ *   wearer's physiology and aetheric signature. Keystone powers
+ *   express the wearer's own nature through that material.
+ * - Aether Matrices are universal. They are never restricted
+ *   to an owner, slot, finish or individual Keystone ability.
+ * - Common material is supplied locally by the Blacksmith.
+ *   Uncommon and better materials are physical inventory stacks.
+ *   Legendary progression remains disabled until explicitly
+ *   introduced by a future design pass.
+ * - Matrix raw power is established from the originating region's
+ *   equipment reference once, at acquisition. A later journey,
+ *   level increase or difficulty choice cannot change its power.
+ * - Equivalent rarity and raw stat define one Matrix stack.
+ *   Matrices never enter equipment bags or Aether-Net listings.
+ * - Permanent equipment identity belongs to the owned item,
+ *   not its rarity, stat, slot, display name or current owner
+ *   container. Equipping and displacement preserve identity.
+ * - Equipment IDs use a campaign-local sequence independent of
+ *   combat, treasure, world generation and social RNG.
+ * - Historical equipment preserves its existing statistics and
+ *   appearance. Unknown commissioning provenance remains unknown.
+ * - Future commissions establish original region and settlement
+ *   provenance. Refits preserve identity, provenance, cosmetic
+ *   appearance and Keystone ability while replacing mechanical
+ *   power and applicable ordinary equipment finishes.
+ * - Refit history tracks total refits and distinct refit regions.
+ *   The previous Matrix is destroyed, never returned to inventory.
+ * - Equipment and Matrix resale are distinct reclamation systems.
+ *   Future pricing must prevent profitable circular transactions.
+ * - Fictional civilian possessions are independent of combat gear
+ *   and do not occupy equipment slots or grant combat attributes.
  *
  * 11. FICTIONAL AND MECHANICAL AUTHORITY:
  *    - Aethermoor is a shared, inhabited VRMMO. The scenario owns
@@ -1238,7 +1279,48 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
+    /*
+     * Legacy Keystone migration must run before equipment identity.
+     * It establishes the modern owner, slot and hybrid allocation for
+     * older trinkets while preserving their original raw power.
+     */
+    if (ensureEquipmentInventory(state)) {
+        changed = true;
+    }
+
     return changed;
+}
+
+/*
+ * Shared ownership boundary for permanent equipment and materials.
+ *
+ * This is intentionally independent of treasure generation.
+ * The same normalization covers historical saves, current random
+ * equipment rewards and future Blacksmith commissions.
+ *
+ * Historical equipment retains its exact mechanical allocation.
+ * Identity migration does not change combat statistics, current HP,
+ * silver, Matrix power, achievement eligibility or campaign RNG.
+ */
+function ensureEquipmentInventory(state) {
+    assert(
+        state &&
+        typeof state === 'object' &&
+        state.inventory &&
+        typeof state.inventory === 'object' &&
+        !Array.isArray(state.inventory),
+        'Equipment inventory requires saved campaign inventory'
+    );
+
+    const materialsChanged = normalizeMatrixInventory(
+        state.inventory
+    );
+
+    const identitiesChanged = normalizeEquipmentIdentities(
+        state
+    );
+
+    return materialsChanged || identitiesChanged;
 }
 
 const LEGACY_TRINKET_MAP = {
@@ -18741,16 +18823,23 @@ function checkImportedState(state) {
 
     normalizeConsumableInventory(state.inventory);
 
+    /*
+     * Accept historical inventories without modern Matrix stacks
+     * or permanent equipment identities. Validate established
+     * identities and material quantities without creating rewards.
+     */
+    ensureEquipmentInventory(state);
+
     if (state.encounter !== null) {
         validate(state);
     }
 
     return stats;
 }
+
 function stateSummary(state, revision) {
     const stats = derived(state.crew);
     const region = state.world?.zones?.[state.zone];
-
     return {
         revision,
         zone: state.zone,
@@ -18790,15 +18879,30 @@ function stateSummary(state, revision) {
         }))
 
         },
+
         bagItems: state.inventory.bagReserves.length,
+
+        materials: {
+            matrixStacks: state.inventory.matrices?.length || 0,
+
+            matrixCount: (state.inventory.matrices || [])
+                .reduce(
+                    (total, stack) => total + stack.quantity,
+                    0
+                )
+        },
+
         activeTradeListings:
             state.inventory.activeTradeListings.length
     };
 }
 
 function migrateAethermoorHandoffs(stored) {
-    return Array.isArray(stored?.handoffQueue) ? clone(stored.handoffQueue) : [];
+    return Array.isArray(stored?.handoffQueue)
+        ? clone(stored.handoffQueue)
+        : [];
 }
+
 function appendAethermoorHandoff(queue, entry, revision) {
     queue.push({
         id: `${revision}-${queue.length + 1}`,
@@ -19116,18 +19220,36 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
          * Rumor state and its narration packets share the operation's save,
          * so a failed save cannot leave an independently committed outcome.
          */
-        const arrivedRumors = resolveArrivedRumors(caseResult.state);
-        const nextState = arrivedRumors.state;
+    const arrivedRumors = resolveArrivedRumors(caseResult.state);
+    const nextState = arrivedRumors.state;
 
-        if (arrivedRumors.resolutions.length > 0) {
-            caseResult.rumorArrivals = arrivedRumors.resolutions;
-        }
+    if (arrivedRumors.resolutions.length > 0) {
+        caseResult.rumorArrivals = arrivedRumors.resolutions;
+    }
 
-        const recovery = applyOutOfCombatRecovery(
-            savedState,
-            nextState,
-            oneCase
-        );
+    /*
+     * All ordinary ownership changes converge here, including
+     * equipment awarded by rumor resolution after the original
+     * mechanic has already returned.
+     *
+     * Assign identities before evaluating achievements so future
+     * crafting and equipment-retention milestones can inspect the
+     * exact item owned by the crew.
+     *
+     * Historical receipts and prospective rewards are deliberately
+     * outside this ownership boundary.
+     *
+     * The transaction remains detached from saved metadata. If a
+     * later validation or save fails, neither the new equipment nor
+     * the identity sequence is committed independently.
+     */
+    ensureEquipmentInventory(nextState);
+
+    const recovery = applyOutOfCombatRecovery(
+        savedState,
+        nextState,
+        oneCase
+    );
 
         if (recovery) {
             caseResult.outOfCombatRecovery = recovery;

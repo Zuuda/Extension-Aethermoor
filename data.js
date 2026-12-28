@@ -692,6 +692,204 @@ export const AETHER_MATRIX_CATALOG = {
  */
 export const EQUIPMENT_IDENTITY_VERSION = 1;
 
+/*
+ * BLACKSMITH EQUIPMENT FINISHES
+ *
+ * Finishes select existing gearAllocation() outcomes. They do not
+ * introduce a second stat-generation formula or an additional
+ * random quality roll.
+ *
+ * Standard is always available. Other finishes are permanent
+ * System privileges unlocked through achievements.
+ *
+ * The qualityRoll values preserve compatibility with existing
+ * equipment allocations and historical saved items.
+ *
+ * Commission percentages describe the total labor multiplier,
+ * not an additional surcharge to apply on top of that number.
+ *
+ * Keystone Trinkets always retain their standard hybrid allocation
+ * and never receive alternative finishes.
+ */
+export const EQUIPMENT_FINISHES = {
+    standard: {
+        id: 'standard',
+        label: 'Standard',
+        qualityRoll: 2,
+        pricePct: 100,
+        alwaysAvailable: true,
+        description: 'Balanced allocation for this equipment slot.'
+    },
+
+    reinforced: {
+        id: 'reinforced',
+        label: 'Reinforced',
+        qualityRoll: 1,
+        pricePct: 120,
+        alwaysAvailable: false,
+        description: 'Favors maximum HP over the primary attribute.'
+    },
+
+    specialized: {
+        id: 'specialized',
+        label: 'Specialized',
+        qualityRoll: 3,
+        pricePct: 120,
+        alwaysAvailable: false,
+        description: 'Favors the primary attribute over maximum HP.'
+    },
+
+    superior: {
+        id: 'superior',
+        label: 'Superior',
+        qualityRoll: 4,
+        pricePct: 150,
+        alwaysAvailable: false,
+        description: 'Improves the overall equipment allocation.'
+    }
+};
+
+/*
+ * PERMANENT SYSTEM PRIVILEGES
+ *
+ * Existing flat combat rewards remain directly on achievement.bonus.
+ * Non-combat privileges occupy achievement.bonus.privileges.
+ * One-time payments occupy achievement.bonus.once.
+ *
+ * Examples of the supported reward structure:
+ *
+ * {
+ *     hp: 5,
+ *     privileges: {
+ *         combatXpPct: 2,
+ *         chestMatrixPoints: 3,
+ *         finishes: ['reinforced', 'specialized']
+ *     },
+ *     once: {
+ *         silver: 10,
+ *         consumables: [
+ *             { id: 'basic_health_potion', quantity: 2 }
+ *         ]
+ *     }
+ * }
+ *
+ * Percentage values are whole percentages, not decimal fractions.
+ * Probability modifiers are percentage POINTS, not multipliers.
+ *
+ * Caps are balancing safeguards for future catalog expansion.
+ * They are not individual achievement reward amounts.
+ *
+ * Nothing in this catalog creates campaign state, grants an item,
+ * spends silver, advances RNG or changes an existing achievement.
+ */
+export const ACHIEVEMENT_PRIVILEGES = {
+    allXpPct: {
+        label: 'All XP',
+        unit: 'percent',
+        cap: 15,
+        category: 'progression'
+    },
+
+    combatXpPct: {
+        label: 'Combat XP',
+        unit: 'percent',
+        cap: 25,
+        category: 'progression'
+    },
+
+    contractXpPct: {
+        label: 'Contract XP',
+        unit: 'percent',
+        cap: 25,
+        category: 'progression'
+    },
+
+    landmarkXpPct: {
+        label: 'Landmark XP',
+        unit: 'percent',
+        cap: 40,
+        category: 'progression'
+    },
+
+    chestMatrixPoints: {
+        label: 'Instance Chest Matrix chance',
+        unit: 'percentage_points',
+        cap: 15,
+        category: 'treasure'
+    },
+
+    cacheMatrixPoints: {
+        label: 'Hidden Cache Matrix chance',
+        unit: 'percentage_points',
+        cap: 15,
+        category: 'treasure'
+    },
+
+    commissionDiscountPct: {
+        label: 'Blacksmith commission discount',
+        unit: 'percent',
+        cap: 20,
+        category: 'blacksmith'
+    },
+
+    matrixResalePct: {
+        label: 'Matrix resale value',
+        unit: 'percent',
+        cap: 25,
+        category: 'blacksmith'
+    },
+
+    curioResalePct: {
+        label: 'Curio sale value',
+        unit: 'percent',
+        cap: 30,
+        category: 'commerce'
+    },
+
+    biddingWarPct: {
+        label: 'Bidding War proceeds',
+        unit: 'percent',
+        cap: 25,
+        category: 'commerce'
+    },
+
+    extraTradeListings: {
+        label: 'Aether-Net listing capacity',
+        unit: 'count',
+        cap: 3,
+        category: 'commerce'
+    },
+
+    extraRumors: {
+        label: 'Concurrent rumor capacity',
+        unit: 'count',
+        cap: 2,
+        category: 'exploration'
+    },
+
+    startingRepSteps: {
+        label: 'Starting reputation steps',
+        unit: 'count',
+        cap: 3,
+        category: 'reputation'
+    }
+};
+
+/*
+ * Combined limits apply after additive bonuses from different
+ * sources have been assembled.
+ *
+ * Base capacities are shared by the engine and future UI readouts.
+ * Never duplicate these numbers in new capacity checks.
+ */
+export const SYSTEM_PRIVILEGE_RULES = {
+    maxCombinedXpPct: 50,
+    maxCombinedSmithDiscountPct: 30,
+
+    baseTradeListings: 3,
+    baseConcurrentRumors: 2
+};
+
 export const SKILL_TOME_CATALOG = {
     martial: {
         label: 'Martial',

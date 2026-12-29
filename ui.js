@@ -32,6 +32,7 @@ import {
     shadowSummaryText,
     shadowMechanics,
     achievementBonuses,
+    achievementPrivilegeRows,
     landmarkProgress,
     formatAchievementBonus,
     consumableDefinition,
@@ -43,7 +44,8 @@ import {
     lootStatFromRarity,
     combatFoeLabel,
     availableEquipmentFinishes,
-    matrixDisplayName
+    matrixDisplayName,
+    tradeListingCapacity
 } from './core.js';
 
 import {
@@ -5849,6 +5851,7 @@ function gearItemSummary(item) {
         const listings = inventory.activeTradeListings || [];
         const bag = inventory.bagReserves || [];
         const history = inventory.tradeHistory || [];
+        const listingCapacity = tradeListingCapacity(state.crew);
 
         host.replaceChildren();
         markCampaignViewRendered(snapshot);
@@ -5863,7 +5866,7 @@ function gearItemSummary(item) {
         ].filter(Boolean).join(' · ');
 
         const activeSection = makeAethermoorSection(
-            `ACTIVE LISTINGS · ${listings.length}/3`,
+            `ACTIVE LISTINGS · ${listings.length}/${listingCapacity}`,
             listings.length
                 ? 'Market rolls lock when posted. Settle when checking the board, or Withdraw back to Bag Reserves.'
                 : 'No active listings. Post unbound gear from Bag Reserves below.',
@@ -5965,14 +5968,16 @@ function gearItemSummary(item) {
             'world'
         );
 
-        const atCap = listings.length >= 3;
+        const atCap = listings.length >= listingCapacity;
 
         for (const { item, index } of eligible) {
             const listBtn = el('button', {
                 type: 'button',
                 text: 'List',
                 disabled: atCap,
-                title: atCap ? 'Aether-Net cap reached (3/3 active listings).' : null,
+                title: atCap
+                    ? `Aether-Net cap reached (${listingCapacity}/${listingCapacity} active listings).`
+                    : null,
                 onClick: async () => {
                     listBtn.disabled = true;
                     try {

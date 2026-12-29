@@ -3193,6 +3193,12 @@ export function combatNarrationPacket(result, actions) {
             `, +${result.rewards.silver}s).`
         );
 
+        if (Number(result.rewards.keystoneSalvage || 0) > 0) {
+            lines.push(
+                `- **Magpie's Fang salvage:** +${result.rewards.keystoneSalvage}s of the victory silver was scavenged by Tansy's Shadow-Weasels (already included in the total).`
+            );
+        }
+
         if ((result.rewards.loot || []).length > 0) {
             lines.push(
                 'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
@@ -3346,12 +3352,19 @@ export function combatRecapParts(receipt, state = null) {
     }
 
     const receiptXpBonus = Number(receipt.xpBonus?.bonusXp || 0);
+    const receiptSalvage = Number(receipt.keystoneSalvage || 0);
     const aftermathLines = [
         'Present the victory and System cards below right here before moving on. All rewards are already applied to saved state; do not invent extra loot or a separate search.',
         `- **Result:** Victory (+${receipt.xp} XP` +
         (receiptXpBonus > 0 ? ` incl. +${receiptXpBonus} System privilege` : '') +
         `, +${receipt.silver}s).`
     ];
+
+    if (receiptSalvage > 0) {
+        aftermathLines.push(
+            `- **Magpie's Fang salvage:** +${receiptSalvage}s of the victory silver was scavenged by Tansy's Shadow-Weasels (already included in the total above). Portray the weasels pocketing shiny battlefield scraps in a brief beat if it fits the scene.`
+        );
+    }
 
     if (receipt.postFightHp) {
         aftermathLines.push(
@@ -4024,12 +4037,14 @@ export function civilianExpensePacket() {
         'Whole silver only. A morning of unskilled labor earns roughly 5s.',
         'Breakfast or midday pot 1s, house supper 2s, premium supper 3s per serving. Bread and a house drink included. Shared extras 1s. Hot bath 2s per tub.',
         'Price other mundane goods and services naturally against this purchasing power. Respect established prices. Civilian prices do not scale with level or region number.',
+        'MAGICAL CIVILIAN GOODS: minor enchanted novelties 5–15s; simple enchanted conveniences 20–40s; durable practical aetherwork 40–80s; specialized magical apparatus 80–150s; exceptional luxury commissions 150s and up.',
+        'Availability follows the established regional identity, local industry and trade connections. Asking for something does not make it exist; equally, never invent obstacles, shortages or side quests around ordinary shopping.',
+        'Magical conveniences are fictional civilian possessions, not combat equipment: no equipment slots, no combat statistics, and no Aether Matrices under ordinary circumstances. Never require one to traverse the regional map.',
         'Report newly agreed purchases once, including incidental shopping and takeaway provisions. Combine them into one affordable total inside <plan>. Example:',
         '<AETHERMOOR:EXPENSE amount="8" reason="Four packed house suppers" />',
         'Do not charge quotations, gifts, previous purchases or UI transactions. Update SUPPLIES when carried possessions change.'
     ].join('\n');
 }
-
 
 export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) {
     const lines = [];

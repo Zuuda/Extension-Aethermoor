@@ -41,8 +41,11 @@ import {
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
     lootStatFromRarity,
-    combatFoeLabel
+    combatFoeLabel,
+    availableEquipmentFinishes,
+    matrixDisplayName
 } from './core.js';
+
 import {
     escapeSystemLogHtml,
     GEAR_SLOT_LABELS,
@@ -2818,381 +2821,1045 @@ export function createAethermoorUi(api) {
             className: `aethermoor-shop${extraClass ? ` ${extraClass}` : ''}`,
             attrs: { role: 'dialog', 'aria-label': ariaLabel }
         }, header, el('div', { className: 'aethermoor-shop-summary', text: summaryText }), columns, ledger);
-        return { panel, header, close, columns, ledger };
+        return { panel, header, close, confirm, columns, ledger };
     }
 
-    async function openAethermoorShopWindow() {
-        const { state, settlement, inventoryGuard } = await readFreeSettlementState('the shop');
-        const discount = settlementRepDiscount(state, settlement);
-        const stock = resolveVendorAction({ action: 'stock', zone: state.zone, state });
-        const selectedBuys = new Map();
-        const selectedSales = new Map();
-        const buyButtons = [];
-        const saleButtons = [];
-        const repNote = discount.smithPct > 0
-            ? ` · ${discount.tier} (−${discount.smithPct}% Blacksmith)`
-            : '';
+    function formatAllocationChange(change) {
+        const parts = [];
 
-        const { panel, header, close, columns, ledger } = createShopShell({
-            id: 'aethermoor_shop_window',
-            ariaLabel: `Trade at ${settlement.label}`,
-            titleText: `System Log // Trade · ${settlement.label}`,
-            summaryText: `${zoneDisplayName(state, state.zone)} (z${state.zone}) · Purse: ${state.crew.purse}s${repNote}\nSelect items to buy or sell, then click Confirm.`,
-            onConfirm: async (confirm, win) => {
-        if (!selectedBuys.size && !selectedSales.size) {
-            toastr.warning(
-                'Select at least one item first.',
-                'Aethermoor'
-            );
-            return;
-        }
-
-        const selectedKeystoneSales =
-            [...selectedSales.values()]
-                .filter(entry => entry.isKeystone);
-
-        if (selectedKeystoneSales.length > 0) {
-            const confirmed = window.confirm(
-                'You are about to sell Keystone Trinket(s):\n\n' +
-                selectedKeystoneSales
-                    .map(entry => `★ ${entry.name || 'Keystone Trinket'}`)
-                    .join('\n') +
-                '\n\nThis permanently removes the selected Keystone. ' +
-                'Another copy must be acquired through exploration or combat.\n\n' +
-                'Sell anyway?'
-            );
-
-            if (!confirmed) return;
-        }
-
-        confirm.disabled = true;
-
-                try {
-                    const committed = await runStoredMechanic({
-                        cases: [{
-                            name: 'commit_vendor_trade',
-                            kind: 'vendor',
-                            action: 'commit',
-                            inventoryGuard,
-                            basket: {
-                                allowKeystoneSales,
-                                buy: [...selectedBuys.values()].map(({ number, variant }) => ({ number, variant })),
-                                sell: [...selectedSales.values()].map(({ location, owner, slot, index }) => ({
-                                    location,
-                                    ...(location === 'worn' ? { owner, slot } : { index })
-                                }))
-                            }
-                        }]
-                    });
-                    assert(
-                        committed?.ok === true && committed.results?.[0]?.ok !== false,
-                        committed?.results?.[0]?.error || 'Could not complete trade'
-                    );
-                    toastr.success('Trade completed.', 'Aethermoor');
-                    win.remove();
-                    if (aethermoorPanelOpen) renderAethermoorTab(aethermoorActiveTab);
-                } catch (error) {
-                    confirm.disabled = false;
-                    toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
-                }
+        for (const [key, label] of [
+            ['atk', 'ATK'],
+            ['def', 'DEF'],
+            ['hp', 'MaxHP'],
+            ['luk', 'FIN']
+        ]) {
+            const diff = Number(change?.[key] || 0);
+            if (diff !== 0) {
+                parts.push(`${diff > 0 ? '+' : ''}${diff} ${label}`);
             }
+        }
+
+        return parts.length > 0 ? parts.join(' · ') : 'No stat change';
+    }
+
+    function blacksmithPricingSummary(pricing) {
+        const parts = [`Labor ${pricing.priceBeforeDiscount}s`];
+
+        if (pricing.finishSurcharge > 0) {
+            parts.push(`finish +${pricing.finishSurcharge}s`);
+        }
+        if (pricing.discountSilver > 0) {
+            parts.push(`discount −${pricing.discountSilver}s`);
+        }
+        if (pricing.creditApplied > 0) {
+            parts.push(`reclamation credit −${pricing.creditApplied}s`);
+        }
+        if (pricing.unusedCredit > 0) {
+            parts.push('excess credit forfeited');
+        }
+
+        parts.push(`Cost ${pricing.cost}s`);
+        return parts.join(' · ');
+    }
+
+    /*
+     * Blacksmith window.
+     *
+     * Previews call the pure quotation engine directly against the UI
+     * snapshot, so the player sees exactly the allocation, pricing and
+     * reclamation credit the engine would commit. Each work order is
+     * validated with a solo quotation when added, keeping one invalid
+     * line from poisoning the combined preview. The commit itself is
+     * reconstructed and validated against live saved state through the
+     * persistent vendor path with the inventory revision guard.
+     */
+    async function openAethermoorShopWindow() {
+        const { state, settlement, inventoryGuard } =
+            await readFreeSettlementState('the Blacksmith');
+
+        const services = resolveVendorAction({
+            action: 'services',
+            state
         });
 
-    let allowKeystoneSales = false;
+        assert(
+            services?.ok === true,
+            'Could not read Blacksmith services'
+        );
 
-    const merchant = el(
-        'section',
-        {
-            className: 'aethermoor-trade-column'
-        },
-        el('h3', { text: 'MERCHANT OFFERS' })
-    );
+        const commonMaterial = services.materials.find(
+            material => material.suppliedBySmith === true
+        );
+        const physicalMaterials = services.materials.filter(
+            material => material.suppliedBySmith !== true
+        );
 
-    const crew = el(
-        'section',
-        {
-            className: 'aethermoor-trade-column'
-        },
-        el('h3', { text: 'CREW OFFERS' })
-    );
+        // Draft selections. The quotation is rebuilt from these on every change.
+        const basket = { work: [] };
+        const selectedSales = new Map();
+        const matrixQuantities = new Map();
+        let keystoneSalesAllowed = false;
+        let lastQuote = null;
 
-    const keystoneNotice = el(
-        'div',
-        {
-            className: 'aethermoor-vendor-detail',
-            style: {
-                marginBottom: '8px',
-                padding: '7px',
-                color: '#e9d5ff',
-                background: '#171323',
-                border: '1px solid #7c3aed',
-                borderLeft: '3px solid #7c3aed'
-            }
-        },
-        el('b', {
-            text: 'Keystone Trinkets are protected by default.'
-        }),
-        el('div', {
-            style: {
-                marginTop: '4px'
-            },
-            text:
-                'Enable sales only when you intentionally want to remove a Keystone Trinket.'
-        })
-    );
-
-    const keystoneToggle = el('label', {
-        style: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            marginBottom: '8px',
-            padding: '6px',
-            color: '#ffd166',
-            background: '#181d23',
-            border: '1px solid #2b3542',
-            cursor: 'pointer',
-            fontWeight: '700'
+        function currentBasket() {
+            return {
+                settlementId: services.settlementId,
+                work: clone(basket.work),
+                sell: [...selectedSales.values()].map(sale => ({
+                    location: sale.location,
+                    ...(sale.location === 'worn'
+                        ? { owner: sale.owner, slot: sale.slot }
+                        : { index: sale.index }),
+                    ...(sale.equipmentId ? { equipmentId: sale.equipmentId } : {})
+                })),
+                sellMatrices: [...matrixQuantities.entries()]
+                    .filter(([, quantity]) => quantity > 0)
+                    .map(([stackKey, quantity]) => {
+                        const material = physicalMaterials.find(
+                            entry => entry.stackKey === stackKey
+                        );
+                        return {
+                            rarity: material.rarity,
+                            rawStat: material.rawStat,
+                            quantity
+                        };
+                    }),
+                allowKeystoneSales: keystoneSalesAllowed
+            };
         }
-    });
 
-    const keystoneCheckbox = el('input', {
-        type: 'checkbox',
-        checked: false,
-        onChange: () => {
-            allowKeystoneSales = keystoneCheckbox.checked;
-            if (!allowKeystoneSales) {
-                for (const [key, sale] of selectedSales) {
-                    if (sale.isKeystone) selectedSales.delete(key);
-                }
+        function hasOrderItems() {
+            return basket.work.length > 0 ||
+                selectedSales.size > 0 ||
+                [...matrixQuantities.values()].some(q => q > 0);
+        }
+
+        function requestQuote() {
+            if (!hasOrderItems()) {
+                return { quote: null, error: null };
             }
+
+            try {
+                return {
+                    quote: resolveVendorAction({
+                        action: 'quote',
+                        state,
+                        basket: currentBasket()
+                    }).quote,
+                    error: null
+                };
+            } catch (error) {
+                return {
+                    quote: null,
+                    error: error instanceof Error
+                        ? error.message
+                        : String(error)
+                };
+            }
+        }
+
+        function addWorkOrder(order) {
+            try {
+                resolveVendorAction({
+                    action: 'quote',
+                    state,
+                    basket: {
+                        settlementId: services.settlementId,
+                        work: [order],
+                        sell: [],
+                        sellMatrices: [],
+                        allowKeystoneSales: false
+                    }
+                });
+            } catch (error) {
+                toastr.error(
+                    error instanceof Error
+                        ? error.message
+                        : String(error),
+                    'Aethermoor'
+                );
+                return;
+            }
+
+            basket.work.push(order);
             refresh();
         }
-    });
 
-    keystoneToggle.append(
-        keystoneCheckbox,
-        el('span', {
-            text: 'Allow Keystone Trinket sales'
-        })
-    );
-
-    crew.append(keystoneNotice, keystoneToggle);
-    columns.append(merchant, crew);
-
-    function refresh() {
-        for (const { key, wornKey, skip } of buyButtons) {
-            if (
-                skip &&
-                !selectedSales.has(wornKey) &&
-                selectedBuys.has(key)
-            ) {
-                selectedBuys.delete(key);
-            }
-        }
-
-        const cost = [...selectedBuys.values()].reduce(
-            (sum, c) =>
-                sum + stock.catalog.find(e => e.number === c.number).price,
-            0
-        );
-
-        const proceeds = [...selectedSales.values()].reduce(
-            (sum, c) => sum + c.proceeds,
-            0
-        );
-
-        const remaining =
-            state.crew.purse + proceeds - cost;
-
-        ledger.textContent =
-            `Crew offers +${proceeds}s · Merchant offers −${cost}s\n` +
-            `Projected purse: ${remaining}s · Click Confirm to complete trade.`;
-
-        ledger.style.color =
-            remaining < 0 ? '#f87171' : '#ffd166';
-
-        for (const {
-            button,
-            key,
-            wornKey,
-            skip,
-            price,
-            number,
-            variant
-        } of buyButtons) {
-            const selected = selectedBuys.get(key);
-            const isSelected =
-                selected?.number === number &&
-                selected?.variant === variant;
-            const floorBlocked =
-                skip && !selectedSales.has(wornKey);
-
-            button.setAttribute(
-                'aria-pressed',
-                String(isSelected)
-            );
-
-            button.disabled =
-                floorBlocked ||
-                (!selected && remaining < price);
-
-            button.title = floorBlocked
-                ? 'Worn gear already meets this zone’s vendor floor (select the worn item to sell to replace it).'
-                : '';
-        }
-
-        for (const sale of saleButtons) {
-            const isSelected =
-                selectedSales.has(sale.key);
-
-            const keystoneBlocked =
-                sale.isKeystone &&
-                !allowKeystoneSales;
-
-            sale.button.setAttribute(
-                'aria-pressed',
-                String(isSelected)
-            );
-
-            sale.button.disabled =
-                keystoneBlocked;
-
-            sale.button.title = keystoneBlocked
-                ? 'Protected Keystone Trinket. Enable Keystone sales above to select it.'
-                : '';
-        }
-    }
-
-        const comparisonKeys = {
-            crewAtk: ['atk', 'Crew ATK'],
-            tansyMaxHp: ['hp', 'Tansy MaxHP'],
-            qtikMaxHp: ['hp', 'Q’tik MaxHP'],
-            frontlineDef: ['def', 'Frontline DEF'],
-            crewLuk: ['luk', 'Crew FIN']
-        };
-
-        for (const entry of stock.catalog) {
-            const key = `${entry.owner}:${entry.slot}`;
-            const wornKey = `worn:${entry.owner}:${entry.slot}`;
-            const wornBonus = gearBonus(entry.owner, entry.slot, state.crew.gear?.[entry.owner]?.[entry.slot]);
-            const ownerLabel = entry.owner === 'qtik' ? "Q'tik" : 'Tansy';
-            const slotTag = entry.slot === 'weapon' ? 'Weapon' : entry.slotName;
-            const wornText = entry.equippedStat > 0 ? `Worn: Stat ${entry.equippedStat}` : 'Empty slot';
-
-            for (const option of entry.variants) {
-                const diffLines = Object.entries(comparisonKeys).map(([bonusKey, [wornStatKey, label]]) => {
-                    if (bonusKey === 'tansyMaxHp' && entry.owner !== 'tansy') return null;
-                    if (bonusKey === 'qtikMaxHp' && entry.owner !== 'qtik') return null;
-                    const proposed = Number(option.bonus[bonusKey] || 0);
-                    const current = Number(wornBonus[wornStatKey] || 0);
-                    if (proposed === 0 && current === 0) return null;
-                    const diff = proposed - current;
-                    return el('div', {
-                        className: diff > 0 ? 'aethermoor-trade-gain' : diff < 0 ? 'aethermoor-trade-loss' : 'aethermoor-trade-even',
-                        text: `${label}: ${diff > 0 ? '+' : ''}${diff} vs worn`
-                    });
-                });
-
-                const button = el('button', {
-                    type: 'button',
-                    className: 'aethermoor-trade-option',
-                    onClick: () => {
-                        const selected = selectedBuys.get(key);
-                        if (selected?.number === entry.number && selected?.variant === option.variant) {
-                            selectedBuys.delete(key);
-                        } else {
-                            selectedBuys.set(key, { number: entry.number, variant: option.variant });
-                        }
-                        refresh();
-                    }
-                },
-                    el('div', { className: 'aethermoor-vendor-name', text: `${option.displayName || entry.slotName} · ${entry.price}s` }),
-                    el('div', { className: 'aethermoor-vendor-detail', text: `${ownerLabel} · ${slotTag} · Stat ${entry.stat} · ${wornText}` }),
-                    diffLines
-                );
-
-                merchant.appendChild(button);
-                buyButtons.push({ button, key, wornKey, skip: entry.skip, price: entry.price, number: entry.number, variant: option.variant });
-            }
-        }
-    function addSale(item, choice, label) {
-        const rawStat = item.rawStat ?? item.stat;
-        if (!Number.isInteger(rawStat) || rawStat <= 0) return;
-
-        const key = choice.location === 'worn'
-            ? `worn:${choice.owner}:${choice.slot}`
-            : `bag:${choice.index}`;
-
-        const proceeds = rawStat * 2;
-        const rarity = String(item.rarity || 'common').toLowerCase();
-        const isKeystone = Boolean(item.trinket?.id);
-
-        const button = el('button', {
-            type: 'button',
-            className: 'aethermoor-trade-option',
-            onClick: () => {
-                if (isKeystone && !allowKeystoneSales) {
+        const { panel, header, close, confirm, columns, ledger } = createShopShell({
+            id: 'aethermoor_shop_window',
+            ariaLabel: `Blacksmith services at ${settlement.label}`,
+            titleText: `System Log // Blacksmith · ${settlement.label}`,
+            summaryText:
+                `${services.regionName} (z${services.zone}) · Equipment reference Lv ${services.equipmentLevel}\n` +
+                `Purse: ${services.purse}s · Standing: ${services.reputationTier}` +
+                (services.discountPct > 0
+                    ? ` (−${services.discountPct}% labor)`
+                    : '') +
+                '\nCommission new gear, refit owned gear, or sell equipment and Matrices. ' +
+                'Sales can fund labor in the same visit.',
+            onConfirm: async (confirmButton, win) => {
+                if (!hasOrderItems()) {
                     toastr.warning(
-                        'Enable Keystone Trinket sales first.',
+                        'Add at least one work order or sale first.',
                         'Aethermoor'
                     );
                     return;
                 }
 
-                if (selectedSales.has(key)) {
-                    selectedSales.delete(key);
-                } else {
-                    selectedSales.set(key, {
-                        ...choice,
-                        name: item.name || label,
-                        isKeystone,
-                        proceeds
-                    });
+                const keystoneSales = [...selectedSales.values()]
+                    .filter(sale => sale.isKeystone);
+
+                if (keystoneSales.length > 0) {
+                    const confirmed = window.confirm(
+                        'Sell Keystone Trinket(s)?\n\n' +
+                        keystoneSales
+                            .map(sale => `★ ${sale.name || 'Keystone Trinket'}`)
+                            .join('\n') +
+                        '\n\nAnother copy must be commissioned again with an ' +
+                        'Uncommon or better Aether Matrix.\n\nSell anyway?'
+                    );
+
+                    if (!confirmed) return;
                 }
 
-                refresh();
+                if (lastQuote && !lastQuote.canCommit) {
+                    toastr.warning(
+                        lastQuote.shortfall > 0
+                            ? `The exchange would leave the crew ${lastQuote.shortfall}s short.`
+                            : 'Required Aether Matrices are unavailable.',
+                        'Aethermoor'
+                    );
+                    return;
+                }
+
+                confirmButton.disabled = true;
+
+                try {
+                    const committed = await runStoredMechanic({
+                        cases: [{
+                            name: 'commit_blacksmith_exchange',
+                            kind: 'vendor',
+                            action: 'commit',
+                            inventoryGuard,
+                            basket: currentBasket()
+                        }]
+                    });
+
+                    assert(
+                        committed?.ok === true &&
+                            committed.results?.[0]?.ok !== false,
+                        committed?.results?.[0]?.error ||
+                            'Could not complete the Blacksmith exchange'
+                    );
+
+                    const receipt = committed.results[0].result?.receipt;
+
+                    toastr.success(
+                        receipt
+                            ? `${receipt.bought.length} commissioned · ` +
+                              `${receipt.refitted.length} refitted · ` +
+                              `${receipt.sold.length + receipt.soldMatrices.length} sold · ` +
+                              `Purse ${receipt.purseAfter}s`
+                            : 'Blacksmith exchange complete.',
+                        'Aethermoor'
+                    );
+
+                    win.remove();
+                    if (aethermoorPanelOpen) {
+                        renderAethermoorTab(aethermoorActiveTab);
+                    }
+                } catch (error) {
+                    confirmButton.disabled = false;
+                    toastr.error(
+                        error instanceof Error
+                            ? error.message
+                            : String(error),
+                        'Aethermoor'
+                    );
+                }
+            }
+        });
+
+        columns.style.gridTemplateColumns = '1fr';
+
+        // ------------------------------------------------------------
+        // COMMISSION
+        // ------------------------------------------------------------
+        const commission = {
+            owner: 'tansy',
+            slot: 'weapon',
+            materialKey: 'common',
+            finishId: 'standard',
+            delivery: 'equip',
+            abilityId: null
+        };
+
+        function recipientFor(owner) {
+            return services.recipients.find(
+                entry => entry.owner === owner
+            );
+        }
+
+        function isKeystoneSlot(owner, slot) {
+            return recipientFor(owner)?.keystoneSlot === slot;
+        }
+
+        function materialForKey(key) {
+            if (key === 'common') return commonMaterial;
+            return physicalMaterials.find(
+                material => material.stackKey === key
+            ) || null;
+        }
+
+        function materialOrderFor(material) {
+            return material.suppliedBySmith === true
+                ? { rarity: material.rarity }
+                : { rarity: material.rarity, rawStat: material.rawStat };
+        }
+
+        function materialOption(material) {
+            return el('option', {
+                value: material.suppliedBySmith === true
+                    ? 'common'
+                    : material.stackKey,
+                text: material.suppliedBySmith === true
+                    ? `Common (supplied here) · S${material.rawStat}`
+                    : `${LOOT_RARITY_INFO[material.rarity]?.label || material.rarity} · ` +
+                      `S${material.rawStat} · owned ${material.quantityOwned}`
+            });
+        }
+
+        const ownerSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Commission recipient',
+            onChange: () => {
+                commission.owner = ownerSelect.value;
+                rebuildCommissionSlot();
+            }
+        }, services.recipients.map(recipient =>
+            el('option', { value: recipient.owner, text: recipient.label })
+        ));
+
+        const slotSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Commission equipment slot',
+            onChange: () => {
+                commission.slot = slotSelect.value;
+                rebuildCommissionDependents();
+            }
+        });
+
+        const materialSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Commission material',
+            onChange: () => {
+                commission.materialKey = materialSelect.value;
+                rebuildCommissionFinish();
+            }
+        });
+
+        const abilitySelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Keystone ability',
+            onChange: () => {
+                commission.abilityId = abilitySelect.value || null;
+            }
+        });
+
+        const finishSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Commission finish',
+            onChange: () => {
+                commission.finishId = finishSelect.value;
+            }
+        });
+
+        const deliverySelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Commission delivery',
+            onChange: () => {
+                commission.delivery = deliverySelect.value;
             }
         },
-
-                el('div', {
-                className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`,
-                style: isKeystone
-                    ? { color: '#e9d5ff' }
-                    : null,
-                text:
-                    `${isKeystone ? '★ ' : ''}` +
-                    `${item.name || label} · +${proceeds}s`
+            el('option', {
+                value: 'equip',
+                text: 'Equip immediately (displaced gear returns to bag)'
             }),
-
-            el('div', {
-                className: 'aethermoor-vendor-detail',
-                text: [
-                    choice.location === 'worn' ? 'Worn' : 'Bag',
-                    gearSlotLabel(item, choice.slot),
-                    `Stat ${rawStat}`,
-                    isKeystone ? 'Protected' : null
-                ].filter(Boolean).join(' · ')
+            el('option', {
+                value: 'bag',
+                text: 'Deliver to bag reserves'
             })
-            );
+        );
 
-            crew.appendChild(button);
-                    saleButtons.push({
-            button,
-            key,
-            isKeystone
-        });
+        function rebuildCommissionSlot() {
+            const recipient = recipientFor(commission.owner);
+
+            slotSelect.replaceChildren(...recipient.slots.map(slot =>
+                el('option', {
+                    value: slot,
+                    text: GEAR_SLOT_LABELS[slot] || slot
+                })
+            ));
+            commission.slot = recipient.slots[0];
+            rebuildCommissionDependents();
         }
 
-        (state.inventory.bagReserves || []).forEach((item, index) => addSale(item, { location: 'bag', index }, 'Bag Reserves'));
-        for (const owner of ['tansy', 'qtik']) {
-            for (const [slot, item] of Object.entries(state.crew.gear?.[owner] || {})) {
-                if (item && (item.stat ?? item.rawStat) > 0) {
-                    addSale(item, { location: 'worn', owner, slot }, `${owner === 'qtik' ? "Q'tik" : 'Tansy'} · worn ${slot}`);
+        function rebuildCommissionDependents() {
+            const keystone = isKeystoneSlot(
+                commission.owner,
+                commission.slot
+            );
+
+            abilitySelect.hidden = !keystone;
+            if (keystone) {
+                const abilities = recipientFor(commission.owner).abilities;
+                abilitySelect.replaceChildren(...abilities.map(def =>
+                    el('option', {
+                        value: def.id,
+                        text: `${def.name} — ${def.summary}`
+                    })
+                ));
+                if (!abilities.some(def => def.id === commission.abilityId)) {
+                    commission.abilityId = abilities[0]?.id || null;
                 }
+            } else {
+                commission.abilityId = null;
+            }
+
+            const options = [];
+            if (!keystone) {
+                options.push(materialOption(commonMaterial));
+            }
+            for (const material of physicalMaterials) {
+                if (keystone && material.supportsKeystone !== true) continue;
+                options.push(materialOption(material));
+            }
+            if (options.length === 0) {
+                options.push(el('option', {
+                    value: '',
+                    text: 'No Uncommon or better Matrix owned',
+                    disabled: true
+                }));
+            }
+            materialSelect.replaceChildren(...options);
+
+            if (![...materialSelect.options].some(
+                option => option.value === commission.materialKey
+            )) {
+                commission.materialKey = materialSelect.options[0]?.value || 'common';
+            }
+
+            rebuildCommissionFinish();
+        }
+
+        function rebuildCommissionFinish() {
+            const material = materialForKey(commission.materialKey);
+            let finishes = [];
+
+            if (material) {
+                try {
+                    finishes = availableEquipmentFinishes(
+                        state.crew,
+                        commission.owner,
+                        commission.slot,
+                        material.rawStat
+                    );
+                } catch (_error) {
+                    finishes = [];
+                }
+            }
+
+            finishSelect.replaceChildren(...finishes.map(finish =>
+                el('option', {
+                    value: finish.id,
+                    text: `${finish.label} · ×${finish.pricePct}% labor · ` +
+                        `${gearAllocationText({ allocation: finish.allocation })}`
+                })
+            ));
+
+            if (![...finishSelect.options].some(
+                option => option.value === commission.finishId
+            )) {
+                commission.finishId = finishes[0]?.id || 'standard';
             }
         }
 
+        const commissionSection = el('section', { className: 'aethermoor-trade-column' },
+            el('h3', { text: 'COMMISSION NEW EQUIPMENT' }),
+            el('div', { className: 'aethermoor-vendor-detail', text: 'Adventuring supplies the material; the Blacksmith supplies the expertise. Silver pays for the labor.' }),
+            ownerSelect,
+            slotSelect,
+            materialSelect,
+            abilitySelect,
+            finishSelect,
+            deliverySelect,
+            makeAethermoorAction('Add Commission to Order', 'quest', () => {
+                const material = materialForKey(commission.materialKey);
+
+                if (!material) {
+                    toastr.warning(
+                        'No eligible material is selected. Find an Uncommon or better Aether Matrix first.',
+                        'Aethermoor'
+                    );
+                    return;
+                }
+
+                const keystone = isKeystoneSlot(
+                    commission.owner,
+                    commission.slot
+                );
+
+                const order = {
+                    service: 'commission',
+                    owner: commission.owner,
+                    slot: commission.slot,
+                    material: materialOrderFor(material),
+                    finishId: commission.finishId,
+                    delivery: commission.delivery
+                };
+
+                if (keystone) {
+                    if (!commission.abilityId) {
+                        toastr.warning('Select a Keystone ability.', 'Aethermoor');
+                        return;
+                    }
+                    order.abilityId = commission.abilityId;
+                }
+
+                addWorkOrder(order);
+            })
+        );
+        columns.appendChild(commissionSection);
+
+        // ------------------------------------------------------------
+        // REFIT
+        // ------------------------------------------------------------
+        const refit = { equipmentId: null, materialKey: null, finishId: 'standard' };
+
+        function refitEntry() {
+            return services.equipment.find(
+                entry => entry.equipmentId === refit.equipmentId
+            ) || null;
+        }
+
+        function refitItemStat(entry) {
+            return Number(entry?.item?.stat ?? entry?.item?.rawStat ?? 0);
+        }
+
+        const refitSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Equipment to refit',
+            onChange: () => {
+                refit.equipmentId = refitSelect.value || null;
+                rebuildRefitMaterial();
+            }
+        });
+
+        const refitMaterialSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Refit material',
+            onChange: () => {
+                refit.materialKey = refitMaterialSelect.value || null;
+                rebuildRefitFinish();
+            }
+        });
+
+        const refitFinishSelect = el('select', {
+            className: 'text_pole',
+            ariaLabel: 'Refit finish',
+            onChange: () => {
+                refit.finishId = refitFinishSelect.value;
+            }
+        });
+
+        function rebuildRefitEquipment() {
+            const refittable = services.equipment.filter(
+                entry => entry.refittable === true
+            );
+
+            refitSelect.replaceChildren(...(refittable.length > 0
+                ? refittable.map(entry =>
+                    el('option', {
+                        value: entry.equipmentId,
+                        text: `${entry.location === 'worn' ? 'Worn' : 'Bag'} · ` +
+                            `${entry.item.name || 'Unnamed gear'} · ` +
+                            `S${refitItemStat(entry)}` +
+                            (entry.isKeystone ? ' ★ Keystone' : '')
+                    })
+                )
+                : [el('option', {
+                    value: '',
+                    text: 'No refittable equipment',
+                    disabled: true
+                })]));
+
+            refit.equipmentId = refitSelect.value || null;
+            rebuildRefitMaterial();
+        }
+
+        function rebuildRefitMaterial() {
+            const entry = refitEntry();
+            const keystone = entry?.isKeystone === true;
+            const options = [];
+
+            if (entry && !keystone) {
+                options.push(materialOption(commonMaterial));
+            }
+            for (const material of physicalMaterials) {
+                if (keystone && material.supportsKeystone !== true) continue;
+                options.push(materialOption(material));
+            }
+            if (options.length === 0) {
+                options.push(el('option', {
+                    value: '',
+                    text: 'No eligible material',
+                    disabled: true
+                }));
+            }
+
+            refitMaterialSelect.replaceChildren(...options);
+            refit.materialKey = refitMaterialSelect.value || null;
+            rebuildRefitFinish();
+        }
+
+        function rebuildRefitFinish() {
+            const entry = refitEntry();
+            const material = materialForKey(refit.materialKey);
+            let finishes = [];
+
+            if (entry && material) {
+                try {
+                    finishes = availableEquipmentFinishes(
+                        state.crew,
+                        entry.owner,
+                        entry.slot,
+                        material.rawStat
+                    );
+                } catch (_error) {
+                    finishes = [];
+                }
+            }
+
+            refitFinishSelect.replaceChildren(...finishes.map(finish =>
+                el('option', {
+                    value: finish.id,
+                    text: `${finish.label} · ×${finish.pricePct}% labor · ` +
+                        `${gearAllocationText({ allocation: finish.allocation })}`
+                })
+            ));
+
+            if (![...refitFinishSelect.options].some(
+                option => option.value === refit.finishId
+            )) {
+                refit.finishId = finishes[0]?.id || 'standard';
+            }
+        }
+
+        const refitSection = el('section', { className: 'aethermoor-trade-column' },
+            el('h3', { text: 'REFIT OWNED EQUIPMENT' }),
+            el('div', { className: 'aethermoor-vendor-detail', text: 'Refitting replaces the item\'s matrix while preserving its name, identity and Keystone ability. The previous matrix is destroyed. The old gear\'s reclamation value is credited against the labor; excess credit is forfeited.' }),
+            refitSelect,
+            refitMaterialSelect,
+            refitFinishSelect,
+            makeAethermoorAction('Add Refit to Order', 'quest', () => {
+                const entry = refitEntry();
+                const material = materialForKey(refit.materialKey);
+
+                if (!entry || !material) {
+                    toastr.warning(
+                        'Select owned equipment and an eligible material.',
+                        'Aethermoor'
+                    );
+                    return;
+                }
+
+                addWorkOrder({
+                    service: 'refit',
+                    equipmentId: entry.equipmentId,
+                    material: materialOrderFor(material),
+                    finishId: refit.finishId
+                });
+            })
+        );
+        columns.appendChild(refitSection);
+
+        // ------------------------------------------------------------
+        // SELL EQUIPMENT
+        // ------------------------------------------------------------
+        const saleButtons = [];
+
+        const keystoneCheckbox = el('input', {
+            type: 'checkbox',
+            checked: false,
+            onChange: () => {
+                keystoneSalesAllowed = keystoneCheckbox.checked;
+                if (!keystoneSalesAllowed) {
+                    for (const [key, sale] of selectedSales) {
+                        if (sale.isKeystone) selectedSales.delete(key);
+                    }
+                }
+                refresh();
+            }
+        });
+
+        const sellSection = el('section', { className: 'aethermoor-trade-column' },
+            el('h3', { text: 'SELL GEAR & MATRICES' }),
+            el('label', {
+                style: {
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    marginBottom: '8px',
+                    padding: '6px',
+                    color: '#ffd166',
+                    background: '#181d23',
+                    border: '1px solid #2b3542',
+                    cursor: 'pointer',
+                    fontWeight: '700'
+                }
+            },
+                keystoneCheckbox,
+                el('span', { text: 'Allow Keystone Trinket sales' })
+            ),
+            el('div', { className: 'aethermoor-vendor-detail', text: 'Used gear is sold for reclamation. Off-class gear and Skill Tomes usually earn more on the Aether-Net.' })
+        );
+        columns.appendChild(sellSection);
+
+        function saleKeyForEntry(entry) {
+            return entry.location === 'worn'
+                ? `worn:${entry.owner}:${entry.slot}`
+                : `bag:${entry.index}`;
+        }
+
+        function addSaleRow(entry) {
+            const key = saleKeyForEntry(entry);
+            const isKeystone = entry.isKeystone === true;
+            const rarity = String(entry.item.rarity || 'common').toLowerCase();
+            const slotLabel = entry.location === 'worn'
+                ? `Worn · ${gearSlotLabel(entry.item, entry.slot)}`
+                : 'Bag';
+            const stat = refitItemStat(entry);
+
+            const button = el('button', {
+                type: 'button',
+                className: 'aethermoor-trade-option',
+                onClick: () => {
+                    if (isKeystone && !keystoneSalesAllowed) {
+                        toastr.warning(
+                            'Enable Keystone sales above to select this trinket.',
+                            'Aethermoor'
+                        );
+                        return;
+                    }
+
+                    if (selectedSales.has(key)) {
+                        selectedSales.delete(key);
+                    } else {
+                        selectedSales.set(key, {
+                            key,
+                            location: entry.location,
+                            ...(entry.location === 'worn'
+                                ? { owner: entry.owner, slot: entry.slot }
+                                : { index: entry.index }),
+                            ...(entry.equipmentId
+                                ? { equipmentId: entry.equipmentId }
+                                : {}),
+                            name: entry.item.name || 'Unnamed gear',
+                            isKeystone
+                        });
+                    }
+
+                    refresh();
+                }
+            },
+                el('div', {
+                    className: `aethermoor-vendor-name aethermoor-rarity-${rarity}`,
+                    style: isKeystone ? { color: '#e9d5ff' } : null,
+                    text: `${isKeystone ? '★ ' : ''}${entry.item.name || 'Unnamed gear'} · +${entry.resaleValue}s`
+                }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: [
+                        slotLabel,
+                        stat > 0 ? `S${stat}` : null,
+                        isKeystone ? 'Protected' : null
+                    ].filter(Boolean).join(' · ')
+                })
+            );
+
+            sellSection.appendChild(button);
+            saleButtons.push({ button, key, isKeystone });
+        }
+
+        for (const entry of services.equipment) addSaleRow(entry);
+        for (const entry of services.merchandise) addSaleRow(entry);
+
+        const matrixControls = [];
+
+        if (physicalMaterials.length > 0) {
+            sellSection.appendChild(el('div', {
+                className: 'aethermoor-ui-heading',
+                style: { marginTop: '10px' },
+                text: 'AETHER MATRICES'
+            }));
+        }
+
+        for (const material of physicalMaterials) {
+            const key = material.stackKey;
+            const rarityColor =
+                LOOT_RARITY_INFO[material.rarity]?.color || '#d0d7de';
+            const count = el('span');
+            const minus = el('button', {
+                type: 'button',
+                text: '−',
+                onClick: () => {
+                    const next = (matrixQuantities.get(key) || 0) - 1;
+                    if (next > 0) matrixQuantities.set(key, next);
+                    else matrixQuantities.delete(key);
+                    refresh();
+                }
+            });
+            const plus = el('button', {
+                type: 'button',
+                text: '+',
+                onClick: () => {
+                    matrixQuantities.set(
+                        key,
+                        (matrixQuantities.get(key) || 0) + 1
+                    );
+                    refresh();
+                }
+            });
+
+            sellSection.appendChild(el('div', { className: 'aethermoor-vendor-row' },
+                el('div', {
+                    className: 'aethermoor-vendor-name',
+                    style: { color: rarityColor },
+                    text: matrixDisplayName(material, true)
+                }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: 'Sale value appears in the quotation below.'
+                }),
+                minus,
+                count,
+                plus
+            ));
+
+            matrixControls.push({ key, minus, plus, count, max: material.quantityOwned });
+        }
+
+        // ------------------------------------------------------------
+        // CURRENT ORDER
+        // ------------------------------------------------------------
+        const orderHost = el('div', {});
+        columns.appendChild(el('section', { className: 'aethermoor-trade-column' },
+            el('h3', { text: 'CURRENT ORDER' }),
+            orderHost
+        ));
+
+        function removeButton(label, onRemove) {
+            return el('button', {
+                type: 'button',
+                className: 'aethermoor-queued-move-cancel',
+                text: label,
+                onClick: onRemove
+            });
+        }
+
+        function renderOrder(quote, error) {
+            orderHost.replaceChildren();
+
+            if (error) {
+                orderHost.appendChild(el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { color: '#f87171' },
+                    text: `Quotation failed: ${error}`
+                }));
+            }
+
+            if (!hasOrderItems() && !error) {
+                orderHost.appendChild(el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: 'Nothing ordered yet. Add a commission or refit, or select gear and Matrices to sell.'
+                }));
+                return;
+            }
+
+            basket.work.forEach((order, index) => {
+                const line = quote?.work?.[index] || null;
+                const ownerLabel = order.owner === 'qtik' ? "Q'tik" : 'Tansy';
+
+                orderHost.appendChild(el('div', { className: 'aethermoor-vendor-row' },
+                    el('div', {
+                        className: 'aethermoor-vendor-name',
+                        style: line ? { color: line.rarityColor } : null,
+                        text: line
+                            ? `${line.service === 'refit' ? 'Refit' : 'Commission'} · ${line.name}`
+                            : `${order.service === 'refit' ? 'Refit' : 'Commission'} · ${ownerLabel} · ${GEAR_SLOT_LABELS[order.slot] || order.slot || ''}`
+                    }),
+                    line
+                        ? el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: `${ownerLabel} · ${GEAR_SLOT_LABELS[line.slot] || line.slot} · ` +
+                                `${line.rarity} S${line.rawStat} · ${line.finishLabel}` +
+                                (line.isKeystone ? ` · ★ ${line.trinket.name}` : '') +
+                                (line.service === 'commission'
+                                    ? line.delivery === 'equip' ? ' · Equip now' : ' · To bag'
+                                    : '')
+                        })
+                        : null,
+                    line
+                        ? el('div', {
+                            className: 'aethermoor-inventory-gain',
+                            text: gearAllocationText({ allocation: line.allocation })
+                        })
+                        : null,
+                    line
+                        ? el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: `vs current: ${formatAllocationChange(line.allocationChange)}`
+                        })
+                        : null,
+                    line
+                        ? el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: blacksmithPricingSummary(line.pricing)
+                        })
+                        : null,
+                    removeButton('Remove', () => {
+                        basket.work.splice(index, 1);
+                        refresh();
+                    })
+                ));
+            });
+
+            for (const sale of selectedSales.values()) {
+                const line = quote?.sell?.find(entry => entry.key === sale.key) || null;
+
+                orderHost.appendChild(el('div', { className: 'aethermoor-vendor-row' },
+                    el('div', {
+                        className: 'aethermoor-vendor-name',
+                        text: `${sale.isKeystone ? '★ ' : ''}${sale.name || 'Unnamed gear'}`
+                    }),
+                    el('div', {
+                        className: 'aethermoor-vendor-detail',
+                        text: `Sell (${sale.location === 'worn' ? 'worn' : 'bag'})` +
+                            (line ? ` · +${line.proceeds}s` : '')
+                    }),
+                    removeButton('Remove', () => {
+                        selectedSales.delete(sale.key);
+                        refresh();
+                    })
+                ));
+            }
+
+            for (const [stackKey, quantity] of matrixQuantities.entries()) {
+                if (quantity <= 0) continue;
+                const material = physicalMaterials.find(
+                    entry => entry.stackKey === stackKey
+                );
+                if (!material) continue;
+                const line = quote?.sellMatrices?.find(
+                    entry => entry.key === stackKey
+                ) || null;
+
+                orderHost.appendChild(el('div', { className: 'aethermoor-vendor-row' },
+                    el('div', {
+                        className: 'aethermoor-vendor-name',
+                        style: {
+                            color: LOOT_RARITY_INFO[material.rarity]?.color || '#d0d7de'
+                        },
+                        text: `${matrixDisplayName(material, false)} ×${quantity}`
+                    }),
+                    el('div', {
+                        className: 'aethermoor-vendor-detail',
+                        text: line
+                            ? `+${line.baseProceeds}s (${line.unitValue}s each)`
+                            : 'Sell'
+                    }),
+                    removeButton('Remove', () => {
+                        matrixQuantities.delete(stackKey);
+                        refresh();
+                    })
+                ));
+            }
+        }
+
+        function renderLedger(quote, error) {
+            if (!hasOrderItems()) {
+                ledger.textContent = 'No services or sales selected yet.';
+                ledger.style.color = '#9caab8';
+                confirm.disabled = true;
+                return;
+            }
+
+            if (error) {
+                ledger.textContent = `Resolve the order problem above before confirming.\n${error}`;
+                ledger.style.color = '#f87171';
+                confirm.disabled = true;
+                return;
+            }
+
+            if (!quote) {
+                confirm.disabled = true;
+                return;
+            }
+
+            const matrixBonus = quote.matrixSale?.bonusSilver || 0;
+
+            ledger.textContent =
+                `Sales +${quote.proceeds}s` +
+                (matrixBonus > 0
+                    ? ` (incl. +${matrixBonus}s Matrix privilege)`
+                    : '') +
+                ` · Labor −${quote.cost}s\n` +
+                `Purse: ${quote.purseBefore}s → ${quote.purseAfter}s` +
+                (quote.shortfall > 0
+                    ? ` · SHORT ${quote.shortfall}s`
+                    : '') +
+                (quote.missingMaterials.length > 0
+                    ? '\nMissing: ' + quote.missingMaterials
+                        .map(entry => `${matrixDisplayName(entry)} (need ${entry.quantity}, own ${entry.owned})`)
+                        .join(', ')
+                    : '') +
+                '\nClick Confirm to complete the exchange.';
+
+            ledger.style.color = quote.canCommit ? '#ffd166' : '#f87171';
+            confirm.disabled = !quote.canCommit;
+        }
+
+        function refreshControls() {
+            for (const { button, key, isKeystone } of saleButtons) {
+                const keystoneBlocked = isKeystone && !keystoneSalesAllowed;
+                button.setAttribute(
+                    'aria-pressed',
+                    String(selectedSales.has(key))
+                );
+                button.disabled = keystoneBlocked;
+                button.title = keystoneBlocked
+                    ? 'Protected Keystone Trinket. Enable Keystone sales above to select it.'
+                    : '';
+            }
+
+            for (const control of matrixControls) {
+                const quantity = matrixQuantities.get(control.key) || 0;
+                control.count.textContent = ` ×${quantity}`;
+                control.minus.disabled = quantity === 0;
+                control.plus.disabled = quantity >= control.max;
+            }
+        }
+
+        function refresh() {
+            const { quote, error } = requestQuote();
+            lastQuote = quote;
+            renderOrder(quote, error);
+            renderLedger(quote, error);
+            refreshControls();
+        }
+
+        rebuildCommissionSlot();
+        rebuildRefitEquipment();
         refresh();
         document.body.appendChild(panel);
         attachAethermoorWindowGeometry(panel, header, AETHERMOOR_SHOP_GEOMETRY_KEY);
@@ -3749,6 +4416,50 @@ function inventorySlotDiff(gear, item, compareSlot) {
             curios.length > 0 ? `CURIOS (${curios.length} · ${curioTotalSilver}s)` : 'CURIOS (0)',
             { empty: curios.length === 0, highlight: curios.length > 0 ? 'gold' : null },
             ...curioNodes
+        ));
+
+                // Aether Matrices Drawer
+        const matrices = inventory.matrices || [];
+        const matrixTotal = matrices.reduce(
+            (sum, stack) => sum + Number(stack?.quantity || 0), 0
+        );
+        const matrixNodes = matrices.length === 0
+            ? [el('div', {
+                className: 'aethermoor-ui-text',
+                text: 'No Aether Matrices in stock. Uncommon or better Matrices are found while adventuring and spent at a Blacksmith to commission or refit equipment.'
+            })]
+            : [...matrices]
+                .sort((first, second) =>
+                    Number(second.rawStat || 0) - Number(first.rawStat || 0) ||
+                    String(first.rarity).localeCompare(String(second.rarity))
+                )
+                .map(stack => {
+                    const rarityColor =
+                        LOOT_RARITY_INFO[String(stack.rarity).toLowerCase()]?.color ||
+                        '#d0d7de';
+
+                    return el('div', { className: 'aethermoor-inventory-item' },
+                        el('div', { className: 'aethermoor-inventory-item-main' },
+                            el('div', {
+                                className: 'aethermoor-vendor-name',
+                                style: { color: rarityColor },
+                                text: matrixDisplayName(stack, true)
+                            }),
+                            el('div', {
+                                className: 'aethermoor-vendor-detail',
+                                text: 'Universal crafting material · Commission or refit equipment at a Blacksmith'
+                            })
+                        )
+                    );
+                });
+
+        host.appendChild(makeInventoryDrawer(
+            'matrices',
+            matrixTotal > 0
+                ? `AETHER MATRICES (${matrixTotal})`
+                : 'AETHER MATRICES (0)',
+            { empty: matrices.length === 0, highlight: matrixTotal > 0 ? 'gold' : null },
+            ...matrixNodes
         ));
 
         // 4. Purse Drawer
@@ -5244,10 +5955,11 @@ function gearItemSummary(item) {
         );
 
         for (const [label, open] of [
-            ['Blacksmith & Gear', openAethermoorShopWindow],
+            ['Blacksmith · Commission & Refit', openAethermoorShopWindow],
             ['Herbalist', openAethermoorHerbalistWindow],
             ['Inn Services', openAethermoorInnWindow]
         ]) {
+
             host.appendChild(
                 makeAethermoorAction(`Open ${label}`, 'world', async () => {
                     try {

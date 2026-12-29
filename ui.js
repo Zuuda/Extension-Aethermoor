@@ -36,6 +36,7 @@ import {
     achievementPrivileges,
     achievementPrivilegeRows,
     amountWithPercentageBonus,
+    blacksmithDiscountPct,
     landmarkProgress,
     formatAchievementBonus,
     consumableDefinition,
@@ -1294,12 +1295,19 @@ export function createAethermoorUi(api) {
                     ? `Completed: ${quest.title}`
                     : `${quest.title} — ${notice.gate.objective}`
             }),
-            el('div', {
-                style: { marginTop: '6px' },
-                text: complete
-                    ? `+${quest.payout.xp} XP | +${quest.payout.silver} silver | +${quest.payout.repSteps} reputation step(s)`
-                    : `Next: ${quest.currentGate?.objective || 'Not recorded'}`
-            }),
+            (() => {
+                const paid = complete ? (quest.completedPayout || quest.payout) : null;
+                const xpBonusNote = Number(paid?.xpBonus?.bonusXp) > 0
+                    ? ` (incl. +${paid.xpBonus.bonusXp} privilege)`
+                    : '';
+                return el('div', {
+                    style: { marginTop: '6px' },
+                    text: complete
+                        ? `+${paid.xp} XP${xpBonusNote} | +${paid.silver} silver | +${paid.repSteps} reputation step(s)`
+                        : `Next: ${quest.currentGate?.objective || 'Not recorded'}`
+                });
+            })(),
+
             salvageDisplay && el('div', {
                 className: 'aethermoor-contract-popup-salvage',
                 style: { color: salvageDisplay.color },
@@ -1342,16 +1350,22 @@ export function createAethermoorUi(api) {
                 labelPrefix ? el('span', { style: { color: '#9caab8' }, text: `${labelPrefix}: ` }) : null,
                 el('b', { style: { color }, text: formatGearLabel(item) }),
                 slot ? el('span', { style: { color: '#6e7f91' }, text: ` [${slot}]` }) : null,
-                item.classRestricted
+                item.tome?.skill
                     ? el('div', {
-                        style: { color: '#f87171', marginTop: '1px' },
-                        text: `✕ Class Restricted (Trade/Pawn Fodder)${pawn}`
+                        style: { color: '#ffd166', marginTop: '1px' },
+                        text: `${item.tome.proficiency} · ${item.tome.category} Skill Tome · Aether-Net eligible${pawn}`
                     })
-                    : bonusText
-                        ? el('div', { style: { color: '#4ade80', marginTop: '1px' }, text: `${bonusText}${pawn}` })
-                        : pawn
-                            ? el('div', { style: { color: '#9caab8', marginTop: '1px' }, text: pawn.slice(3) })
-                            : null
+                    : item.classRestricted
+                        ? el('div', {
+                            style: { color: '#f87171', marginTop: '1px' },
+                            text: `✕ Class Restricted (Trade/Pawn Fodder)${pawn}`
+                        })
+                        : bonusText
+                            ? el('div', { style: { color: '#4ade80', marginTop: '1px' }, text: `${bonusText}${pawn}` })
+                            : pawn
+                                ? el('div', { style: { color: '#9caab8', marginTop: '1px' }, text: pawn.slice(3) })
+                                : null
+
             ));
         };
 
@@ -3454,23 +3468,26 @@ export function createAethermoorUi(api) {
             const keystone = entry?.isKeystone === true;
             const options = [];
 
-            if (entry && !keystone) {
-                options.push(materialOption(commonMaterial));
-            }
-            for (const material of physicalMaterials) {
-                if (keystone && material.supportsKeystone !== true) continue;
-                options.push(materialOption(material));
+            if (entry) {
+                if (!keystone) {
+                    options.push(materialOption(commonMaterial));
+                }
+                for (const material of physicalMaterials) {
+                    if (keystone && material.supportsKeystone !== true) continue;
+                    options.push(materialOption(material));
+                }
             }
             if (options.length === 0) {
                 options.push(el('option', {
                     value: '',
-                    text: 'No eligible material',
+                    text: entry ? 'No eligible material' : 'No refittable equipment',
                     disabled: true
                 }));
             }
 
             refitMaterialSelect.replaceChildren(...options);
-            refit.materialKey = refitMaterialSelect.value || null;
+            refitMaterialSelect.disabled = !entry || [...refitMaterialSelect.options].every(opt => opt.disabled);
+            refit.materialKey = refitMaterialSelect.disabled ? null : (refitMaterialSelect.value || null);
             rebuildRefitFinish();
         }
 
@@ -3492,15 +3509,18 @@ export function createAethermoorUi(api) {
                 }
             }
 
-            refitFinishSelect.replaceChildren(...finishes.map(finish =>
-                el('option', {
-                    value: finish.id,
-                    text: `${finish.label} · ×${finish.pricePct}% labor · ` +
-                        `${gearAllocationText({ allocation: finish.allocation })}`
-                })
-            ));
+            refitFinishSelect.replaceChildren(...(finishes.length > 0
+                ? finishes.map(finish =>
+                    el('option', {
+                        value: finish.id,
+                        text: `${finish.label} · ×${finish.pricePct}% labor · ` +
+                            `${gearAllocationText({ allocation: finish.allocation })}`
+                    })
+                )
+                : [el('option', { value: '', text: '—', disabled: true })]));
+            refitFinishSelect.disabled = finishes.length === 0;
             if (![...refitFinishSelect.options].some(
-                option => option.value === refit.finishId
+                option => !option.disabled && option.value === refit.finishId
             )) {
                 refit.finishId = finishes[0]?.id || 'standard';
             }
@@ -6094,10 +6114,11 @@ function gearItemSummary(item) {
         }
 
         const discount = settlementRepDiscount(state, settlement);
+        const smithDiscountPct = blacksmithDiscountPct(state.crew, discount.smithPct);
         const perks = [];
         if (discount.herbalistPct > 0) perks.push(`−${discount.herbalistPct}% Herbalist`);
         if (discount.innFlatOff > 0) perks.push(`−${discount.innFlatOff}s Inn (3s+)`);
-        if (discount.smithPct > 0) perks.push(`−${discount.smithPct}% Blacksmith`);
+        if (smithDiscountPct > 0) perks.push(`−${smithDiscountPct}% Blacksmith`);
 
         host.appendChild(
             makeAethermoorSection(

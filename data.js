@@ -1077,37 +1077,61 @@ export const KEYSTONE_TRINKETS = {
     ]
 };
 
+/*
+ * ACHIEVEMENT REWARD CATALOG — REVISION 1
+ *
+ * Levels establish natural power. Equipment establishes acquired
+ * power. Achievements establish exceptional qualities and permanent
+ * System privileges.
+ *
+ * Reward families on `bonus`:
+ * - Flat combat attributes (hp, qtikHp, tansyHp, atk, def, luk) are
+ *   deliberately modest for early achievements so incidental unlocks
+ *   never amount to a second equipment set. Later chains retain
+ *   stronger flat rewards because levels and gear dilute them.
+ * - `privileges` are permanent non-combat System benefits, aggregated
+ *   and capped by achievementPrivileges() using ACHIEVEMENT_PRIVILEGES.
+ * - `once` holds one-time silver or starter consumables, paid only on
+ *   a genuinely new unlock and never retroactively for pre-revision
+ *   earns.
+ *
+ * Bump ACHIEVEMENT_REWARD_VERSION whenever a revision changes derived
+ * maximum HP for earned achievements. The engine then scales saved
+ * current HP proportionally, once, using the saved maxHp readouts.
+ */
+export const ACHIEVEMENT_REWARD_VERSION = 1;
+
 const achDef = (id, title, requirement, blurb, bonus, chain) =>
     ({ id, ...(chain ? { chain } : {}), title, requirement, blurb, bonus });
 
 export const AETHERMOOR_ACHIEVEMENTS = [
     // Combat & Escalation
-    achDef('first_blood', 'First Blood', 'Defeat your first foe.', 'Every legend starts with somebody swinging first. Mostly you.', { hp: 5 }, 'kills'),
+    achDef('first_blood', 'First Blood', 'Defeat your first foe.', 'Every legend starts with somebody swinging first. Mostly you.', { once: { consumables: [{ id: 'basic_health_potion', quantity: 2 }] } }, 'kills'),
     achDef('kills_10', 'Field Clearing', 'Defeat 10 foes.', 'Ten down and the local wildlife is already rethinking its life choices.', { atk: 1 }, 'kills'),
-    achDef('kills_50', 'Seasoned Blades', 'Defeat 50 foes.', 'Fifty fights later, you have stopped counting bruises and started counting silver.', { hp: 10 }, 'kills'),
+    achDef('kills_50', 'Seasoned Blades', 'Defeat 50 foes.', 'Fifty fights later, you have stopped counting bruises and started counting silver.', { privileges: { combatXpPct: 2 } }, 'kills'),
     achDef('kills_100', 'Centurion', 'Defeat 100 foes.', 'One hundred hostiles cleared. The regional ecology sends its regards.', { atk: 2 }, 'kills'),
     achDef('elite_1', 'Apex Hunter', 'Defeat your first Elite.', 'Bigger, meaner, and still folded in half.', { atk: 1 }, 'elites'),
-    achDef('elite_5', 'Giant Killer', 'Defeat 5 Elites.', 'Regional terrors are starting to look like walking loot bags.', { hp: 10, atk: 1 }, 'elites'),
-    achDef('sovereign_down', 'Sovereign Down', 'Defeat your first Zone Boss.', 'You knocked the biggest piece off the board and kept walking.', { hp: 15, atk: 2 }, 'bosses'),
-    achDef('boss_3', 'Kingslayer', 'Defeat 3 Zone Bosses.', 'Three regional sovereigns toppled. Word is definitely getting around.', { hp: 20, atk: 2 }, 'bosses'),
-    achDef('boss_5', 'Crownbreaker', 'Defeat 5 Zone Bosses.', 'Five apex terrors erased from the map. Nothing left to prove.', { hp: 25, atk: 3, def: 1 }, 'bosses'),
-    achDef('untouchable', 'Untouchable', 'Win a fight taking 0 total HP damage.', 'Not a scratch, not a scuff, not even a dry-cleaning bill.', { def: 1 }),
+    achDef('elite_5', 'Giant Killer', 'Defeat 5 Elites.', 'Regional terrors are starting to look like walking loot bags.', { privileges: { combatXpPct: 3 } }, 'elites'),
+    achDef('sovereign_down', 'Sovereign Down', 'Defeat your first Zone Boss.', 'You knocked the biggest piece off the board and kept walking.', { hp: 10, atk: 1 }, 'bosses'),
+    achDef('boss_3', 'Kingslayer', 'Defeat 3 Zone Bosses.', 'Three regional sovereigns toppled. Word is definitely getting around.', { hp: 15, atk: 2 }, 'bosses'),
+    achDef('boss_5', 'Crownbreaker', 'Defeat 5 Zone Bosses.', 'Five apex terrors erased from the map. Nothing left to prove.', { hp: 20, atk: 2, def: 1 }, 'bosses'),
+    achDef('untouchable', 'Untouchable', 'Win a fight taking 0 total HP damage.', 'Not a scratch, not a scuff, not even a dry-cleaning bill.', { tansyHp: 5 }),
     achDef('punching_up', 'Punching Up', 'Defeat a foe 5+ levels above your crew level.', 'Recommended level brackets are more of a polite suggestion.', { atk: 1 }, 'punch_up'),
     achDef('severe_disparity', 'Severe Disparity', 'Defeat a foe 10+ levels above your crew level.', 'The System flagged this fight as ill-advised. You won anyway.', { atk: 2, luk: 1 }, 'punch_up'),
 
     // Daredevil, Tactical & Challenge Chases
-    achDef('bring_your_friends', 'Bring Your Friends', 'Defeat a Zone Boss after letting it trigger Call Reinforcements.', 'You could have interrupted the horn. You wanted a bigger audience.', { hp: 15, atk: 2 }),
+    achDef('bring_your_friends', 'Bring Your Friends', 'Defeat a Zone Boss after letting it trigger Call Reinforcements.', 'You could have interrupted the horn. You wanted a bigger audience.', { hp: 10, atk: 1 }),
     achDef('hold_the_line', 'Hold the Line', 'Win an entire encounter with Q’tik using only Bodyguard.', 'Not a single swing thrown—just a walking wall letting Tansy do the talking.', { qtikHp: 10, def: 1 }),
     achDef('full_swarm', 'Full Swarm', 'Use Surge while missing 3+ loose Shadow-Weasels and win the fight.', 'Knocked the pack down, snapped them right back into the fray.', { atk: 1 }),
-    achDef('stampede', 'Stampede', 'Pair Ice Patch and Overrun on the same turn and hit 4+ living foes.', 'Ice underfoot, shadows overhead, nowhere left to stand.', { atk: 1 }),
-    achDef('clean_sweep', 'Clean Sweep', 'Knock down 3+ enemy specialists on Exchange 1 with a single Ice Patch.', 'Three bright ideas sent skidding flat before anyone finished casting.', { qtikHp: 10, atk: 1 }),
-    achDef('dead_to_rights', 'Dead to Rights', 'Use Visor to defeat a specialist while a guarding Brute remains alive.', 'All that muscle in the front row, and you still found the opening.', { atk: 1, luk: 1 }),
-    achDef('blitz', 'Blitz', 'Clear an encounter in a single turn.', 'Over before the dust even had time to settle.', { atk: 1 }),
-    achDef('clean_bill', 'Clean Bill of Health', 'Clear 3+ combined debuff stacks in one turn with a Cleansing Tonic.', 'Bitter enough to strip paint, effective enough to strip everything else.', { hp: 10 }),
-    achDef('pure_shadow', 'Pure Shadow', 'Win a fight with 2+ active Shadows and 0 loose Shadow-Weasels.', 'All craft, no swarm—pure bound shades doing the heavy lifting.', { tansyHp: 15, atk: 1 }),
-    achDef('by_a_hair', 'By a Hair', 'Win a fight with Q’tik or Tansy surviving at 15% HP or less.', 'Walked away on fumes, stubbornness, and pure spite.', { hp: 15, luk: 1 }),
-    achDef('dry_powder', 'Dry Powder', 'Defeat an Elite or Boss without using any potions or tonics.', 'Saved the good bottles for a real emergency. Again.', { hp: 10, def: 1 }),
-    achDef('no_one_left_behind', 'No One Left Behind', 'Win a fight on the same exchange a companion hits 0 HP.', 'Cut it so close the Respawn Stone barely had time to warm up.', { hp: 15 }),
+    achDef('stampede', 'Stampede', 'Pair Ice Patch and Overrun on the same turn and hit 4+ living foes.', 'Ice underfoot, shadows overhead, nowhere left to stand.', { luk: 1 }),
+    achDef('clean_sweep', 'Clean Sweep', 'Knock down 3+ enemy specialists on Exchange 1 with a single Ice Patch.', 'Three bright ideas sent skidding flat before anyone finished casting.', { qtikHp: 5 }),
+    achDef('dead_to_rights', 'Dead to Rights', 'Use Visor to defeat a specialist while a guarding Brute remains alive.', 'All that muscle in the front row, and you still found the opening.', { atk: 1 }),
+    achDef('blitz', 'Blitz', 'Clear an encounter in a single turn.', 'Over before the dust even had time to settle.', { privileges: { combatXpPct: 2 } }),
+    achDef('clean_bill', 'Clean Bill of Health', 'Clear 3+ combined debuff stacks in one turn with a Cleansing Tonic.', 'Bitter enough to strip paint, effective enough to strip everything else.', { hp: 5 }),
+    achDef('pure_shadow', 'Pure Shadow', 'Win a fight with 2+ active Shadows and 0 loose Shadow-Weasels.', 'All craft, no swarm—pure bound shades doing the heavy lifting.', { tansyHp: 10, atk: 1 }),
+    achDef('by_a_hair', 'By a Hair', 'Win a fight with Q’tik or Tansy surviving at 15% HP or less.', 'Walked away on fumes, stubbornness, and pure spite.', { hp: 10, luk: 1 }),
+    achDef('dry_powder', 'Dry Powder', 'Defeat an Elite or Boss without using any potions or tonics.', 'Saved the good bottles for a real emergency. Again.', { def: 1 }),
+    achDef('no_one_left_behind', 'No One Left Behind', 'Win a fight on the same exchange a companion hits 0 HP.', 'Cut it so close the Respawn Stone barely had time to warm up.', { hp: 10 }),
     achDef('iron_stomach', 'Iron Stomach', 'Use 4 potions on one character in a single fight and win.', 'At this point you are more river-reed tonic than person.', { hp: 10 }),
     achDef('tactical_withdrawal', 'Tactical Withdrawal', 'Successfully flee from an encounter.', 'Running away is just advancing in a more survivable direction.', { luk: 1 }),
     achDef('clean_getaway', 'Clean Getaway', 'Successfully flee after a companion hits 0 HP.', 'Live to argue about whose fault that was.', { luk: 1 }),
@@ -1119,90 +1143,90 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     ),
 
     // Exploration, Caches, Chests, Instances, Rumors & Roads
-    achDef('zone_2', 'Beyond the Palisade', 'Cross into a new region beyond Thornhaven.', 'Out of the cradle and onto the real road.', { hp: 5 }, 'zone'),
+    achDef('zone_2', 'Beyond the Palisade', 'Cross into a new region beyond Thornhaven.', 'Out of the cradle and onto the real road.', { privileges: { allXpPct: 1 } }, 'zone'),
     achDef('zone_5', 'Long Road', 'Reach a Zone 5 region.', 'Five regions deep and your boots are still holding together.', { hp: 10 }, 'zone'),
     achDef('zone_10', 'Deep Frontier', 'Reach a Zone 10 region.', 'Far past the starter corridors where the tourists turn back.', { hp: 15, def: 1 }, 'zone'),
     achDef('off_roader', 'Off-Roader', 'Swerve an Onward Crossroads road to pick your own destination flavor.', 'Let somebody else take the recommended route. You brought your own compass.', { luk: 1 }),
-    achDef('deja_vu', 'Déjà Vu', 'Enter a Splinter Variant of a regional flavor you have already visited.', 'Same Pre-Calamity bones, completely different locals holding the wrench.', { hp: 10, luk: 1 }),
+    achDef('deja_vu', 'Déjà Vu', 'Enter a Splinter Variant of a regional flavor you have already visited.', 'Same Pre-Calamity bones, completely different locals holding the wrench.', { hp: 5, luk: 1 }),
     achDef('cache_1', 'Sharp Nose', 'Find your first Hidden Cache.', 'Somebody hid that well. Just not well enough.', { luk: 1 }, 'caches'),
     achDef('cache_10', 'Scavenger’s Eye', 'Find 10 Hidden Caches.', 'Ten hidden stashes liberated from ditches, stumps, and loose stones.', { hp: 5, luk: 1 }, 'caches'),
     achDef('cache_50', 'Stashed Away', 'Find 50 Hidden Caches.', 'At this point the continent is basically your personal pantry.', { hp: 10, luk: 1 }, 'caches'),
     achDef('cache_100', 'Nothing Stays Hidden', 'Find 100 Hidden Caches.', 'A hundred secret caches found. Nothing stays buried for long around you.', { hp: 15, luk: 2 }, 'caches'),
-    achDef('chest_1', 'First Latch', 'Open your first Instance Chest.', 'Nothing beats the sound of a rusty lid finally giving way.', { luk: 1 }, 'chests'),
+    achDef('chest_1', 'First Latch', 'Open your first Instance Chest.', 'Nothing beats the sound of a rusty lid finally giving way.', { privileges: { chestMatrixPoints: 2 } }, 'chests'),
     achDef('chest_10', 'Vault Cracker', 'Open 10 Instance Chests.', 'Ten sealed vaults cracked open and emptied to the floorboards.', { hp: 5, luk: 1 }, 'chests'),
     achDef('chest_50', 'Hoard Breaker', 'Open 50 Instance Chests.', 'Pre-Calamity locks are practically popping open out of politeness.', { hp: 10, luk: 1 }, 'chests'),
     achDef('chest_100', 'Master of Locks', 'Open 100 Instance Chests.', 'One hundred chests looted. If it has a hinge, it belongs to you.', { hp: 15, luk: 2 }, 'chests'),
-    achDef('instance_1', 'Into the Dark', 'Enter your first Instance.', 'Wet stone, bad smells, and terrible lighting—must be loot inside.', { hp: 5 }, 'instances'),
+    achDef('instance_1', 'Into the Dark', 'Enter your first Instance.', 'Wet stone, bad smells, and terrible lighting—must be loot inside.', { once: { consumables: [{ id: 'cleansing_tonic', quantity: 1 }] } }, 'instances'),
     achDef('instance_10', 'Delver', 'Enter 10 distinct Instances.', 'Ten basements, vaults, and ruins explored without losing your nerve.', { hp: 10 }, 'instances'),
     achDef('instance_50', 'Dungeon Regular', 'Enter 50 distinct Instances.', 'You spend more time under hills than most moles.', { hp: 10, def: 1 }, 'instances'),
     achDef('instance_100', 'Underworld Tourist', 'Enter 100 distinct Instances.', 'A hundred ruined doors kicked open across the continent.', { hp: 15, def: 2 }, 'instances'),
-    achDef('site_cleared', 'Site Cleared', 'Completely exhaust your first Instance.', 'Every corner checked, every threat down, nothing left breathing.', { hp: 10 }),
-    achDef('off_the_charts', 'Off the Charts', 'Discover a rare Hidden Instance.', 'Not on any road map, and all the better for it.', { luk: 1 }),
-    achDef('cartographer_1', 'Charted Territory', 'Explore every interior node on a regional overland map.', 'Every road, hollow, and back-country spur mapped out by boot leather.', { hp: 10, luk: 1 }, 'cartographer'),
+    achDef('site_cleared', 'Site Cleared', 'Completely exhaust your first Instance.', 'Every corner checked, every threat down, nothing left breathing.', { privileges: { chestMatrixPoints: 3 } }),
+    achDef('off_the_charts', 'Off the Charts', 'Discover a rare Hidden Instance.', 'Not on any road map, and all the better for it.', { privileges: { cacheMatrixPoints: 5 } }),
+    achDef('cartographer_1', 'Charted Territory', 'Explore every interior node on a regional overland map.', 'Every road, hollow, and back-country spur mapped out by boot leather.', { hp: 10 }, 'cartographer'),
     achDef('cartographer_3', 'Frontier Surveyor', 'Fully explore 3 regional overland maps.', 'Three full regions mapped corner to corner. Cartographers would pay for your notes.', { hp: 10, luk: 1 }, 'cartographer'),
     achDef('cartographer_5', 'Continental Atlas', 'Fully explore 5 regional overland maps.', 'Five regions charted completely. Very little stays blank around you.', { hp: 15, def: 1, luk: 1 }, 'cartographer'),
     // Historical IDs preserve earned bonuses and legacy investigation credit.
-    achDef('trail_sign_1', 'Quite the View', 'Discover your first Landmark.', 'For once, the two of you stopped to admire something without checking whether it dropped loot.', { hp: 5 }, 'landmarks'),
+    achDef('trail_sign_1', 'Quite the View', 'Discover your first Landmark.', 'For once, the two of you stopped to admire something without checking whether it dropped loot.', { privileges: { landmarkXpPct: 10 } }, 'landmarks'),
     achDef('trail_sign_10', 'The Scenic Route', 'Discover 10 Landmarks.', 'Ten sights worth remembering. Somehow the shortest road never seems to pass through any of them.', { hp: 10, luk: 1 }, 'landmarks'),
     achDef('trail_sign_25', 'Wish You Were Here', 'Discover 25 Landmarks.', 'Twenty-five wonders of the frontier, and still no reliable way to send a postcard.', { hp: 15, luk: 1 }, 'landmarks'),
-    achDef('rumor_1', 'Chasing Whispers', 'Investigate your first traveler rumor.', 'Could be treasure, could be nonsense. Only one way to find out.', { hp: 5 }, 'rumors'),
+    achDef('rumor_1', 'Chasing Whispers', 'Investigate your first traveler rumor.', 'Could be treasure, could be nonsense. Only one way to find out.', { privileges: { extraRumors: 1 } }, 'rumors'),
     achDef('rumor_10', 'Rumor Mill', 'Investigate 10 traveler rumors.', 'Ten roadside tips followed to the bitter—or shiny—end.', { luk: 1 }, 'rumors'),
     achDef('rumor_50', 'Trail Hound', 'Investigate 50 traveler rumors.', 'If somebody whispers about lights in a ditch, you are already walking.', { hp: 10, luk: 1 }, 'rumors'),
     achDef('rumor_100', 'Every Tavern’s Story', 'Investigate 100 traveler rumors.', 'A hundred rumors chased down. Half the gossip is about you now.', { hp: 15, luk: 2 }, 'rumors'),
 
     // Contracts & Standing
     achDef('rank_d', 'Site Breaker', 'Complete your first Site Contract.', 'Cleared out a fortified nest and walked out in one piece.', { atk: 1 }, 'site_contracts'),
-    achDef('rank_c', 'Problem Solver', 'Complete 3 Site Contracts.', 'When a region has a real mess, people start asking for your names.', { hp: 10, atk: 1 }, 'site_contracts'),
+    achDef('rank_c', 'Problem Solver', 'Complete 3 Site Contracts.', 'When a region has a real mess, people start asking for your names.', { privileges: { contractXpPct: 5 } }, 'site_contracts'),
     achDef('local_fixer', 'Local Fixer', 'Complete an In-Town Contract.', 'Sorted out a settlement headache without even leaving the walls.', { hp: 5, luk: 1 }),
-    achDef('quest_1', 'First Contract', 'Complete your first contract.', 'Congratulations! You fulfilled your first contract—here is to a hundred more!', { hp: 5 }, 'quests'),
-    achDef('quest_5', 'Reliable Hands', 'Complete 5 contracts.', 'Five jobs done right. Word travels fast in small towns.', { hp: 10 }, 'quests'),
+    achDef('quest_1', 'First Contract', 'Complete your first contract.', 'Congratulations! You fulfilled your first contract—here is to a hundred more!', { once: { silver: 10 } }, 'quests'),
+    achDef('quest_5', 'Reliable Hands', 'Complete 5 contracts.', 'Five jobs done right. Word travels fast in small towns.', { privileges: { contractXpPct: 3 } }, 'quests'),
     achDef('quest_20', 'Veteran Contractors', 'Complete 20 contracts.', 'You have left a trail of people who know your name—and owe you a drink.', { atk: 1, luk: 1 }, 'quests'),
-    achDef('rep_known', 'Familiar Faces', 'Reach Known standing in any settlement.', 'The innkeeper remembers your order before you sit down.', { hp: 5 }, 'reputation'),
-    achDef('rep_respected', 'Well Regarded', 'Reach Well Respected standing in any settlement.', 'Doors open faster when locals trust your boots.', { hp: 10 }, 'reputation'),
+    achDef('rep_known', 'Familiar Faces', 'Reach Known standing in any settlement.', 'The innkeeper remembers your order before you sit down.', { luk: 1 }, 'reputation'),
+    achDef('rep_respected', 'Well Regarded', 'Reach Well Respected standing in any settlement.', 'Doors open faster when locals trust your boots.', { privileges: { startingRepSteps: 1 } }, 'reputation'),
     achDef('rep_renowned', 'Local Legend', 'Reach Renowned standing in any settlement.', 'Your names are going to outlive the tavern roof.', { hp: 15, luk: 1 }, 'reputation'),
 
     // Gear & Economy
-    achDef('proper_kit', 'Proper Kit', 'Equip your first Uncommon item.', 'Goodbye starter scraps, hello real metalwork.', { atk: 1 }, 'gear_rarity'),
-    achDef('fine_workmanship', 'Fine Workmanship', 'Equip your first Rare item.', 'Blue-grade steel with the weight to prove it.', { hp: 10, atk: 1 }, 'gear_rarity'),
-    achDef('relic_grade', 'Relic-Grade', 'Equip your first Epic item.', 'The kind of salvage that makes Immortals stare in the tavern.', { hp: 15, atk: 2 }, 'gear_rarity'),
+    achDef('proper_kit', 'Proper Kit', 'Equip your first Uncommon item.', 'Goodbye starter scraps, hello real metalwork.', { privileges: { finishes: ['reinforced', 'specialized'] } }, 'gear_rarity'),
+    achDef('fine_workmanship', 'Fine Workmanship', 'Equip your first Rare item.', 'Blue-grade steel with the weight to prove it.', { privileges: { finishes: ['superior'] } }, 'gear_rarity'),
+    achDef('relic_grade', 'Relic-Grade', 'Equip your first Epic item.', 'The kind of salvage that makes Immortals stare in the tavern.', { privileges: { commissionDiscountPct: 5 } }, 'gear_rarity'),
     achDef('full_kit_tansy', 'Dressed for Trouble', 'Equip gear in all 9 of Tansy’s slots.', 'Not a single bare slot left—pocketed, laced, and ready to stab.', { tansyHp: 10, luk: 1 }),
-    achDef('full_kit_qtik', 'Decked Out', 'Equip gear in all 4 of Q’tik’s accessory slots.', 'Rings, cuffs, and amulet all humming in sync.', { qtikHp: 10, def: 1 }),
+    achDef('full_kit_qtik', 'Decked Out', 'Equip gear in all 4 of Q’tik’s accessory slots.', 'Rings, cuffs, and amulet all humming in sync.', { qtikHp: 10 }),
     achDef('full_kit_crew', 'Fully Outfitted', 'Equip gear in every slot across both Tansy and Q’tik.', 'Thirteen slots filled. You finally look like proper adventurers.', { hp: 15, atk: 1, def: 1 }),
     achDef('all_uncommon_gear', 'Green Machine', 'Fill all 13 crew gear slots wearing Uncommon or better items.', 'Not a scrap of starter iron left anywhere on either of you.', { hp: 15, atk: 1, def: 1 }, 'gear_set'),
     achDef('all_rare_gear', 'True Blue', 'Fill all 13 crew gear slots wearing Rare or better items.', 'Thirteen slots of Rare-grade metalwork or better. Serious adventurer money.', { hp: 20, atk: 2, def: 1 }, 'gear_set'),
     achDef('all_epic_gear', 'Imperial Reliquary', 'Fill all 13 crew gear slots wearing Epic or better items.', 'Walking around wearing a small empire’s treasury from head to toe.', { hp: 30, atk: 3, def: 2, luk: 1 }, 'gear_set'),
     achDef('fresh_edge', 'Fresh Edge', 'Replace an equipped Keystone Trinket with a stronger copy of the same ability.', 'A familiar enchantment, with considerably more bite.', { atk: 1, def: 1 }),
-    achDef('high_roller', 'High Roller', 'Rent a Luxurious Room at an inn.', 'Clean sheets, hot water, and not a single squeaky floorboard.', { hp: 10 }),
-    achDef('friends_high_places', 'Friends in High Places', 'Buy from a settlement shop or inn with a Reputation discount active.', 'Being known in town finally pays off right at the counter.', { luk: 1 }),
-    achDef('field_medicine', 'Field Medicine', 'Use your first healing potion or tonic.', 'Turns out medicine works better when you actually drink it.', { hp: 5 }),
+    achDef('high_roller', 'High Roller', 'Rent a Luxurious Room at an inn.', 'Clean sheets, hot water, and not a single squeaky floorboard.', { hp: 5 }),
+    achDef('friends_high_places', 'Friends in High Places', 'Buy from a settlement shop or inn with a Reputation discount active.', 'Being known in town finally pays off right at the counter.', { privileges: { curioResalePct: 5 } }),
+    achDef('field_medicine', 'Field Medicine', 'Use your first healing potion or tonic.', 'Turns out medicine works better when you actually drink it.', { once: { consumables: [{ id: 'basic_health_potion', quantity: 1 }] } }),
     achDef('curio_broker', 'Curio Broker', 'Sell 5 salvaged curios.', 'One dead empire’s trash is your smoked-trout budget.', { luk: 1 }),
-    achDef('bidding_frenzy', 'Bidding Frenzy', 'Trigger a Bidding War on the Aether-Net.', 'Nothing raises a price tag like two proud Immortals refusing to blink.', { luk: 1 }),
+    achDef('bidding_frenzy', 'Bidding Frenzy', 'Trigger a Bidding War on the Aether-Net.', 'Nothing raises a price tag like two proud Immortals refusing to blink.', { privileges: { biddingWarPct: 5 } }),
     achDef('whale_bait', 'Whale Bait', 'Trigger a Whale Collector Buyout on the Aether-Net.', 'Somewhere out there, a rich Immortal just overpaid wildly.', { luk: 1 }),
-    achDef('full_house', 'Full House', 'Settle 3 Aether-Net listings at once and sell all 3.', 'Three posted, three moved, clean sweep of the escrow board.', { hp: 10, luk: 1 }),
+    achDef('full_house', 'Full House', 'Settle 3 Aether-Net listings at once and sell all 3.', 'Three posted, three moved, clean sweep of the escrow board.', { privileges: { extraTradeListings: 1 } }),
     achDef('mob_silver_100', 'Coin From Carnage', 'Earn 100 cumulative silver from defeating mobs.', 'A hundred silver pried straight off hostile hides.', { atk: 1 }, 'mob_silver'),
     achDef('mob_silver_500', 'Blood Money', 'Earn 500 cumulative silver from defeating mobs.', 'Five hundred silver earned the loud, violent way.', { hp: 10 }, 'mob_silver'),
     achDef('mob_silver_1000', 'Monster Payroll', 'Earn 1,000 cumulative silver from defeating mobs.', 'A thousand silver in combat salvage. The wilderness is paying your rent.', { hp: 15, atk: 1 }, 'mob_silver'),
     achDef('shop_silver_100', 'Counter Regular', 'Earn 100 cumulative silver selling items at shops.', 'The local pawnbroker already has the scales ready when you walk in.', { luk: 1 }, 'shop_silver'),
     achDef('shop_silver_500', 'Pawn Baron', 'Earn 500 cumulative silver selling items at shops.', 'Five hundred silver across the counter without blinking.', { hp: 10 }, 'shop_silver'),
     achDef('shop_silver_1000', 'Liquidator', 'Earn 1,000 cumulative silver selling items at shops.', 'A thousand silver moved in local trade. Every merchant knows your pockets.', { hp: 10, luk: 1 }, 'shop_silver'),
-    achDef('trade_silver_100', 'Aether-Net Debut', 'Earn 100 cumulative silver from the Aether-Net Trade-Stream.', 'First hundred silver off the market board. Welcome to the hustle.', { luk: 1 }, 'trade_silver'),
+    achDef('trade_silver_100', 'Aether-Net Debut', 'Earn 100 cumulative silver from the Aether-Net Trade-Stream.', 'First hundred silver off the market board. Welcome to the hustle.', { privileges: { curioResalePct: 5 } }, 'trade_silver'),
     achDef('trade_silver_500', 'Stream Hustler', 'Earn 500 cumulative silver from the Aether-Net Trade-Stream.', 'Five hundred silver from Immortals who hate farming their own gear.', { hp: 10 }, 'trade_silver'),
     achDef('trade_silver_1000', 'Market Shark', 'Earn 1,000 cumulative silver from the Aether-Net Trade-Stream.', 'A thousand silver off the Trade-Stream. Certified loot tycoons.', { hp: 10, luk: 2 }, 'trade_silver'),
 
     // Tansy's Shadow Deck
     achDef('shadow_first', 'First Thread', 'Bind your first Shadow imprint.', 'One fallen foe stitched neatly into Tansy’s shadow.', { tansyHp: 10 }, 'shadow_deck'),
-    achDef('shadow_choir', 'Full Choir', 'Bind all 4 distinct Shadow roles in your deck.', 'Skirmisher, Mender, Hexer, Warder—every voice answering Tansy’s call.', { tansyHp: 15, atk: 1, def: 1 }, 'shadow_deck'),
+    achDef('shadow_choir', 'Full Choir', 'Bind all 4 distinct Shadow roles in your deck.', 'Skirmisher, Mender, Hexer, Warder—every voice answering Tansy’s call.', { tansyHp: 10, atk: 1, def: 1 }, 'shadow_deck'),
     achDef('shadow_upgrade', 'Sharper Shade', 'Upgrade an already-bound Shadow imprint to a higher Tier.', 'Out with the old echo, in with something sharper.', { atk: 1 }),
     achDef('shadow_firing_squad', 'Firing Squad', 'Field 2+ Shadow-Skirmishers in active combat at the same time.', 'Why settle for one backline marksman when you can bring a volley?', { atk: 1 }),
-    achDef('shadow_not_today', 'Not Today', 'Have a Shadow-Warder sacrifice itself to save Tansy from a lethal blow and win the fight.', 'The shade shattered in her place, and she stayed standing to finish the job.', { tansyHp: 15, def: 1 }),
+    achDef('shadow_not_today', 'Not Today', 'Have a Shadow-Warder sacrifice itself to save Tansy from a lethal blow and win the fight.', 'The shade shattered in her place, and she stayed standing to finish the job.', { tansyHp: 10, def: 1 }),
 
     // Keystone Trinkets & Combat Synergies
     achDef('trinket_first', 'First Keystone', 'Equip your first Keystone Trinket.', 'A little Pre-Calamity engineering goes a long way when the dice turn sour.', { luk: 1 }, 'trinkets'),
-    achDef('trinket_pair', 'Synchronized Pair', 'Equip a Keystone Trinket on both Tansy and Q’tik at the same time.', 'Necklace humming, amulet glowing—now you are fighting with both hands.', { hp: 10, luk: 1 }, 'trinkets'),
-    achDef('trinket_reliquary', 'Full Reliquary', 'Equip all 4 distinct Keystone Trinkets over the campaign.', 'Every charm in the deck worn and field-tested. Nothing left on the shelf.', { hp: 15, atk: 1, def: 1, luk: 1 }, 'trinkets'),
+    achDef('trinket_pair', 'Synchronized Pair', 'Equip a Keystone Trinket on both Tansy and Q’tik at the same time.', 'Necklace humming, amulet glowing—now you are fighting with both hands.', { hp: 5 }, 'trinkets'),
+    achDef('trinket_reliquary', 'Full Reliquary', 'Equip all 4 distinct Keystone Trinkets over the campaign.', 'Every charm in the deck worn and field-tested. Nothing left on the shelf.', { privileges: { matrixResalePct: 5 } }, 'trinkets'),
     achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat a foe using Q’tik’s Thorns Ward.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
-    achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming hit on Tansy to 0 damage with Umbral Ward.', 'One shadow-weasel took the hit mid-air and dissolved in a puff of smoke without a scratch on Tansy.', { tansyHp: 10, luk: 1 }),
-    achDef('trinket_flash_freeze', 'Flash Freeze', 'Use Ice Patch twice in a single encounter with Permafrost Seal and win.', 'Just when they found their footing, the floor froze right back under them.', { qtikHp: 10, def: 1 }),
+    achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming hit on Tansy to 0 damage with Umbral Ward.', 'One shadow-weasel took the hit mid-air and dissolved in a puff of smoke without a scratch on Tansy.', { tansyHp: 5, luk: 1 }),
+    achDef('trinket_flash_freeze', 'Flash Freeze', 'Use Ice Patch twice in a single encounter with Permafrost Seal and win.', 'Just when they found their footing, the floor froze right back under them.', { qtikHp: 5 }),
     achDef('trinket_collateral', 'Collateral Spill', 'Kill a foe on Exchange 1 via Executioner’s Fang overkill spill.', 'One clean strike, two problems solved.', { atk: 1 })
 ];
 

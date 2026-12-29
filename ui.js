@@ -51,6 +51,7 @@ import {
     GEAR_SLOT_LABELS,
     gearSlotLabel,
     formatGearLabel,
+    questSalvageDisplay,
     TRADE_MARKET_LABELS,
     COMBAT_AFFLICTIONS,
     COMBAT_DAMAGE_NAMES,
@@ -370,6 +371,7 @@ export function createAethermoorUi(api) {
             return 'No active quest offer.';
         }
 
+        const salvageDisplay = questSalvageDisplay(quest.salvage);
         const variantLabels = {
             paymaster_strongbox: 'Paymaster Strongbox',
             cipher_compartment: 'Cipher Compartment',
@@ -406,8 +408,8 @@ export function createAethermoorUi(api) {
             `Payout: ${quest.payout.xp} XP, ` +
                 `${quest.payout.silver} silver, ` +
                 `${quest.payout.repSteps} reputation step(s)`,
-            ...(quest.salvage?.name
-                ? [`Salvage: ${quest.salvage.name} (${quest.salvage.rarity})`]
+            ...(salvageDisplay
+                ? [`Salvage: ${salvageDisplay.label}`]
                 : []),
             ''
         ];
@@ -1257,7 +1259,10 @@ export function createAethermoorUi(api) {
             onClick: finishAethermoorContractNotification
         });
 
-        const bonusText = complete && quest.salvage ? formatSalvageBonuses(quest.salvage) : '';
+        const salvageDisplay = complete
+            ? questSalvageDisplay(quest.salvage)
+            : null;
+        const bonusText = salvageDisplay ? formatSalvageBonuses(quest.salvage) : '';
         const popup = el('section', {
             id: 'aethermoor_contract_popup',
             className: 'aethermoor-contract-popup',
@@ -1291,10 +1296,10 @@ export function createAethermoorUi(api) {
                     ? `+${quest.payout.xp} XP | +${quest.payout.silver} silver | +${quest.payout.repSteps} reputation step(s)`
                     : `Next: ${quest.currentGate?.objective || 'Not recorded'}`
             }),
-            complete && quest.salvage && el('div', {
+            salvageDisplay && el('div', {
                 className: 'aethermoor-contract-popup-salvage',
-                style: { color: quest.salvage.rarityColor || '#d0d7de' },
-                text: `System salvage: ${formatGearLabel(quest.salvage)}${bonusText ? ` — ${bonusText}` : ''}`
+                style: { color: salvageDisplay.color },
+                text: `System salvage: ${salvageDisplay.label}${bonusText ? ` — ${bonusText}` : ''}`
             }),
             el('div', { className: 'aethermoor-contract-popup-actions' }, close)
         );
@@ -1309,7 +1314,6 @@ export function createAethermoorUi(api) {
         accent = '#4da6ff',
         items = [],
         loot = null,
-        bonusTrinket = null,
         xp = 0,
         silver = 0,
         fromQueue = false
@@ -1318,11 +1322,11 @@ export function createAethermoorUi(api) {
         document.getElementById('aethermoor_loot_popup')?.remove();
 
         const rows = [];
-        let hasGear = false;
+        let hasBagItems = false;
 
         const addGearRow = (item, labelPrefix = null) => {
-            if (!item) return;
-            hasGear = true;
+            if (!item || typeof item !== 'object') return;
+            hasBagItems = true;
             const rarityKey = String(item.rarity || 'common').toLowerCase();
             const color = item.rarityColor || LOOT_RARITY_INFO[rarityKey]?.color || '#d0d7de';
             const slot = gearSlotLabel(item);
@@ -1342,20 +1346,83 @@ export function createAethermoorUi(api) {
                         ? el('div', { style: { color: '#4ade80', marginTop: '1px' }, text: `${bonusText}${pawn}` })
                         : pawn
                             ? el('div', { style: { color: '#9caab8', marginTop: '1px' }, text: pawn.slice(3) })
-                            : null,
-                item.trinket?.name
-                    ? el('div', {
-                        style: { color: '#ffd166', marginTop: '2px' },
-                        text: `★ ${item.trinket.name} — ${item.trinket.summary}`
-                    })
-                    : null
+                            : null
             ));
         };
 
+        const addCurioRow = curio => {
+            if (!curio || typeof curio !== 'object') return;
+            const rarityKey = String(curio.rarity || 'common').toLowerCase();
+            const color = LOOT_RARITY_INFO[rarityKey]?.color || '#ffffff';
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('span', { style: { color: '#9caab8' }, text: 'Curio: ' }),
+                el('b', { style: { color }, text: curio.name || 'Unidentified Curio' }),
+                el('span', { style: { color: '#ffd166' }, text: ` · Value ${curio.value}s` })
+            ));
+        };
+
+        const addConsumableRow = entry => {
+            if (!entry) return;
+            const label = typeof entry === 'string'
+                ? (consumableDefinition(entry)?.name || entry)
+                : consumableDisplayName(entry);
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('b', { style: { color: '#4ade80' }, text: `${label} ×1` })
+            ));
+        };
+
+        const addMatrixRow = matrix => {
+            if (!matrix || typeof matrix !== 'object') return;
+            const info = LOOT_RARITY_INFO[String(matrix.rarity || '').toLowerCase()];
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('span', { style: { color: '#9caab8' }, text: 'Aether Matrix: ' }),
+                el('b', { style: { color: info?.color || '#d0d7de' }, text: matrixDisplayName(matrix, true) }),
+                el('span', { style: { color: '#6e7f91' }, text: ' · Crafting material' })
+            ));
+        };
+
+        const addSilverRow = amount => {
+            const value = Number(amount || 0);
+            if (!(value > 0)) return;
+            rows.push(el('div', { style: { marginTop: '6px' } },
+                el('b', { style: { color: '#ffd166' }, text: `+${value} Silver` }),
+                el('span', { style: { color: '#6e7f91' }, text: ' · Coin stash' })
+            ));
+        };
+
+        const addKindEntry = entry => {
+            if (!entry || typeof entry !== 'object') return;
+
+            switch (entry.kind) {
+                case 'curio':
+                    addCurioRow(entry.curio || entry);
+                    return;
+                case 'consumable':
+                    addConsumableRow(entry.item || entry);
+                    return;
+                case 'silver':
+                    addSilverRow(entry.silver);
+                    return;
+                case 'matrix':
+                    addMatrixRow(entry.matrix || entry);
+                    return;
+                default:
+                    addGearRow(entry.item || entry);
+            }
+        };
+
+        const itemSilver = (items || []).reduce(
+            (total, entry) =>
+                total + (entry?.kind === 'silver' ? Number(entry.silver || 0) : 0),
+            0
+        );
+
         const silverTotal =
             Number(silver || 0) +
+            itemSilver +
             Number(loot?.silver || 0) +
             Number(loot?.bossHaul?.silver || 0);
+
         if (Number(xp || 0) > 0 || silverTotal > 0) {
             const summaryNodes = [];
             if (Number(xp || 0) > 0) {
@@ -1370,37 +1437,25 @@ export function createAethermoorUi(api) {
             rows.push(el('div', { style: { marginTop: '4px' } }, ...summaryNodes));
         }
 
-        for (const item of items || []) {
-            addGearRow(item, item?.trinket?.name ? 'Keystone Trinket' : null);
+        for (const entry of items || []) {
+            addKindEntry(entry);
         }
 
-        if (loot?.kind === 'consumable' || loot?.consumable || loot?.potion) {
-            const entry = loot.consumable || loot.potion || loot.item;
-            const label = typeof entry === 'string'
-                ? (consumableDefinition(entry)?.name || entry)
-                : consumableDisplayName(entry);
-            const qty = Number(entry?.quantity || loot.quantity || 1);
-            rows.push(el('div', { style: { marginTop: '6px' } },
-                el('b', { style: { color: '#4ade80' }, text: `${label} ×${qty}` })
-            ));
-        } else if (loot?.item) {
-            addGearRow(loot.item, loot.item.trinket?.name ? 'Keystone Trinket' : 'Gear');
-        }
+        if (loot && typeof loot === 'object') {
+            if (loot.matrix) addMatrixRow(loot.matrix);
+            if (loot.curio) addCurioRow(loot.curio);
 
-        if (loot?.curio) {
-            const curio = loot.curio;
-            const rarityKey = String(curio.rarity || 'rare').toLowerCase();
-            const color = LOOT_RARITY_INFO[rarityKey]?.color || '#38bdf8';
-            rows.push(el('div', { style: { marginTop: '6px' } },
-                el('span', { style: { color: '#9caab8' }, text: 'Curio: ' }),
-                el('b', { style: { color }, text: `${curio.name || 'Rare Curio'}` }),
-                el('span', { style: { color: '#ffd166' }, text: ` · Value ${curio.value}s` })
-            ));
-        }
+            if (loot.consumable || loot.potion || loot.kind === 'consumable') {
+                addConsumableRow(loot.consumable || loot.potion || loot.item);
+            } else if (loot.item) {
+                addGearRow(
+                    loot.item,
+                    loot.kind === 'merchandise' ? 'Merchandise' : 'Gear'
+                );
+            }
 
-        const extraTrinket = bonusTrinket || loot?.trinket || null;
-        if (extraTrinket && extraTrinket !== loot?.item) {
-            addGearRow(extraTrinket, 'Keystone Trinket');
+            if (loot.silver) addSilverRow(loot.silver);
+            if (loot.bossHaul?.silver) addSilverRow(loot.bossHaul.silver);
         }
 
         if (rows.length === 0) {
@@ -1420,7 +1475,7 @@ export function createAethermoorUi(api) {
             text: 'Close',
             onClick: closePopup
         });
-        const openSheet = hasGear
+        const openSheet = hasBagItems
             ? el('button', {
                 type: 'button',
                 text: 'Open Character Sheet',
@@ -1452,7 +1507,7 @@ export function createAethermoorUi(api) {
             ...rows,
             el('div', {
                 style: { marginTop: '8px', color: '#9caab8' },
-                text: 'Saved to Bag Reserves and queued for your next GM reply.'
+                text: 'Already saved to inventory and queued for your next GM reply.'
             }),
             el('div', { className: 'aethermoor-contract-popup-actions' }, openSheet, close)
         );
@@ -1549,7 +1604,8 @@ export function createAethermoorUi(api) {
             }
         }
 
-        const bonusText = quest.salvage ? formatSalvageBonuses(quest.salvage) : '';
+        const salvageDisplay = questSalvageDisplay(quest.salvage);
+        const bonusText = salvageDisplay ? formatSalvageBonuses(quest.salvage) : '';
         const popup = el('section', {
             id: 'aethermoor_contract_popup',
             className: 'aethermoor-contract-popup',
@@ -1586,16 +1642,17 @@ export function createAethermoorUi(api) {
                 ' | ',
                 el('b', { style: { color: '#38bdf8' }, text: `${quest.payout.repSteps} reputation step(s)` })
             ),
-            quest.salvage?.name
+            salvageDisplay
                 ? el('div', { className: 'aethermoor-contract-popup-salvage' },
                     'System salvage: ',
                     el('b', {
-                        style: { color: quest.salvage.rarityColor || '#d0d7de' },
-                        text: formatGearLabel(quest.salvage)
+                        style: { color: salvageDisplay.color },
+                        text: salvageDisplay.label
                     }),
                     bonusText ? ` — ${bonusText}` : ''
                 )
                 : null,
+
             el('div', {
                 className: 'aethermoor-contract-popup-actions'
             }, accept, isMsq ? null : decline, later)
@@ -6210,21 +6267,31 @@ function gearItemSummary(item) {
     }
 
     function appendVictoryReceipt(host, receipt) {
-        const hasQuestDrop =
-            receipt.packDrop?.result === 'system_quest_drop' ||
-            receipt.packDrop?.result === 'diegetic_quest_breadcrumb';
+        const lootLabel = entry => {
+            if (!entry || typeof entry !== 'object') {
+                return 'Unnamed item';
+            }
+            if (entry.kind === 'curio') {
+                return entry.curio?.name || 'Unidentified Curio';
+            }
+            if (entry.kind === 'consumable') {
+                return (entry.item || entry).name || 'Consumable';
+            }
+            if (entry.kind === 'silver') {
+                return `${entry.silver} Silver (coin stash)`;
+            }
+            if (entry.kind === 'matrix') {
+                return entry.name ||
+                    matrixDisplayName(entry.matrix || entry, true);
+            }
+            return entry.name || 'Unnamed item';
+        };
+
         const lines = [
             `+${receipt.xp} XP · +${receipt.silver}s`,
-            ...(receipt.loot || []).map(item =>
-                `Loot: ${item.name || 'Unnamed item'}`
+            ...(receipt.loot || []).map(entry =>
+                `Loot: ${lootLabel(entry)}`
             ),
-            ...(hasQuestDrop
-                ? [
-                    receipt.packDrop?.quest?.title
-                        ? `Contract dropped: ${receipt.packDrop.quest.title}`
-                        : 'A new contract was found.'
-                ]
-                : []),
             ...(receipt.levelUps || []).map(change =>
                 `Reached level ${change.level}.`
             ),
@@ -6237,8 +6304,8 @@ function gearItemSummary(item) {
                 : [])
         ];
 
-        if (!receipt.loot?.length && !hasQuestDrop) {
-            lines.push('No additional item dropped.');
+        if (!(receipt.loot || []).length) {
+            lines.push('No additional treasure dropped.');
         }
 
         lines.push('', 'Fight recap is queued for your next GM reply.');

@@ -1096,11 +1096,10 @@ export const KEYSTONE_TRINKETS = {
  *   a genuinely new unlock and never retroactively for pre-revision
  *   earns.
  *
- * Bump ACHIEVEMENT_REWARD_VERSION whenever a revision changes derived
- * maximum HP for earned achievements. The engine then scales saved
- * current HP proportionally, once, using the saved maxHp readouts.
+ * Catalog revisions assume a fresh campaign (see the save
+ * compatibility policy in index.js). No in-place HP migration is
+ * maintained for revised reward values.
  */
-export const ACHIEVEMENT_REWARD_VERSION = 1;
 
 const achDef = (id, title, requirement, blurb, bonus, chain) =>
     ({ id, ...(chain ? { chain } : {}), title, requirement, blurb, bonus });

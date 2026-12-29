@@ -4226,6 +4226,8 @@ function evaluateAethermoorAchievements(
     stats.fled = Number(stats.fled || 0);
     stats.deaths = Number(stats.deaths || 0);
     stats.maxPunchUp = Number(stats.maxPunchUp || 0);
+    stats.encountersWon = Number(stats.encountersWon || 0);
+    stats.commissionSettlementIds ||= [];
     stats.maxZoneReached = Math.max(
         Number(stats.maxZoneReached || 1),
         Number(afterState.zone || 1)
@@ -4307,7 +4309,7 @@ function evaluateAethermoorAchievements(
     }
 
     const trinketFeats = afterState.encounter?.trinketFeats || {};
-    if (trinketFeats.reactiveKill) stats.trinketReactiveKill = true;
+    if (trinketFeats.reactiveEliteKill) stats.trinketReactiveKill = true;
     if (trinketFeats.noDent) stats.trinketNoDent = true;
     if (trinketFeats.collateralSpill) stats.trinketCollateral = true;
 
@@ -4333,12 +4335,44 @@ function evaluateAethermoorAchievements(
     if (justClearedEncounter) {
         const enc = afterState.encounter;
         stats.mobSilver += Number(caseResult?.rewards?.silver || 0);
-        if (trinketFeats.doubleIcePatch) stats.trinketFlashFreeze = true;
-        if (combatFeats.usedBodyguard === true && combatFeats.nonBodyguardQtik !== true) {
+        stats.encountersWon += 1;
+
+        const hadEliteOrBoss = (enc.foes || []).some(
+            foe => foe.role === 'elite' || foe.role === 'boss'
+        );
+        const hadBoss = (enc.foes || []).some(
+            foe => foe.role === 'boss'
+        );
+
+        if (trinketFeats.doubleIcePatch && hadBoss) {
+            stats.trinketFlashFreeze = true;
+        }
+        if (
+            combatFeats.usedBodyguard === true &&
+            combatFeats.nonBodyguardQtik !== true &&
+            hadEliteOrBoss
+        ) {
             stats.holdTheLine = true;
         }
         if (combatFeats.fullSwarm) stats.fullSwarm = true;
-        if (Number(enc.turn || 0) === 1) stats.blitz = true;
+
+        if (Number(enc.turn || 0) === 1) {
+            const fightingLevel = Number(
+                beforeState?.crew?.level ??
+                afterState.crew?.level ??
+                1
+            );
+
+            if (
+                (enc.foes || []).some(
+                    foe => foe.role === 'elite' &&
+                        Number(foe.level) > fightingLevel
+                )
+            ) {
+                stats.blitz = true;
+            }
+        }
+
         if (
             (enc.foes || []).some(foe => foe.role === 'boss' && foe.reinforcementsCalled === true) ||
             (Array.isArray(enc.reinforcementLog) && enc.reinforcementLog.length > 0)
@@ -4353,14 +4387,11 @@ function evaluateAethermoorAchievements(
         }
         if (combatFeats.pureShadow) stats.pureShadow = true;
 
-        if (enc.crewTookDamage !== true) {
+        if (enc.crewTookDamage !== true && hadEliteOrBoss) {
             stats.untouchable = true;
         }
 
-        const hadEliteOrBoss = (enc.foes || []).some(
-            foe => foe.role === 'elite' || foe.role === 'boss'
-        );
-        if (hadEliteOrBoss && Number(enc.potionsUsed || 0) === 0) {
+        if (hadBoss && Number(enc.potionsUsed || 0) === 0) {
             stats.dryPowder = true;
         }
 
@@ -4467,23 +4498,35 @@ function evaluateAethermoorAchievements(
         stats.shopSilver += Number(
             caseResult?.receipt?.proceeds || 0
         );
-    }
 
-    if (
-        oneCase?.kind === 'gear' &&
-        oneCase.action === 'equip' &&
-        caseResult?.equipped?.trinket?.id &&
-        caseResult.equipped.trinket.id ===
-            caseResult.replaced?.trinket?.id &&
-        Number(caseResult.equipped.stat ?? caseResult.equipped.rawStat) >
-            Number(caseResult.replaced.stat ?? caseResult.replaced.rawStat)
-    ) {
-        stats.freshEdge = true;
+        const receipt = caseResult?.receipt;
+
+        if (
+            receipt?.settlementId &&
+            Array.isArray(receipt.work) &&
+            receipt.work.some(line => line.service === 'commission')
+        ) {
+            stats.commissionSettlementIds ||= [];
+            if (!stats.commissionSettlementIds.includes(receipt.settlementId)) {
+                stats.commissionSettlementIds.push(receipt.settlementId);
+            }
+        }
+
+        for (const refit of receipt?.refitted || []) {
+            if (
+                refit?.item?.trinket?.id &&
+                Number(refit.item.rawStat) >
+                    Number(refit.previous?.stat ?? refit.previous?.rawStat ?? 0)
+            ) {
+                stats.freshEdge = true;
+            }
+        }
     }
 
     if (oneCase?.kind === 'herbalist' && oneCase.action === 'commit') {
         stats.shopSilver += Number(caseResult?.receipt?.proceeds || 0);
     }
+
     if (
         oneCase?.kind === 'inn' &&
         oneCase.action === 'commit' &&
@@ -4574,6 +4617,12 @@ function evaluateAethermoorAchievements(
         return mapNodes.length > 0 && mapNodes.every(node => node.explored === true);
     }).length;
 
+    const visitedGeographies = new Set(
+        Object.values(afterState.world?.zones || {})
+            .filter(zoneRec => zoneRec?.visited === true)
+            .map(zoneRec => zoneRec?.geography?.profile)
+    );
+
     const repTiers = new Set(
         Object.values(afterState.reputation || {}).map(r => r?.tier)
     );
@@ -4588,6 +4637,16 @@ function evaluateAethermoorAchievements(
     const all13Filled =
         tansyWorn.length === TANSY_SLOTS.length &&
         qtikWorn.length === QTIK_SLOTS.length;
+
+    const ownedEquipment = [
+        ...allWorn,
+        ...(afterState.inventory?.bagReserves || []).filter(isCrewEquipment)
+    ];
+    const hasFarTraveledRefit = ownedEquipment.some(
+        item => Array.isArray(item?.refitZones) &&
+            item.refitZones.length >= 3
+    );
+
     const rarityRank = item => ({
         common: 1,
         uncommon: 2,
@@ -4614,12 +4673,14 @@ function evaluateAethermoorAchievements(
     );
 
     const checks = {
-        first_blood: stats.kills >= 1,
+        first_blood: stats.encountersWon >= 1,
         kills_10: stats.kills >= 10,
         kills_50: stats.kills >= 50,
         kills_100: stats.kills >= 100,
+        kills_250: stats.kills >= 250,
         elite_1: stats.elites >= 1,
-        elite_5: stats.elites >= 5,
+        boss_5: stats.bosses >= 5,
+        boss_10: stats.bosses >= 10,
         sovereign_down: stats.bosses >= 1,
         boss_3: stats.bosses >= 3,
         boss_5: stats.bosses >= 5,
@@ -4645,6 +4706,14 @@ function evaluateAethermoorAchievements(
         zone_2: stats.maxZoneReached >= 2,
         zone_5: stats.maxZoneReached >= 5,
         zone_10: stats.maxZoneReached >= 10,
+        zone_15: stats.maxZoneReached >= 15,
+        zone_high_peaks:
+            visitedGeographies.has('snowline') ||
+            visitedGeographies.has('high_mountain'),
+        zone_deep_waters:
+            visitedGeographies.has('ocean') ||
+            visitedGeographies.has('floating_city') ||
+            visitedGeographies.has('underwater'),
         off_roader:
             Boolean(stats.offRoader) ||
             Object.values(afterState.world?.zones || {}).some(z =>
@@ -4672,6 +4741,7 @@ function evaluateAethermoorAchievements(
         cartographer_1: completedRegionMaps >= 1,
         cartographer_3: completedRegionMaps >= 3,
         cartographer_5: completedRegionMaps >= 5,
+        cartographer_10: completedRegionMaps >= 10,
         trail_sign_1: stats.landmarks >= 1,
         trail_sign_10: stats.landmarks >= 10,
         trail_sign_25: stats.landmarks >= 25,
@@ -4681,6 +4751,7 @@ function evaluateAethermoorAchievements(
         rumor_100: investigatedRumors >= 100,
         rank_d: completedSiteContracts >= 1,
         rank_c: completedSiteContracts >= 3,
+        rank_b: completedSiteContracts >= 6,
         local_fixer: completedInTown,
         quest_1: completedQuests.length >= 1,
         quest_5: completedQuests.length >= 5,
@@ -4698,6 +4769,8 @@ function evaluateAethermoorAchievements(
         all_rare_gear: all13Filled && allWorn.every(i => rarityRank(i) >= 3),
         all_epic_gear: all13Filled && allWorn.every(i => rarityRank(i) >= 4),
         fresh_edge: Boolean(stats.freshEdge),
+        refit_far_traveled: hasFarTraveledRefit,
+        commission_three_towns: stats.commissionSettlementIds.length >= 3,
         high_roller: Boolean(stats.highRoller),
         friends_high_places: Boolean(stats.friendsHighPlaces),
         field_medicine: stats.potionsUsed >= 1,
@@ -5247,7 +5320,16 @@ const ELITE_TELEGRAPHS = [
 const BOSS_TELEGRAPHS = [
     ...ELITE_TELEGRAPHS,
     'call_reinforcements'
-  ];
+];
+
+/*
+ * Enemy specialist roles whose Exchange actions define Clean Sweep
+ * eligibility. A specialist that is knocked down, Stunned, disrupted
+ * by Visor, or blocked by cleansing immunity has not successfully
+ * performed its role action.
+ */
+const SPECIALIST_ROLES = ['archer', 'mender', 'hexer', 'buffer'];
+
 
 
 function passiveStates(encounter) {
@@ -6473,6 +6555,35 @@ function resolveTurn({ state, actions, rolls }) {
     const startingCount = live(s).length;
     let weaselsDestroyed = 0;
 
+    /*
+     * Clean Sweep evidence. Specialists defeated count only while no
+     * specialist has successfully performed its role action this
+     * encounter. The first such action permanently breaks eligibility.
+     * Kill sources are credited in chronological order: the player
+     * strike, then Thorns Ward, then the Shadow-Mender drain.
+     */
+    encounter.cleanSweepCounted ||= [];
+    encounter.cleanSweepDefeats = Number(encounter.cleanSweepDefeats || 0);
+    encounter.cleanSweepBroken = encounter.cleanSweepBroken === true;
+
+    function countCleanSweepDefeats() {
+        for (const kill of kills) {
+            if (!SPECIALIST_ROLES.includes(kill.role)) continue;
+            if (encounter.cleanSweepCounted.includes(kill.id)) continue;
+
+            encounter.cleanSweepCounted.push(kill.id);
+
+            if (encounter.cleanSweepBroken) continue;
+
+            encounter.cleanSweepDefeats += 1;
+
+            if (encounter.cleanSweepDefeats >= 3) {
+                encounter.combatFeats.cleanSweep = true;
+            }
+        }
+    }
+
+
     // Stable sorting preserves encounter order for ties.
     const lowestHpFoe = () => [...live(s)].sort((a, b) => a.hp - b.hp)[0];
     const currentBuffer = () => live(s).find(foe => foe.id === encounter.bufferId && foe.role === 'buffer');
@@ -6550,11 +6661,8 @@ function resolveTurn({ state, actions, rolls }) {
                 foe => ['archer', 'mender', 'hexer', 'buffer'].includes(foe.role)
             ).length;
 
-            if (knockedSpecialists >= 3) {
-                encounter.combatFeats.cleanSweep = true;
-            }
-
             recordTactic(ex + 1, 'ice_patch', {
+
                 count: live(s).length,
                 specialists: knockedSpecialists,
                 brutes: live(s).filter(foe => foe.role === 'brute').length
@@ -6654,7 +6762,7 @@ function resolveTurn({ state, actions, rolls }) {
         let hits = [];
         if (isAoE && !fleeing) {
             const stompTargets = [...live(s)].sort((a, b) => s.encounter.foes.indexOf(a) - s.encounter.foes.indexOf(b));
-            if (patchActive && overrunActive && stompTargets.length >= 4) {
+            if (patchActive && overrunActive && stompTargets.length >= 5) {
                 encounter.combatFeats.stampede = true;
             }
             const aoeFactor = 0.6;
@@ -6909,6 +7017,8 @@ function resolveTurn({ state, actions, rolls }) {
             }
         }
 
+        countCleanSweepDefeats();
+
         const foesAfterStrike = live(s);
         const reflectionDownedQtik =
             !qtikDownAtStart && c.qtik.hp === 0;
@@ -6981,6 +7091,7 @@ function resolveTurn({ state, actions, rolls }) {
             );
             if (castingBuffer) {
                 encounter.bufferId = castingBuffer.id;
+                encounter.cleanSweepBroken = true;
                 effects.push(`${castingBuffer.id} activated +${3 * enemyTier(castingBuffer.level)} Pack DEF`);
             }
 
@@ -7061,6 +7172,7 @@ function resolveTurn({ state, actions, rolls }) {
                 }
 
                 if (foe.role === 'archer') {
+                    encounter.cleanSweepBroken = true;
                     const amount = (3 * tier + foe.level) * (effE === 6 ? 2 : 1);
                     if (bodyguardActive) {
                         if (c.level >= QTIK_AWAKENING_LEVEL && !bodyguardFullInterceptUsed) {
@@ -7091,6 +7203,7 @@ function resolveTurn({ state, actions, rolls }) {
                     }
                 } else if (foe.role === 'mender') {
                     if (!protectedMender) {
+                        encounter.cleanSweepBroken = true;
                         frontlineDamage++;
                         recordTactic(ex + 1, 'incoming', {
                             source: foe.id,
@@ -7108,6 +7221,7 @@ function resolveTurn({ state, actions, rolls }) {
                                 a.hp / mobStats(a.level, a.role).maxHp - b.hp / mobStats(b.level, b.role).maxHp
                             )[0];
                         if (wounded) {
+                            encounter.cleanSweepBroken = true;
                             const amount = Math.min(10 * tier, mobStats(wounded.level, wounded.role).maxHp - wounded.hp);
                             wounded.hp += amount;
                             recordTactic(ex + 1, 'enemy_heal', {
@@ -7126,6 +7240,7 @@ function resolveTurn({ state, actions, rolls }) {
                         effects.push(`Cleansing immunity blocked ${foe.id}'s Hex`);
                         continue;
                     }
+                    encounter.cleanSweepBroken = true;
                     const stacks = (effE === 6 ? 2 : 1) + telegraphExtraDebuffStacks;
                     const before = Number(encounter.hexStacks[foe.id] || 0);
                     encounter.hexStacks[foe.id] = before + stacks;
@@ -7230,11 +7345,24 @@ function resolveTurn({ state, actions, rolls }) {
                 damage += thornsDmg;
                 if (thornsHits.some(hit => hit.hp === 0)) {
                     encounter.trinketFeats.reactiveKill = true;
+
+                    if (
+                        thornsHits.some(hit =>
+                            hit.hp === 0 &&
+                            ['elite', 'boss'].includes(
+                                s.encounter.foes.find(foe => foe.id === hit.id)?.role
+                            )
+                        )
+                    ) {
+                        encounter.trinketFeats.reactiveEliteKill = true;
+                    }
                 }
                 qtikTrinketTriggered = true;
                 effects.push(`Thorns Ward reflected ${thornsDmg} damage to ${thornsTarget.id}`);
             }
         }
+
+        countCleanSweepDefeats();
 
         // Once per fight, an active Shadow-Warder sacrifices itself to prevent a lethal hit on Tansy.
         if (backlineDamage > 0 && c.tansy.hp > 0 && c.tansy.hp - backlineDamage <= 0) {
@@ -7327,6 +7455,8 @@ function resolveTurn({ state, actions, rolls }) {
                 }
             }
         }
+
+        countCleanSweepDefeats();
 
         logs.push({
             exchange: ex + 1, playerRoll: p, enemyRoll: e, target: target.id, crit: false,

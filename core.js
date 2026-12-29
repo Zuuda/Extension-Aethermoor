@@ -18,6 +18,7 @@ import {
     BLACKSMITH_RULES,
     TREASURE_TABLES,
     EQUIPMENT_FINISHES,
+    KEYSTONE_TRINKETS,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES
 } from './data.js';
@@ -3882,6 +3883,9 @@ export function resolveLootSeed(test, state = null) {
         item.tradeStat = 10;
     }
 
+    return item;
+}
+
 /*
  * ================================================================
  * UNIFIED TREASURE GENERATION
@@ -4363,8 +4367,10 @@ export function rollTreasureFromState(
     }
 
     return receipt;
+    return receipt;
 }
 
+export function combatFoeLabel(foe, index) {
     const roleNames = {
         brute: 'Brute',
         archer: 'Skirmisher',

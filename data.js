@@ -711,6 +711,110 @@ export const BLACKSMITH_RULES = {
 };
 
 /*
+ * UNIFIED TREASURE REWARD TABLES
+ *
+ * Category-first treasure selection. Each source rolls exactly one
+ * category; the treasure generator then constructs the matching
+ * reward. Crew-wearable equipment is deliberately absent from every
+ * table: adventuring supplies materials and merchandise, while the
+ * Blacksmith manufactures wearable equipment from Aether Matrices.
+ *
+ * Weights are whole percentages and must total 100. Silver and curio
+ * entries carry their value rolls as { dice, base }, multiplied by
+ * the originating region's economic tier.
+ *
+ * merchandiseRarity selects the historical rarity profiles used for
+ * off-class equipment and Skill Tomes:
+ * - 'wild':  one 1-6 rarity roll.
+ * - 'elite': one 1-10 roll; rare on 1-3, uncommon otherwise.
+ *
+ * matrixBonus describes how achievement percentage-point bonuses
+ * REDISTRIBUTE an existing table. Points move one at a time from the
+ * listed donors (in order, down to zero weight) to the listed
+ * recipients (round-robin). A bonus never adds treasure rolls or
+ * pushes a table beyond 100%. Skill Tomes and empty results are
+ * protected and can never serve as donors.
+ */
+export const TREASURE_TABLES = {
+    pack: {
+        id: 'pack',
+        label: 'Ordinary Pack',
+        entries: [
+            { category: 'nothing', weight: 90 },
+            { category: 'off_class', weight: 5 },
+            { category: 'matrix_uncommon', weight: 4 },
+            { category: 'skill_tome', weight: 1 }
+        ],
+        merchandiseRarity: 'wild'
+    },
+
+    elite: {
+        id: 'elite',
+        label: 'Elite',
+        entries: [
+            { category: 'matrix_uncommon', weight: 50 },
+            { category: 'matrix_rare', weight: 30 },
+            { category: 'off_class', weight: 15 },
+            { category: 'skill_tome', weight: 5 }
+        ],
+        merchandiseRarity: 'elite'
+    },
+
+    boss: {
+        id: 'boss',
+        label: 'Regional Boss',
+        entries: [
+            { category: 'matrix_epic', weight: 100 }
+        ]
+    },
+
+    instance_chest: {
+        id: 'instance_chest',
+        label: 'Instance Chest',
+        entries: [
+            { category: 'curio_rare', weight: 25, value: { dice: 6, base: 9 } },
+            { category: 'silver', weight: 20, silver: { dice: 6, base: 5 } },
+            { category: 'matrix_uncommon', weight: 25 },
+            { category: 'matrix_rare', weight: 10 },
+            { category: 'off_class', weight: 15 },
+            { category: 'skill_tome', weight: 5 }
+        ],
+        merchandiseRarity: 'wild',
+        matrixBonus: {
+            donors: ['silver', 'curio_rare'],
+            recipients: ['matrix_uncommon', 'matrix_rare']
+        }
+    },
+
+    boss_chest: {
+        id: 'boss_chest',
+        label: 'Boss Vault',
+        entries: [
+            { category: 'matrix_rare', weight: 100 }
+        ]
+    },
+
+    hidden_cache: {
+        id: 'hidden_cache',
+        label: 'Hidden Cache',
+        entries: [
+            { category: 'curio_common', weight: 40, value: { dice: 5, base: 3 } },
+            { category: 'curio_rare', weight: 20, value: { dice: 6, base: 9 } },
+            { category: 'consumable', weight: 20 },
+            { category: 'silver', weight: 10, silver: { dice: 4, base: 2 } },
+            { category: 'matrix_uncommon', weight: 7 },
+            { category: 'matrix_rare', weight: 2 },
+            { category: 'skill_tome', weight: 1 }
+        ],
+        merchandiseRarity: 'wild',
+        matrixBonus: {
+            donors: ['curio_common', 'consumable'],
+            recipients: ['matrix_uncommon', 'matrix_rare']
+        }
+    }
+};
+
+/*
  * BLACKSMITH EQUIPMENT FINISHES
  *
  * Finishes select existing gearAllocation() outcomes. They do not

@@ -13,7 +13,6 @@ import {
     REGION_GEOGRAPHY_PROFILES,
     KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
-    ACHIEVEMENT_REWARD_VERSION,
     QUEST_ARCHETYPES,
     QUEST_ARCHETYPES_BY_CHANNEL,
     QUEST_PROBLEM_LENSES,
@@ -27,7 +26,6 @@ import {
     worldChoice,
     createWorldSeed,
     zoneDisplayName,
-    zoneNumber,
     ZONE_DIFFICULTIES,
     regionalProgressionSnapshot,
     zoneBaseLevel,
@@ -35,7 +33,6 @@ import {
     zoneEconomicLevel,
     zoneEconomicTier,
     zoneContractSilverUnit,
-    zoneGearBase,
     zoneMobLevels,
     zoneEliteLevels,
     zoneBossLevel,
@@ -43,7 +40,6 @@ import {
     ZONES,
     TANSY_SLOTS,
     QTIK_SLOTS,
-    MODULAR_TANSY,
     assert,
     int,
     clone,
@@ -79,7 +75,6 @@ import {
     qtikMaxIcePatchCharges,
     SHADOW_TYPE_LABELS,
     shadowTierFromLevel,
-    shadowSummaryText,
     detectPostCombatShadowImprints,
     shadowMechanics,
     achievementBonuses,
@@ -91,7 +86,6 @@ import {
     tradeListingCapacity,
     concurrentRumorCapacity,
     landmarkProgress,
-    formatAchievementBonus,
     derived,
     live,
     roll,
@@ -100,18 +94,14 @@ import {
     applyXp,
     consumableDefinition,
     herbalistStock,
-    consumableDisplayName,
     normalizeConsumableInventory,
     cosmeticStockName,
     gearCosmeticStockKey,
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
     ZONE_LOOT_MATERIALS,
-    lootStatFromRarity,
     lootBonus,
-    rollLootFromState,
-    combatFoeLabel,
-    narrativeFoeLabel
+    combatFoeLabel
 } from './core.js';
 
 import {
@@ -129,7 +119,6 @@ import {
     instanceChestNarrationPacket,
     instanceNarrationPacket,
     travelNarrationPacket,
-    trailSignInvestigationNarrationPacket,
     discoveryNarrationPacket,
     msqOfferNarrationPacket,
     questOfferNarrationPacket,
@@ -447,6 +436,19 @@ import { createAethermoorUi } from './ui.js';
  *    - Asking for work must not spontaneously produce assignments.
  *      Preserve the distinction between independently chosen activity
  *      and unsolicited GM-generated adventure hooks.
+ *
+  * 12. SAVE COMPATIBILITY POLICY:
+ *    - Balancing and overhaul passes assume a fresh campaign. Saves
+ *      created before this overhaul are unsupported; no migration
+ *      shims are maintained for them.
+ *    - Retired accordingly: pre-overhaul wearable drops and their
+ *      payout paths, legacy trinket mapping, trail signs, regional /
+ *      achievement / equipment-identity migrations, and historical
+ *      repair blocks in ensureWorldRecords().
+ *    - Keep cheap structural defaults (||= guards) that protect
+ *      current saves against partial loads.
+ *    - Reintroducing a migration requires a deliberate version bump
+ *      and its own pass; do not grow ad-hoc legacy branches.
  *
  * PLAYTEST BACKLOG - NOT RELEASE BLOCKERS.
  * These are known follow-up items, not instructions to interrupt
@@ -977,83 +979,6 @@ function establishRegionalArrival(
     return destination;
 }
 
-/*
- * Historical campaigns used one regional base for combat,
- * equipment generation and regional economic calculations.
- *
- * Preserve that exact reference on all three axes. Reconstructing
- * equipment from the new difficulty offsets would invalidate
- * previously locked encounter rewards and change existing stock.
- *
- * Missing historical entry levels remain unknown. They cannot be
- * inferred reliably from a combat base alone because older builds
- * used different difficulty offsets and introductory rules.
- *
- * Migration never advances RNG, establishes a new visit, applies
- * first-arrival bonuses or changes regional flavor history.
- */
-function migrateRegionalProgression(record, zone) {
-    if (!record || record.visited !== true) {
-        return false;
-    }
-
-    if (
-        record.progressionVersion === REGION_PROGRESSION.version
-    ) {
-        return false;
-    }
-
-    assert(
-        record.progressionVersion == null,
-        `Unsupported regional progression version in Zone ${zone}`
-    );
-
-    const validLevel = value =>
-        Number.isInteger(value) && value >= 1;
-
-    const historicalBase = validLevel(record.baseLevel)
-        ? record.baseLevel
-        : Math.max(1, 5 * zone - 4);
-
-    const introductory =
-        zone === REGION_PROGRESSION.introductoryZone;
-
-    record.baseLevel = historicalBase;
-
-    record.entryLevel = validLevel(record.entryLevel)
-        ? record.entryLevel
-        : introductory
-            ? REGION_PROGRESSION.introductoryLevel
-            : null;
-
-    record.equipmentLevel = validLevel(record.equipmentLevel)
-        ? record.equipmentLevel
-        : historicalBase;
-
-    record.economicLevel = validLevel(record.economicLevel)
-        ? record.economicLevel
-        : historicalBase;
-
-    record.difficulty ||=
-        REGION_PROGRESSION.defaultDifficulty;
-
-    if (
-        !Array.isArray(record.levelRange) ||
-        record.levelRange.length !== 2 ||
-        !record.levelRange.every(validLevel)
-    ) {
-        record.levelRange = [
-            historicalBase,
-            historicalBase + 4
-        ];
-    }
-
-    record.progressionVersion = REGION_PROGRESSION.version;
-    record.legacyProgression = true;
-
-    return true;
-}
-
 function ensureWorldRecords(state) {
     let changed = false;
 
@@ -1089,39 +1014,10 @@ function ensureWorldRecords(state) {
 
     int(state.zone, 'world zone', 1);
 
-    // Migrate Zone 1 region label so town = Thornhaven, region = Thornhaven Valley.
-    if (world.zones[1]?.name === 'Thornhaven') {
-        world.zones[1].name = 'Thornhaven Valley';
-        changed = true;
-    }
-    if (world.zones[1] && !world.zones[1].flavor) {
-        world.zones[1].flavor = {
-            id: 'frontier',
-            label: WORLD_FLAVORS.frontier.label,
-            hook: WORLD_FLAVORS.frontier.hook,
-            rumor: WORLD_FLAVORS.frontier.rumor,
-            transitBridge: null,
-            customPitch: null,
-            splinterVariant: false,
-            previousRegionName: null
-        };
-        world.zones[1].visited = true;
-        changed = true;
-    }
-
     const lastZone = state.zone + 1;
 
     for (let number = 1; number <= lastZone; number++) {
         if (world.zones[number]) {
-            if (
-                migrateRegionalProgression(
-                    world.zones[number],
-                    number
-                )
-            ) {
-                changed = true;
-            }
-
             continue;
         }
 
@@ -1148,30 +1044,14 @@ function ensureWorldRecords(state) {
          *
          * Unvisited onward records receive no progression snapshot.
          */
-        let progression = {};
-
-        if (
+        const progression =
             visitedNow &&
             number === REGION_PROGRESSION.introductoryZone
-        ) {
-            progression = regionalProgressionSnapshot(
-                number,
-                REGION_PROGRESSION.introductoryLevel
-            );
-        } else if (visitedNow) {
-            const historicalBase = Math.max(1, 5 * number - 4);
-
-            progression = {
-                progressionVersion: REGION_PROGRESSION.version,
-                entryLevel: null,
-                baseLevel: historicalBase,
-                equipmentLevel: historicalBase,
-                economicLevel: historicalBase,
-                difficulty: REGION_PROGRESSION.defaultDifficulty,
-                levelRange: [historicalBase, historicalBase + 4],
-                legacyProgression: true
-            };
-        }
+                ? regionalProgressionSnapshot(
+                    number,
+                    REGION_PROGRESSION.introductoryLevel
+                )
+                : {};
 
         world.zones[number] = {
             id: `zone-${number}`,
@@ -1358,39 +1238,6 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
-    // Repair historical respawns that reached town without marking
-    // the regional settlement as discovered.
-    const currentMap = world.zones[state.zone]?.regionMap;
-    if (
-        currentMap?.entryNodeId &&
-        currentMap.settlementReached !== true &&
-        currentMap.nodes?.[currentMap.hubId] &&
-        state.currentLocationId === currentMap.hubId &&
-        state.currentPosition?.nodeId === currentMap.hubId &&
-        !state.currentJourney &&
-        !state.activeInstanceId
-    ) {
-        currentMap.settlementReached = true;
-        currentMap.nodes[currentMap.hubId].explored = true;
-        if (state.places?.[currentMap.hubId]) {
-            state.places[currentMap.hubId].visited = true;
-        }
-        changed = true;
-    }
-
-    /*
-     * The zone dungeon plan requires the regional map (its entrance and
-     * clue anchors are map nodes), so it is established only after the
-     * map exists and before the known instance consumes the plan.
-     */
-    if (ensureZoneDungeon(state, state.zone)) {
-        changed = true;
-    }
-
-    if (ensureKnownInstance(state)) {
-        changed = true;
-    }
-
     /*
      * Earlier builds could bind a Boss while its quest was merely
      * offered. Remove stale ownership without regenerating rooms,
@@ -1440,14 +1287,21 @@ function ensureWorldRecords(state) {
      * older trinkets while preserving their original raw power.
      */
     if (ensureEquipmentInventory(state)) {
+
+    /*
+     * The zone dungeon plan requires the regional map (its entrance and
+     * clue anchors are map nodes), so it is established only after the
+     * map exists and before the known instance consumes the plan.
+     */
+    if (ensureZoneDungeon(state, state.zone)) {
         changed = true;
     }
 
-    /*
-     * Achievement catalog migration runs last: it scales saved current
-     * HP against the maximums produced by every normalization above.
-     */
-    if (migrateAchievementRewardCatalog(state)) {
+    if (ensureKnownInstance(state)) {
+        changed = true;
+    }
+
+    if (ensureEquipmentInventory(state)) {
         changed = true;
     }
 
@@ -1457,14 +1311,12 @@ function ensureWorldRecords(state) {
 /*
  * Shared ownership boundary for permanent equipment and materials.
  *
- * This is intentionally independent of treasure generation.
- * The same normalization covers historical saves, current random
- * equipment rewards and future Blacksmith commissions.
- *
- * Historical equipment retains its exact mechanical allocation.
- * Identity migration does not change combat statistics, current HP,
- * silver, Matrix power, achievement eligibility or campaign RNG.
+ * Consolidates equivalent Matrix stacks and validates that every
+ * owned item carries a well-formed, unique permanent identity.
+ * Neither pass changes combat statistics, current HP, silver,
+ * Matrix power, achievement eligibility or campaign RNG.
  */
+
 function ensureEquipmentInventory(state) {
     assert(
         state &&
@@ -1484,214 +1336,6 @@ function ensureEquipmentInventory(state) {
     );
 
     return materialsChanged || identitiesChanged;
-}
-
-const LEGACY_TRINKET_MAP = {
-    ember_burst: 'magpie_fang',
-    sundering_charm: 'magpie_fang',
-    keen_edge: 'magpie_fang',
-    siphon_fang: 'umbral_ward',
-    bastion_seal: 'thorns_ward',
-    rime_pulse: 'permafrost_seal'
-};
-
-function migrateLegacyTrinkets(state) {
-    let changed = false;
-    const allDefs = new Map(
-        [...KEYSTONE_TRINKETS.tansy, ...KEYSTONE_TRINKETS.qtik]
-            .map(def => [def.id, def])
-    );
-
-    const migrateItem = item => {
-        const oldId = item?.trinket?.id;
-        if (!oldId) return;
-        const nextId = LEGACY_TRINKET_MAP[oldId] || oldId;
-        const def = allDefs.get(nextId);
-        if (!def) return;
-
-        if (
-            oldId !== nextId ||
-            item.trinket.name !== def.name ||
-            item.trinket.summary !== def.summary ||
-            item.bound !== true ||
-            item.tradeStreamEligible !== false
-        ) {
-            const oldName = item.trinket.name;
-            if (typeof item.name === 'string' && oldName && item.name.endsWith(oldName)) {
-                item.name = `${item.name.slice(0, -oldName.length)}${def.name}`;
-            } else if (oldId !== nextId) {
-                item.name = def.name;
-            }
-            item.trinket = {
-                id: def.id,
-                name: def.name,
-                summary: def.summary
-            };
-            item.bound = true;
-            item.tradeStreamEligible = false;
-            changed = true;
-        }
-    };
-
-    const wornTansy = state.crew?.gear?.tansy?.neck;
-    const wornQtik = state.crew?.gear?.qtik?.amulet;
-
-    const needsHybrid = item => Boolean(
-        item?.trinket?.id &&
-        item.keystoneAllocationVersion !== 1
-    );
-
-    const wornNeedsMigration =
-        needsHybrid(wornTansy) || needsHybrid(wornQtik);
-
-    const beforeStats = wornNeedsMigration
-        ? derived(state.crew)
-        : null;
-
-    function migrateKeystone(item, equippedOwner = null) {
-        migrateItem(item);
-        if (!needsHybrid(item)) return;
-
-        const owner = equippedOwner || item.owner ||
-            ['tansy', 'qtik'].find(key =>
-                KEYSTONE_TRINKETS[key].some(def => def.id === item.trinket.id)
-            );
-
-        if (!['tansy', 'qtik'].includes(owner)) return;
-        if (!KEYSTONE_TRINKETS[owner].some(def => def.id === item.trinket.id)) return;
-
-        const slot = owner === 'tansy' ? 'neck' : 'amulet';
-        const stat = Number(item.stat ?? item.rawStat);
-        if (!Number.isInteger(stat) || stat < 1) return;
-
-        const bonus = lootBonus(owner, slot, null, stat);
-
-        item.owner = owner;
-        item.slot = slot;
-        item.rawStat = stat;
-        item.variant = null;
-        item.allocation = clone(bonus.allocation);
-        item.bonus = bonus;
-        item.keystoneAllocationVersion = 1;
-        changed = true;
-    }
-
-    migrateKeystone(wornTansy, 'tansy');
-    migrateKeystone(wornQtik, 'qtik');
-
-    for (const item of state.inventory?.bagReserves || []) {
-        migrateKeystone(item);
-    }
-    for (const item of state.inventory?.activeTradeListings || []) {
-        migrateKeystone(item);
-    }
-
-    if (beforeStats) {
-        const crew = state.crew;
-        const afterStats = derived(crew);
-
-        crew.qtik.hp = scaleHpForMaxChange(
-            crew.qtik.hp,
-            beforeStats.qtikMaxHp,
-            afterStats.qtikMaxHp
-        );
-        crew.tansy.hp = scaleHpForMaxChange(
-            crew.tansy.hp,
-            beforeStats.tansyMaxHp,
-            afterStats.tansyMaxHp
-        );
-
-        crew.qtik.maxHp = afterStats.qtikMaxHp;
-        crew.qtik.def = afterStats.def;
-        crew.qtik.regen = afterStats.regen;
-        crew.tansy.maxHp = afterStats.tansyMaxHp;
-    }
-
-    if (Array.isArray(state.stats?.equippedTrinketIds)) {
-        const mapped = [];
-        for (const id of state.stats.equippedTrinketIds) {
-            const nextId = LEGACY_TRINKET_MAP[id] || id;
-            if (allDefs.has(nextId) && !mapped.includes(nextId)) {
-                mapped.push(nextId);
-            }
-        }
-        if (JSON.stringify(mapped) !== JSON.stringify(state.stats.equippedTrinketIds)) {
-            state.stats.equippedTrinketIds = mapped;
-            changed = true;
-        }
-    }
-
-    return changed;
-}
-
-/*
- * ACHIEVEMENT REWARD CATALOG MIGRATION
- *
- * Achievement bonuses are catalog data recalculated from earned IDs on
- * every read; only the crew's CURRENT health can drift out of bounds
- * when a catalog revision changes derived maximums. Scale saved current
- * HP proportionally once, using the saved maximum-HP readouts as the
- * pre-revision reference, then stamp the catalog version.
- *
- * This migration never pays one-time rewards for previously earned
- * achievements. Starter supplies and silver pay only on genuinely new
- * unlocks after the revision.
- */
-function migrateAchievementRewardCatalog(state) {
-    const crew = state?.crew;
-
-    if (!crew || typeof crew !== 'object') {
-        return false;
-    }
-
-    if (crew.achievementRewardVersion === ACHIEVEMENT_REWARD_VERSION) {
-        return false;
-    }
-
-    assert(
-        crew.achievementRewardVersion == null,
-        'Unsupported achievement reward catalog version'
-    );
-
-    const afterStats = derived(crew);
-
-    /*
-     * The saved maxHp readouts track the previously derived maximums
-     * across every transaction that synchronizes them. When a readout
-     * is missing or implausible, fall back to clamping instead of
-     * inventing a historical maximum.
-     */
-    for (const owner of ['qtik', 'tansy']) {
-        const character = crew[owner];
-
-        if (!character || typeof character !== 'object') continue;
-
-        const currentHp = int(character.hp, `${owner}.hp`);
-        const newMax = owner === 'qtik'
-            ? afterStats.qtikMaxHp
-            : afterStats.tansyMaxHp;
-        const savedMax = Number(character.maxHp);
-        const hasReference =
-            Number.isInteger(savedMax) && savedMax > 0;
-
-        if (hasReference && savedMax !== newMax) {
-            character.hp = scaleHpForMaxChange(
-                currentHp,
-                savedMax,
-                newMax
-            );
-        } else if (currentHp > newMax) {
-            character.hp = newMax;
-        }
-    }
-
-    crew.qtik.maxHp = afterStats.qtikMaxHp;
-    crew.qtik.def = afterStats.def;
-    crew.qtik.regen = afterStats.regen;
-    crew.tansy.maxHp = afterStats.tansyMaxHp;
-    crew.achievementRewardVersion = ACHIEVEMENT_REWARD_VERSION;
-
-    return true;
 }
 
 const REGION_DIRECTION_VECTORS = {
@@ -3881,7 +3525,6 @@ function createHiddenInstance(state, zone, stepId, { anchorNodeId = null } = {})
                 !reservedQuestIds.has(node.id) &&
                 !reservedRumorIds.has(node.id) &&
                 !node.outdoorElite &&
-                node.id !== state.trailSign?.locationId &&
                 (
                     quietSeeds.has(node.seededEvent) ||
                     (node.explored && node.seededConsumed && !node.featureNote)
@@ -4146,43 +3789,17 @@ function validate(state) {
         assert(encounter.foes.every(foe => declaredRoles.includes(foe.role)), 'Declared encounter contains an unsupported role');
         assert(encounter.rewards?.kind === 'declared', 'Declared encounter reward metadata is required');
 
-        /*
-         * Encounters spawned before the treasure conversion retain
-         * their locked wearable rewards and still pay them on victory.
-         */
-        if (Array.isArray(encounter.rewards.guaranteedGear)) {
-            const expectedGear = encounter.foes.filter(foe => foe.role === 'elite' || foe.role === 'boss');
-            assert(encounter.rewards.guaranteedGear.length === expectedGear.length, 'Declared guaranteedGear does not match elite/boss roster');
+        const treasureSource = encounter.rewards.treasureSource ?? null;
+        const expectedSource = encounter.foes.some(foe => foe.role === 'boss')
+            ? 'boss'
+            : encounter.foes.some(foe => foe.role === 'elite')
+                ? 'elite'
+                : null;
 
-            for (const foe of expectedGear) {
-                const gear = encounter.rewards.guaranteedGear.find(entry => entry.foeId === foe.id);
-                assert(gear, `Missing guaranteed gear for ${foe.id}`);
-                const expectedRawStat = lootStatFromRarity(
-                    encounter.zone,
-                    foe.role === 'elite' ? 'uncommon' : 'epic',
-                    zoneEquipmentLevel(state, encounter.zone)
-                );
-
-                assert(
-                    gear.rawStat === expectedRawStat,
-                    `${foe.id} guaranteed gear stat is invalid`
-                );
-
-                assert(gear.pawnSilver === 2 * gear.rawStat, `${foe.id} guaranteed gear pawn value is invalid`);
-            }
-        } else {
-            const treasureSource = encounter.rewards.treasureSource ?? null;
-            const expectedSource = encounter.foes.some(foe => foe.role === 'boss')
-                ? 'boss'
-                : encounter.foes.some(foe => foe.role === 'elite')
-                    ? 'elite'
-                    : null;
-
-            assert(
-                treasureSource === expectedSource,
-                'Declared treasure source does not match its roster'
-            );
-        }
+        assert(
+            treasureSource === expectedSource,
+            'Declared treasure source does not match its roster'
+        );
     }
 
     if (encounter.type === 'normal_pack') {
@@ -4204,36 +3821,10 @@ function validate(state) {
         assert(encounter.foes[0].role === encounter.type, `${encounter.type} encounter needs a ${encounter.type} foe`);
         assert(encounter.rewards?.kind === encounter.type, `${encounter.type} reward metadata is required`);
         int(encounter.rewards.baseKillXp, `${encounter.type} baseKillXp`);
-
-        const gear = encounter.rewards.guaranteedGear;
-
-        if (gear) {
-            // Legacy locked wearable reward from a pre-conversion spawn.
-            assert(
-                Number.isInteger(gear.rawStat) &&
-                Number.isInteger(gear.pawnSilver),
-                `${encounter.type} guaranteed gear metadata is required`
-            );
-            const expectedRawStat = lootStatFromRarity(
-                encounter.zone,
-                encounter.type === 'elite' ? 'uncommon' : 'epic',
-                zoneEquipmentLevel(state, encounter.zone)
-            );
-
-            assert(
-                gear.rawStat === expectedRawStat,
-                `${encounter.type} guaranteed gear stat does not match zone`
-            );
-            assert(
-                gear.pawnSilver === 2 * gear.rawStat,
-                `${encounter.type} guaranteed gear pawn value does not match raw stat`
-            );
-        } else {
-            assert(
-                encounter.rewards.treasureSource === encounter.type,
-                `${encounter.type} treasure source does not match its type`
-            );
-        }
+        assert(
+            encounter.rewards.treasureSource === encounter.type,
+            `${encounter.type} treasure source does not match its type`
+        );
     }
 
     return d;
@@ -4727,7 +4318,6 @@ function evaluateAethermoorAchievements(
         boss_10: stats.bosses >= 10,
         sovereign_down: stats.bosses >= 1,
         boss_3: stats.bosses >= 3,
-        boss_5: stats.bosses >= 5,
         untouchable: Boolean(stats.untouchable),
         punching_up: stats.maxPunchUp >= 5,
         severe_disparity: stats.maxPunchUp >= 10,
@@ -5141,40 +4731,6 @@ function finalizeEncounterRewards(state, slainIds) {
 
         if (
             encounter.type === 'declared' &&
-            Array.isArray(rewards.guaranteedGear)
-        ) {
-            // Legacy pre-conversion spawn: pay each locked wearable
-            // reward exactly once. Independent Keystone rolls are retired.
-            for (const foe of encounter.foes) {
-                if (foe.role !== 'elite' && foe.role !== 'boss') continue;
-                const guaranteedGear = rewards.guaranteedGear.find(
-                    entry => entry.foeId === foe.id
-                );
-                assert(
-                    guaranteedGear,
-                    `Missing guaranteed gear for ${foe.id}`
-                );
-
-                const generated = rollLootFromState(state, foe.role);
-                assert(
-                    foe.role === 'elite'
-                        ? generated.item.rawStat >= guaranteedGear.rawStat
-                        : generated.item.rawStat === guaranteedGear.rawStat,
-                    `${foe.id} generated gear stat does not match locked reward`
-                );
-
-                const item = {
-                    ...generated.item,
-                    acquiredFrom: foe.role,
-                    acquiredAtEncounter: encounter.id,
-                    acquiredFromFoe: foe.id,
-                    bound: false
-                };
-                state.inventory.bagReserves.push(item);
-                loot.push(item);
-            }
-        } else if (
-            encounter.type === 'declared' &&
             rewards.treasureSource
         ) {
             treasure = rollTreasureFromState(
@@ -5200,48 +4756,21 @@ function finalizeEncounterRewards(state, slainIds) {
         xp = xpForKill(crew.level, foe);
         silver = silverForKill(foe);
 
-        const guaranteedGear = rewards.guaranteedGear;
+        assert(
+            rewards.treasureSource === encounter.type,
+            'Elite/Boss treasure source does not match its type'
+        );
 
-        if (guaranteedGear) {
-            // Legacy pre-conversion spawn with a locked wearable reward.
-            assert(
-                Number.isInteger(guaranteedGear.rawStat) &&
-                Number.isInteger(guaranteedGear.pawnSilver),
-                'Elite/Boss guaranteed gear is missing'
-            );
+        treasure = rollTreasureFromState(
+            state,
+            encounter.type,
+            {
+                zone: encounter.zone,
+                sourceId: treasureSourceId
+            }
+        );
+        loot.push(...treasureLootEntries(treasure));
 
-            const generated = rollLootFromState(state, encounter.type);
-            const item = {
-                ...generated.item,
-                acquiredFrom: encounter.type,
-                acquiredAtEncounter: encounter.id,
-                bound: false
-            };
-            assert(
-                encounter.type === 'elite'
-                    ? item.rawStat >= guaranteedGear.rawStat
-                    : item.rawStat === guaranteedGear.rawStat,
-                'Generated Elite/Boss gear stat does not match locked reward'
-            );
-
-            state.inventory.bagReserves.push(item);
-            loot.push(item);
-        } else {
-            assert(
-                rewards.treasureSource === encounter.type,
-                'Elite/Boss treasure source does not match its type'
-            );
-
-            treasure = rollTreasureFromState(
-                state,
-                encounter.type,
-                {
-                    zone: encounter.zone,
-                    sourceId: treasureSourceId
-                }
-            );
-            loot.push(...treasureLootEntries(treasure));
-        }
     } else {
         throw new Error(
             `Unsupported encounter reward type: ${encounter.type}`
@@ -5592,31 +5121,11 @@ function materializeBossReinforcements(state) {
         return [];
     }
 
-    /*
-     * A standalone boss encounter becomes a declared roster once
-     * reinforcements arrive. Preserve its already-locked reward:
-     * legacy wearable gear or the new Boss treasure source.
-     */
+    // A standalone Boss becomes a declared roster once reinforcements
+    // arrive. Its locked treasure source is unchanged.
     if (encounter.type === 'boss') {
-        const oldGear =
-            encounter.rewards.guaranteedGear;
-
         encounter.type = 'declared';
-
-        if (oldGear) {
-            encounter.rewards = {
-                kind: 'declared',
-                resolved: false,
-                guaranteedGear: [{
-                    foeId: encounter.foes[0].id,
-                    source: 'boss',
-                    rawStat: oldGear.rawStat,
-                    pawnSilver: oldGear.pawnSilver
-                }]
-            };
-        } else {
-            encounter.rewards.kind = 'declared';
-        }
+        encounter.rewards.kind = 'declared';
     }
 
     const added = [];
@@ -6269,7 +5778,6 @@ function finishEncounterRespawns(state, totalDefeat = false) {
         
         state.currentJourney = null;
         state.activeInstanceId = null;
-        state.trailSign = null;
 
         for (const instance of Object.values(
             state.instances || {}
@@ -7936,30 +7444,6 @@ function createFoe({ id, level, role }) {
     };
 }
 
-const NORMAL_BRACKETS = new Proxy({}, {
-    get(_target, key) {
-        const zone = zoneNumber(key);
-        if (zone === null) return undefined;
-
-        const [low, mid, high] = ZONES[zone].levels;
-
-        function bracket(level) {
-            return {
-                level,
-                // Reference base XP only. Paid XP uses xpForKill().
-                xpSwarm: 12 * level,
-                xpMixed: 8 * level
-            };
-        }
-
-        return {
-            low: bracket(low),
-            mid: bracket(mid),
-            high: bracket(high)
-        };
-    }
-});
-
 /*
  * Pack tactics are encounter-level modifiers, separate from composition.
  *
@@ -8093,9 +7577,7 @@ function spawnNormalPack({
     assert(bracketIndex !== undefined, `Invalid bracket for zone ${zone}: ${bracket}`);
     assert(Number.isInteger(composition) && PACK_COMPOSITIONS[composition], 'Pack composition must identify a supported roster (1–18)');
 
-    const resolvedBase = Number.isInteger(baseLevel) && baseLevel >= 1
-        ? baseLevel
-        : Math.max(1, 5 * zone - 4);
+    const resolvedBase = int(baseLevel, 'pack regional base level', 1);
     const mobLevel = zoneMobLevels(zone, resolvedBase)[bracketIndex];
     const roles = PACK_COMPOSITIONS[composition];
     const foes = roles.map((role, index) => createFoe({
@@ -8146,25 +7628,6 @@ function spawnNormalPack({
         rewards: lockedRewards
     };
 }
-
-const ELITE_LEVELS = new Proxy({}, {
-    get(_target, key) {
-        const zone = zoneNumber(key);
-        if (zone === null) return undefined;
-
-        return {
-            mid: Math.max(4, 5 * zone - 2),
-            high: 5 * zone
-        };
-    }
-});
-
-const BOSS_LEVELS = new Proxy({}, {
-    get(_target, key) {
-        const zone = zoneNumber(key);
-        return zone === null ? undefined : 5 * zone;
-    }
-});
 
 const PASSIVES = {
     1: 'armor_sunder',
@@ -9584,7 +9047,6 @@ function resolveInstanceAction(test) {
         'Reach the instance entrance and resolve travel or combat first'
     );
 
-    state.trailSign = null;
     let room = null;
     let encounter = null;
     let exitedFromRoomId = null;
@@ -10544,7 +10006,6 @@ function resolveTravelStep(test) {
 
         state.zone = toZone;
         state.currentJourney = null;
-        state.trailSign = null;
         delete state.curioBriefedForVisit;
         if (state.gmQuestProposals) state.gmQuestProposals.pending = null;
 
@@ -10661,7 +10122,6 @@ function resolveTravelStep(test) {
         }
 
         state.currentJourney = null;
-        state.trailSign = null;
         delete state.curioBriefedForVisit;
 
         targetNode.explored = true;
@@ -10774,22 +10234,11 @@ function resolveTravelStep(test) {
                     travelRoll <= 22 ? 'quiet_travel' :
                     travelRoll <= 49 ? 'passing_vignette' :
                     travelRoll <= 57 ? 'hidden_cache' :
-                    travelRoll <= 67 ? 'environmental_sign' :
+                    travelRoll <= 67 ? incidentalDiscoveryFromRoll(travelRoll - 57) :
                     travelRoll <= 76 ? 'point_of_interest' :
                     travelRoll <= 84 ? 'wild_encounter' :
                     travelRoll <= 97 ? 'social_opportunity' :
                     'hidden_instance';
-            }
-
-            // Historical maps may still contain unvisited sign seeds.
-            // Resolve them directly into ordinary arrival content.
-            if (event === 'environmental_sign') {
-                event = incidentalDiscoveryFromRoll(
-                    1 + worldSelectionHash(
-                        `${state.world.seed}:legacy-discovery:${targetNode.id}`
-                    ) % 10
-                );
-                targetNode.seededEvent = event;
             }
 
             outcome.travelRoll = travelRoll;
@@ -11109,8 +10558,6 @@ function resolveTravelStep(test) {
 
     let journey = state.currentJourney;
     if (journey?.status === 'paused') journey.status = 'traveling';
-
-    state.trailSign = null;
     delete state.curioBriefedForVisit;
 
     // Last route segment: destination content supplies the arrival scene without a random travel roll.
@@ -11248,211 +10695,6 @@ function resolveTravelStep(test) {
     return { ok: true, created: true, ...outcome, state };
 }
 
-/*
- * Transient roadside follow-through for environmental_sign rolls.
- * Consumes no journey segment; moving on without investigating clears
- * state.trailSign automatically.
- */
-function resolveTrailSignInvestigation(test) {
-    assert(test.state && typeof test.state === 'object', 'Sign investigation requires saved state');
-    assert(typeof test.stepId === 'string' && test.stepId.length > 0, 'Sign investigation requires a stable stepId');
-
-    let state = clone(test.state);
-    state.trailSignSteps ||= {};
-
-    const existing = state.trailSignSteps[test.stepId];
-    if (existing) {
-        return { ok: true, created: false, ...clone(existing), state };
-    }
-
-    assert(!state.activeInstanceId, 'Leave the instance before investigating a trail sign');
-    assert(
-        !['active', 'spotted'].includes(state.encounter?.status),
-        'Resolve or avoid the current encounter first'
-    );
-
-    const signRecord = state.trailSign;
-    assert(signRecord && typeof signRecord === 'object', 'There is no active trail sign to investigate here');
-    if (test.signId) {
-        assert(signRecord.id === test.signId, 'That trail sign is no longer nearby');
-    }
-
-    state.trailSign = null;
-
-    const signRoll = roll(state, 10);
-    const event =
-        signRoll <= 3 ? 'cold_trail' :
-        signRoll <= 6 ? 'wild_encounter' :
-        signRoll <= 8 ? 'hidden_cache' :
-        signRoll === 9 ? 'social_opportunity' :
-        'point_of_interest';
-
-    const outcome = {
-        stepId: test.stepId,
-        signId: signRecord.id,
-        sign: signRecord.sign,
-        zone: state.zone,
-        signRoll,
-        event,
-        encounterId: null,
-        encounter: null,
-        cache: null,
-        discovery: null,
-        social: null,
-        rumor: null
-    };
-
-    if (event === 'wild_encounter') {
-        const spawned = spawnEncounter({
-            state,
-            zone: state.zone,
-            encounterType: 'wild',
-            siteAffinity: 'ordinary',
-            encounterId: `sign-${test.stepId}`
-        });
-        state.rngState = spawned.state.rngState;
-        state.encounter = spawned.encounter;
-        outcome.encounterId = state.encounter.id;
-        outcome.encounter = clone(state.encounter);
-        if (state.currentJourney) {
-            state.currentJourney.status = 'paused';
-        }
-    } else if (event === 'hidden_cache') {
-        outcome.cache = rollChestLoot(state, state.zone, test.stepId, 'trail_sign');
-    } else if (event === 'social_opportunity') {
-        const socialId = `traveler-${test.stepId}`;
-        const social = resolveSocialSeed({ state, socialId });
-        state = social.state;
-        outcome.social = clone(social.seed);
-
-        const picked = roll(state, 2) === 1 ? pickZoneRumor(state, 'overland') : null;
-        if (picked) {
-            const { template, delivery } = picked;
-            const leadId = `rumor-${test.stepId}`;
-            const { placeId, placeLabel } = createRumorLeadTarget(state, template, test.stepId);
-
-            state.leads[leadId] = {
-                id: leadId,
-                kind: 'rumor',
-                templateId: template.id,
-                delivery,
-                claim: template.claim,
-                sourceId: socialId,
-                targetType: 'place',
-                targetId: placeId,
-                status: 'known'
-            };
-
-            ensureWorldRecords(state);
-            recordCrewKnowledge(state, {
-                id: `knowledge-testimony-${leadId}`,
-                kind: 'testimony',
-                knowledgeType: 'testimony',
-                certainty: 'unverified_claim',
-                summary: template.claim,
-                source: { id: socialId, type: 'traveler' },
-                learnedAtLocationId: state.currentLocationId,
-                learnedAtZone: state.zone
-            });
-            outcome.rumor = {
-                id: leadId,
-                claim: template.claim,
-                targetId: placeId,
-                targetLabel: placeLabel,
-                delivery
-            };
-        }
-    
-    } else if (event === 'point_of_interest') {
-        const percent = roll(state, 4) + 1;
-        const baseXp = Math.max(
-            1,
-            Math.round(nextXp(state.crew.level) * percent / 100)
-        );
-        const xpQuote = achievementXpQuote(
-            state.crew,
-            baseXp,
-            'landmark'
-        );
-        const levelUps = applyXp(state.crew, xpQuote.totalXp);
-        outcome.discovery = {
-            xp: xpQuote.totalXp,
-            baseXp: xpQuote.baseXp,
-            bonusPct: xpQuote.bonusPct,
-            percent,
-            levelUps
-        };
-    }
-
-    const activeMsq = state.world?.zones?.[state.zone]?.msq;
-    if (activeMsq?.status === 'active' && Number(activeMsq.pendingBeatDelay || 0) > 0) {
-        activeMsq.pendingBeatDelay -= 1;
-    }
-
-    state.trailSignSteps[test.stepId] = clone(outcome);
-    return { ok: true, created: true, ...outcome, state };
-}
-
-const QUEST_REWARD_TABLES = new Proxy({}, {
-    get(_target, key) {
-        const zone = zoneNumber(key);
-        if (zone === null) return undefined;
-
-        const silverUnit = 10 * zone - 4;
-
-        function reward(
-            rank,
-            silverMultiplier,
-            repSteps,
-            rarity,
-            stat
-        ) {
-            return {
-                rank,
-                silver: silverUnit * silverMultiplier,
-                repSteps,
-                salvageRarity: rarity,
-                salvageStat: stat
-            };
-        }
-
-        return {
-            F: reward('F', 1, 1, 'common', lootStatFromRarity(zone, 'common')),
-            E: reward('E', 1.5, 1, 'common', lootStatFromRarity(zone, 'common')),
-            D: reward('D', 3, 2, 'uncommon', lootStatFromRarity(zone, 'uncommon')),
-            C: reward('C', 5, 2, 'uncommon', lootStatFromRarity(zone, 'uncommon')),
-            B: reward('B', 9, 2, 'rare', lootStatFromRarity(zone, 'rare'))
-        };
-    }
-});
-
-const QUEST_PROGRESSION = {
-    F: { minGates: 1, maxGates: 2, packMultiplier: 1.5 },
-    E: { minGates: 2, maxGates: 3, packMultiplier: 2 },
-    D: { minGates: 2, maxGates: 3, packMultiplier: 3 },
-    C: { minGates: 3, maxGates: 4, packMultiplier: 4.5 },
-    B: { minGates: 4, maxGates: 5, packMultiplier: 6 }
-};
-
-const EXTRA_QUEST_GATE_PACK_MULTIPLIER = 0.5;
-
-function canonicalMixedPackXp(zone, crewLevel) {
-    const zoneData = ZONES[zone];
-    assert(zoneData, `Unknown quest XP zone: ${zone}`);
-
-    const referenceLevel = zoneData.levels[1];
-    const bruteXp = xpForKill(crewLevel, {
-        level: referenceLevel,
-        role: 'brute'
-    });
-    const specialistXp = xpForKill(crewLevel, {
-        level: referenceLevel,
-        role: 'archer'
-    });
-
-    return bruteXp + 2 * specialistXp;
-}
-
 const QUEST_OFFER_RANKS_BY_REPUTATION = {
     Unknown: ['F', 'E'],
     'Slightly Known': ['F', 'E', 'D'],
@@ -11542,48 +10784,6 @@ function makeQuestSalvage(state, zone) {
     return {
         kind: 'matrix',
         matrix: createAetherMatrix(state, 'uncommon', zone)
-    };
-}
-
-/*
- * Rank-linked threat rule: F/E quests use a normal pack; D/C roll between
- * a normal pack and an Elite; B quests use an Elite.
- *
- * Gate count controls quest length, not difficulty. This combat rule is
- * explicit and engine-owned; do not infer that non-combat objectives are
- * mechanically harder merely because their rank, reward, or gate count is
- * higher. Family-specific non-combat challenge remains unresolved.
- */
-function rollQuestTerminalThreat(state, rank, zone) {
-    assert(
-        ZONES[zone],
-        `Unknown quest threat zone: ${zone}`
-    );
-
-    let terminalThreatRoll = null;
-    let kind;
-
-    if (rank === 'F' || rank === 'E') {
-        kind = 'normal_pack';
-    } else if (rank === 'D' || rank === 'C') {
-        terminalThreatRoll = roll(state, 2);
-
-        kind =
-            terminalThreatRoll === 1
-                ? 'normal_pack'
-                : 'elite';
-    } else if (rank === 'B') {
-        kind = 'elite';
-    } else {
-        throw new Error(
-            `Unsupported quest terminal-threat rank: ${rank}`
-        );
-    }
-
-    return {
-        kind,
-        zone,
-        roll: terminalThreatRoll
     };
 }
 
@@ -14034,35 +13234,27 @@ function resolveQuestAction(test) {
     result.rewards.repSteps = payout.repSteps;
 
     if (salvage && typeof salvage === 'object') {
-        if (salvage.kind === 'matrix' && salvage.matrix) {
-            const granted = addAetherMatrix(
-                state.inventory,
-                salvage.matrix
-            );
+        assert(
+            salvage.kind === 'matrix' && salvage.matrix,
+            'Quest salvage must be a locked Aether Matrix'
+        );
 
-            const rarityInfo = LOOT_RARITY_INFO[granted.rarity];
+        const granted = addAetherMatrix(
+            state.inventory,
+            salvage.matrix
+        );
 
-            result.rewards.loot.push({
-                kind: 'matrix',
-                name: matrixDisplayName(granted, true),
-                rarity: rarityInfo.label,
-                rarityColor: rarityInfo.color,
-                matrix: granted,
-                acquiredFrom: 'quest',
-                acquiredAtQuest: quest.id
-            });
-        } else {
-            // Legacy wearable salvage from a pre-conversion offer.
-            const acquiredSalvage = {
-                ...salvage,
-                acquiredFrom: 'quest',
-                acquiredAtQuest: quest.id,
-                bound: true,
-                tradeStreamEligible: false
-            };
-            state.inventory.bagReserves.push(acquiredSalvage);
-            result.rewards.loot.push(acquiredSalvage);
-        }
+        const rarityInfo = LOOT_RARITY_INFO[granted.rarity];
+
+        result.rewards.loot.push({
+            kind: 'matrix',
+            name: matrixDisplayName(granted, true),
+            rarity: rarityInfo.label,
+            rarityColor: rarityInfo.color,
+            matrix: granted,
+            acquiredFrom: 'quest',
+            acquiredAtQuest: quest.id
+        });
     }
 
     const town = test.town || quest.town;
@@ -14294,13 +13486,7 @@ function equipReserveItemInPlace(
             classRestricted: false,
             tradeStreamEligible: false,
             sellValue: oldItem.sellValue ?? 2 * oldItem.stat,
-            allocation: oldItem.allocation
-                ? clone(oldItem.allocation)
-                : gearBonus(
-                    item.owner,
-                    targetSlot,
-                    oldItem
-                ),
+            allocation: clone(oldItem.allocation),
             bonus: (() => {
                 const a = gearBonus(item.owner, targetSlot, oldItem);
                 return {
@@ -19355,9 +18541,8 @@ function resolveSyncLocation(test) {
 
     assert(!alreadyHere, 'The crew is already at that location');
 
-    state.currentJourney = null;
-    state.trailSign = null;
-    delete state.curioBriefedForVisit;
+        state.currentJourney = null;
+        delete state.curioBriefedForVisit;
 
     const outcome = {
         ok: true,
@@ -19582,9 +18767,6 @@ function resolveBatch(args) {
                     break;
                 case 'sync_location':
                     result = resolveSyncLocation(test);
-                    break;
-                case 'investigate_sign':
-                    result = resolveTrailSignInvestigation(test);
                     break;
                 case 'instance':
                     result = test.action === 'theme'
@@ -20137,7 +19319,6 @@ function createInitialCampaignState() {
             level: 1,
             xp: 0,
             purse: 0,
-            achievementRewardVersion: ACHIEVEMENT_REWARD_VERSION,
             qtik: {
                 hp: 150,
                 maxHp: 150,
@@ -20663,7 +19844,6 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
             caseResult.created === false &&
             (
                 oneCase.kind === 'travel' ||
-                oneCase.kind === 'investigate_sign' ||
                 oneCase.kind === 'instance' ||
                 oneCase.kind === 'encounter_request' ||
                 oneCase.kind === 'supplies' ||
@@ -21128,7 +20308,6 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
         const isMoveDiscovery =
             Boolean(caseResult.journey) ||
             (batch && oneCase?.kind === 'travel' && caseResult.created) ||
-            (batch && oneCase?.kind === 'investigate_sign' && caseResult.created) ||
             (batch && oneCase?.kind === 'instance' && ['enter', 'move', 'exit'].includes(oneCase.action) && caseResult.created);
 
         const discoveryStepTitle =
@@ -21148,8 +20327,6 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                                 ? `MOVE TO ${String(caseResult.destinationLabel).toUpperCase()}`
                                 : batch && oneCase?.kind === 'travel'
                                     ? 'OVERLAND TRAVEL'
-                                    : batch && oneCase?.kind === 'investigate_sign'
-                                        ? 'INVESTIGATE TRAIL SIGN'
                                         : batch && oneCase?.kind === 'shadows' && oneCase.action === 'bind_imprints'
                                             ? 'SHADOW IMPRINTS BOUND'
                                             : batch && oneCase?.kind === 'consumable'
@@ -23271,20 +22448,6 @@ const AETHERMOOR_MOVE_COMMAND =
 const AETHERMOOR_EXPLORE_COMMAND =
     /\[\s*AETHERMOOR:EXPLORE_REGION\s*\]/i;
 
-const AETHERMOOR_INVESTIGATE_SIGN_COMMAND =
-    /\[\s*AETHERMOOR:INVESTIGATE_SIGN\s+id="([A-Za-z0-9._:-]+)"\s*\]/i;
-
-const AETHERMOOR_INSTANCE_COMMAND =
-    /\[\s*AETHERMOOR:INSTANCE\s+instance="([A-Za-z0-9._:-]+)"\s+action="(enter|move|exit)"(?:\s+room="([A-Za-z0-9._:-]+)")?\s*\]/i;
-
-function investigateSignCommand(signId) {
-    assert(
-        typeof signId === 'string' && signId.length > 0,
-        'Investigate sign command requires a sign ID'
-    );
-    return `[AETHERMOOR:INVESTIGATE_SIGN id="${signId}"]`;
-}
-
 function instanceCommand(instanceId, action, roomId = null) {
     return `[AETHERMOOR:INSTANCE instance="${instanceId}" ` +
         `action="${action}"` +
@@ -23609,22 +22772,12 @@ globalThis.aethermoorMechanicsInterceptor =
                         ? null
                         : findLatestUserInstanceMovement(chat);
 
-        const signInvestigation =
-            !isSwipeOrRegen &&
-            queuedMove?.parsed.kind === 'investigate_sign'
-                ? {
-                    index: lastUserIndex,
-                    text: `${lastUserText}\n${queuedMove.command}`,
-                    signId: queuedMove.parsed.signId
-                }
-                : null;
-
         const canChainOverlandMove =
             !localMovement || localMovement.action === 'exit';
 
         const movement =
             isSwipeOrRegen || encounterBlocksQueue ||
-            !canChainOverlandMove || signInvestigation
+            !canChainOverlandMove
                 ? null
                 : queuedMove?.parsed.kind === 'travel'
                     ? {
@@ -23637,32 +22790,7 @@ globalThis.aethermoorMechanicsInterceptor =
                         ? null
                         : findLatestUserMovement(chat);
 
-        if (signInvestigation) {
-            movedThisTurn = true;
-            try {
-                const output = await runGenerationMechanic({
-                    cases: [{
-                        name: 'resolve_trail_sign_investigation',
-                        kind: 'investigate_sign',
-                        stepId: travelStepId(signInvestigation),
-                        signId: signInvestigation.signId
-                    }]
-                });
-
-                assert(
-                    output?.ok === true,
-                    output?.results?.[0]?.error ||
-                        'Trail sign investigation was rejected'
-                );
-            } catch (error) {
-                reportAethermoorError(
-                    error,
-                    'Trail sign investigation failed',
-                    `sign:${travelStepId(signInvestigation)}:` +
-                        `${error instanceof Error ? error.message : String(error)}`
-                );
-            }
-        } else {
+        {
             let canProceedToLocal = true;
             let canProceedToOverland = true;
 
@@ -24980,8 +24108,6 @@ const aethermoorUi = createAethermoorUi({
     freeZoneSettlement,
     settlementRepDiscount,
     resolveVendorAction,
-    blacksmithEquipmentQuote,
-    availableEquipmentFinishes,
     resolveShadowDeckAction,
     normalizeEncounterPotionUses,
     passiveAttackPenalty,
@@ -24997,11 +24123,9 @@ const aethermoorUi = createAethermoorUi({
     shortestRoute,
     destinationCommand,
     exploreRegionCommand,
-    investigateSignCommand,
     instanceCommand,
     AETHERMOOR_MOVE_COMMAND,
     AETHERMOOR_EXPLORE_COMMAND,
-    AETHERMOOR_INVESTIGATE_SIGN_COMMAND,
     AETHERMOOR_INSTANCE_COMMAND,
     isHandoffsPaused: () => aethermoorRoleplayHandoffsPaused,
     setHandoffsPaused: setAethermoorHandoffsPaused

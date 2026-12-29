@@ -23,7 +23,8 @@ import {
     herbalistStock,
     matrixDisplayName,
     cosmeticStockName,
-    potionCosmeticStockKey
+    potionCosmeticStockKey,
+    LOOT_RARITY_INFO
 } from './core.js';
 
 function findSavedQuest(state, questId) {
@@ -176,11 +177,37 @@ function contractBadgeLabel({ isMsq, isClimax, chapter, contractType, inTown, ra
     return rank ? `Rank ${rank}` : 'Contract';
 }
 
+/*
+ * Quest salvage is either a locked Aether Matrix (Sealed Cache
+ * contracts) or a legacy wearable item from offers created before the
+ * treasure conversion. Presentation branches on the saved shape; the
+ * quest engine owns what is actually paid.
+ */
+export function questSalvageDisplay(salvage) {
+    if (!salvage || typeof salvage !== 'object') return null;
+
+    if (salvage.kind === 'matrix' && salvage.matrix) {
+        const info = LOOT_RARITY_INFO[
+            String(salvage.matrix.rarity).toLowerCase()
+        ];
+
+        return {
+            label: matrixDisplayName(salvage.matrix, true),
+            color: salvage.rarityColor || info?.color || '#ffffff'
+        };
+    }
+
+    return {
+        label: formatGearLabel(salvage),
+        color: salvage.rarityColor || '#ffffff'
+    };
+}
+
 export function contractOfferedCardHtml(quest) {
     const isMsq = quest.isMsq === true;
-    const salvage = quest.salvage || null;
-    const salvageColor = salvage?.rarityColor || '#ffffff';
+    const salvageDisplay = questSalvageDisplay(quest.salvage);
     const isClimax = quest.msq?.isClimax === true || quest.msq?.phase === 'finale';
+
     const badge = contractBadgeLabel({
         isMsq,
         isClimax,
@@ -190,9 +217,10 @@ export function contractOfferedCardHtml(quest) {
         rank: quest.rank
     });
     const rightBadge = `<b style="color:${isMsq ? '#c084fc' : '#4ade80'};">${escapeSystemLogHtml(badge)}</b>`;
-    const salvageHtml = salvage?.name
-        ? `<div><b>Salvage:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(formatGearLabel(salvage))}</b></div>`
+    const salvageHtml = salvageDisplay
+        ? `<div><b>Salvage:</b> <b style="color:${salvageDisplay.color};">${escapeSystemLogHtml(salvageDisplay.label)}</b></div>`
         : '';
+
     const displayTitle = quest.labelEstablished === true
         ? quest.title
         : '[Quest Title]';
@@ -221,10 +249,11 @@ export function contractOfferedCardHtml(quest) {
 
 export function contractCompleteCardHtml({ title, rank = null, contractType = null, rewards, isMsq = false }) {
     const salvage = (rewards?.loot || [])[0] || null;
-    const salvageColor = salvage?.rarityColor || '#ffffff';
-    const salvageHtml = salvage
-        ? `<div style="margin-top:4px;"><b style="color:#e5a93c;">Salvage Awarded:</b> <b style="color:${salvageColor};">${escapeSystemLogHtml(formatGearLabel(salvage))}</b>${Number.isInteger(salvage.sellValue) ? ` <span style="color:#9caab8;">(Pawn: ${salvage.sellValue}s)</span>` : ''}</div>`
+    const salvageDisplay = questSalvageDisplay(salvage);
+    const salvageHtml = salvageDisplay
+        ? `<div style="margin-top:4px;"><b style="color:#e5a93c;">Salvage Awarded:</b> <b style="color:${salvageDisplay.color};">${escapeSystemLogHtml(salvageDisplay.label)}</b>${Number.isInteger(salvage?.sellValue) ? ` <span style="color:#9caab8;">(Pawn: ${salvage.sellValue}s)</span>` : ''}</div>`
         : '';
+
     const badge = isMsq
         ? (contractType === 'msq_climax' ? 'Climax' : 'Main Story')
         : contractType === 'site'
@@ -358,7 +387,7 @@ export function acquiredItemsCardHtml(entries) {
         }
 
         if (entry.kind === 'consumable') {
-            const item = entry.item;
+            const item = entry.item || entry;
             const effect = item.heal
                 ? `Restores ${item.heal} HP`
                 : 'Clears eligible debuff stacks';
@@ -368,6 +397,21 @@ export function acquiredItemsCardHtml(entries) {
                     `<span style="color:#6e7f91; white-space:nowrap;">Consumable</span>` +
                 `</div>` +
                 `<div>${escapeSystemLogHtml(effect)}</div>` +
+            `</div>`;
+        }
+
+        if (entry.kind === 'matrix') {
+            const matrix = entry.matrix || entry;
+            const color = entry.rarityColor ||
+                LOOT_RARITY_INFO[String(matrix.rarity).toLowerCase()]?.color ||
+                '#ffffff';
+
+            return `<div style="${divider}">` +
+                `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                    `<b style="color:${color};">${escapeSystemLogHtml(matrixDisplayName(matrix, true))}</b>` +
+                    `<span style="color:#6e7f91; white-space:nowrap;">Aether Matrix</span>` +
+                `</div>` +
+                `<div>Universal crafting material · Commission or refit equipment at a Blacksmith</div>` +
             `</div>`;
         }
 
@@ -710,6 +754,21 @@ export function chestLootNarrationLines(cache) {
             acquiredItemsCardHtml([{ kind: 'silver', silver: cache.silver }])
         ];
     }
+    if (cache.kind === 'matrix' && cache.matrix) {
+        return [
+            `Found (Aether Matrix): ${matrixDisplayName(cache.matrix, true)} — added to the crew's crafting materials, not Bag Reserves.`,
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ kind: 'matrix', matrix: cache.matrix }])
+        ];
+    }
+
+    if (cache.kind === 'merchandise' && cache.item) {
+        return [
+            `Found (Merchandise): ${cache.item.name} (${cache.item.rarity}) — placed in Bag Reserves as trade goods, NOT equipped.`,
+            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
+            acquiredItemsCardHtml([{ item: cache.item }])
+        ];
+    }
 
     if (cache.kind === 'gear') {
         return [
@@ -740,20 +799,10 @@ function formatInstanceExitsSummary(knownExits = []) {
 }
 
 export function instanceChestNarrationPacket(result) {
-    const trinketLines = result.loot?.trinket
-        ? [
-            `Found (Keystone Trinket): ${result.loot.trinket.name} (${result.loot.trinket.rarity}, ` +
-                `Stat ${result.loot.trinket.rawStat} · ${result.loot.trinket.trinket?.summary || ''}) — in Bag Reserves, NOT equipped.`,
-            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
-            acquiredItemsCardHtml([{ kind: 'gear', item: result.loot.trinket }])
-        ]
-        : [];
-
     return [
         '**INSTANCE CHEST OPENED**',
         `Location: ${result.instanceLabel}.`,
         ...chestLootNarrationLines(result.loot),
-        ...trinketLines,
         ...(result.status === 'exhausted'
             ? ['Instance status: exhausted (all threats and chests cleared).']
             : []),
@@ -2247,6 +2296,7 @@ export function questActionNarrationPacket(result, questAction) {
     const quest = result.quest;
 
     if (questAction === 'accept') {
+        const salvageDisplay = questSalvageDisplay(quest.salvage);
         const factKeys = PUBLIC_QUEST_FACT_KEYS[quest.archetype?.id] || [];
         const factLines = factKeys
             .filter(key => typeof quest.facts?.[key] === 'string')
@@ -2260,8 +2310,8 @@ export function questActionNarrationPacket(result, questAction) {
                 `${quest.payout.silver} silver, plus ` +
                 `${quest.payout.repSteps} reputation step(s).`,
             'That payout comes from The System, invisibly at completion — no NPC provides, owes, or handles it, and the accepting NPC is not an employer.',
-            ...(quest.salvage?.name
-                ? [`The offered salvage is ${quest.salvage.name} (${quest.salvage.rarity}).`]
+            ...(salvageDisplay
+                ? [`The offered salvage is ${salvageDisplay.label}.`]
                 : []),
             ...(quest.discoveredOnSite === true
                 ? [
@@ -3142,20 +3192,9 @@ export function combatNarrationPacket(result, actions) {
             );
         }
 
-        if (
-            result.rewards.packDrop?.result === 'system_quest_drop' &&
-            result.rewards.packDrop.quest
-        ) {
-            lines.push(
-                questOfferNarrationPacket(
-                    result.rewards.packDrop.quest,
-                    result.state || null
-                )
-            );
-        }
-
         lines.push(
             ...xpProgressNarrationLines(
+
                 result.state?.crew,
                 result.levelUps || []
             )
@@ -3362,15 +3401,6 @@ export function combatRecapParts(receipt, state = null) {
                 rewards,
                 isMsq: receipt.questGate.questCompletion.isMsq === true
             })
-        );
-    }
-
-    if (
-        receipt.packDrop?.result === 'system_quest_drop' &&
-        receipt.packDrop.quest
-    ) {
-        aftermathLines.push(
-            questOfferNarrationPacket(receipt.packDrop.quest, state)
         );
     }
 

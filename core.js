@@ -17,6 +17,7 @@ import {
     AETHER_MATRIX_CATALOG,
     EQUIPMENT_IDENTITY_VERSION,
     BLACKSMITH_RULES,
+    TREASURE_TABLES,
     EQUIPMENT_FINISHES,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES
@@ -3963,10 +3964,489 @@ export function resolveLootSeed(test, state = null) {
         item.tradeStat = 10;
     }
 
-    return { ok: true, item };
+/*
+ * ================================================================
+ * UNIFIED TREASURE GENERATION
+ * ================================================================
+ *
+ * A treasure source rolls a reward CATEGORY first, then this
+ * generator constructs the matching reward. Crew-wearable equipment
+ * is deliberately unsupported here; that acquisition path belongs
+ * to the Blacksmith.
+ *
+ * The generator applies its result to the supplied state immediately
+ * and returns a receipt describing the grant. Callers own replay
+ * locking, encounter reward metadata, receipts and narration.
+ *
+ * Achievement percentage-point bonuses redistribute an existing
+ * table through its declared donors and recipients. They never add
+ * extra treasure rolls or push a table beyond 100%.
+ */
+
+const TREASURE_SUPPORTED_CATEGORIES = new Set([
+    'nothing',
+    'silver',
+    'curio_common',
+    'curio_rare',
+    'consumable',
+    'matrix_uncommon',
+    'matrix_rare',
+    'matrix_epic',
+    'off_class',
+    'skill_tome'
+]);
+
+const TREASURE_MERCHANDISE_CATEGORIES = new Set([
+    'off_class',
+    'skill_tome'
+]);
+
+const TREASURE_MATRIX_RARITIES = {
+    matrix_uncommon: 'uncommon',
+    matrix_rare: 'rare',
+    matrix_epic: 'epic'
+};
+
+const TREASURE_MERCHANDISE_RARITY_PROFILES = new Set([
+    'wild',
+    'elite'
+]);
+
+function treasureValueRoll(params, label) {
+    assert(
+        params &&
+        Number.isInteger(params.dice) && params.dice >= 1 &&
+        Number.isInteger(params.base) && params.base >= 0,
+        `${label} requires integer dice and base value rolls`
+    );
+
+    return params;
 }
 
-export function combatFoeLabel(foe, index) {
+/*
+ * Resolve and validate a treasure table. Tables are static data, so
+ * this revalidation is cheap and keeps malformed catalog entries from
+ * silently distorting reward distribution.
+ */
+export function treasureTableDefinition(source) {
+    assert(
+        typeof source === 'string' &&
+        Object.hasOwn(TREASURE_TABLES, source),
+        `Unknown treasure source: ${source}`
+    );
+
+    const table = TREASURE_TABLES[source];
+
+    assert(
+        table.id === source &&
+        typeof table.label === 'string' &&
+        Array.isArray(table.entries) &&
+        table.entries.length > 0,
+        `Invalid treasure table: ${source}`
+    );
+
+    const seen = new Set();
+    let total = 0;
+
+    for (const entry of table.entries) {
+        assert(
+            entry &&
+            TREASURE_SUPPORTED_CATEGORIES.has(entry.category) &&
+            !seen.has(entry.category),
+            `Invalid or duplicate treasure category in ${source}: ` +
+            `${entry?.category}`
+        );
+
+        seen.add(entry.category);
+        int(entry.weight, `${source}.${entry.category} treasure weight`, 1);
+        total += entry.weight;
+
+        if (TREASURE_MERCHANDISE_CATEGORIES.has(entry.category)) {
+            assert(
+                TREASURE_MERCHANDISE_RARITY_PROFILES.has(
+                    table.merchandiseRarity
+                ),
+                `${source} merchandise requires a supported rarity profile`
+            );
+        }
+
+        if (entry.category === 'silver') {
+            treasureValueRoll(entry.silver, `${source} silver`);
+        }
+
+        if (
+            entry.category === 'curio_common' ||
+            entry.category === 'curio_rare'
+        ) {
+            treasureValueRoll(
+                entry.value,
+                `${source} ${entry.category}`
+            );
+        }
+    }
+
+    assert(
+        total === 100,
+        `${source} treasure weights must total 100 (found ${total})`
+    );
+
+    if (table.matrixBonus) {
+        const { donors, recipients } = table.matrixBonus;
+
+        assert(
+            Array.isArray(donors) && donors.length > 0 &&
+            Array.isArray(recipients) && recipients.length > 0,
+            `${source} Matrix bonus needs donors and recipients`
+        );
+
+        for (const id of donors) {
+            assert(
+                seen.has(id) &&
+                !TREASURE_MATRIX_RARITIES[id] &&
+                id !== 'nothing' &&
+                id !== 'skill_tome',
+                `Invalid Matrix bonus donor in ${source}: ${id}`
+            );
+        }
+
+        for (const id of recipients) {
+            assert(
+                seen.has(id) && TREASURE_MATRIX_RARITIES[id],
+                `Invalid Matrix bonus recipient in ${source}: ${id}`
+            );
+        }
+
+        assert(
+            !donors.some(id => recipients.includes(id)),
+            `${source} Matrix bonus donors and recipients overlap`
+        );
+    }
+
+    return table;
+}
+
+/*
+ * Redistribute percentage points from donor categories to Matrix
+ * categories without changing the table's 100% total.
+ */
+function treasureEntriesWithMatrixBonus(table, matrixBonusPoints) {
+    const entries = table.entries.map(entry => ({ ...entry }));
+
+    if (matrixBonusPoints === 0) {
+        return entries;
+    }
+
+    const config = table.matrixBonus;
+
+    assert(
+        config,
+        `${table.label} treasure does not accept Matrix chance bonuses`
+    );
+
+    for (let point = 0; point < matrixBonusPoints; point++) {
+        const donor = config.donors
+            .map(id => entries.find(entry => entry.category === id))
+            .find(entry => entry.weight > 0);
+
+        assert(
+            donor,
+            `${table.label} treasure has no remaining ` +
+            `Matrix bonus donor weight`
+        );
+
+        donor.weight -= 1;
+
+        const recipientId =
+            config.recipients[point % config.recipients.length];
+
+        entries.find(
+            entry => entry.category === recipientId
+        ).weight += 1;
+    }
+
+    return entries;
+}
+
+/*
+ * Construct off-class merchandise or a Skill Tome using the source's
+ * merchandise rarity profile. The item shape matches historical
+ * drops so Aether-Net listing, valuation and tome identity remain
+ * compatible. Tome cosmetic identity derives from worldHash without
+ * consuming additional RNG.
+ */
+function grantTreasureMerchandise(
+    state,
+    table,
+    zone,
+    sourceId,
+    tome
+) {
+    const pool = OFF_CLASS_LOOT.filter(entry =>
+        tome
+            ? entry.slot === 'skill_tome'
+            : entry.slot !== 'skill_tome'
+    );
+
+    assert(pool.length > 0, 'Treasure merchandise pool is empty');
+
+    const loot = pool[roll(state, pool.length) - 1];
+    const qualityRoll = roll(state, 4);
+
+    const rarity = table.merchandiseRarity === 'elite'
+        ? (roll(state, 10) <= 3 ? 'rare' : 'uncommon')
+        : lootRarityFromRoll(roll(state, 6));
+
+    const rarityInfo = LOOT_RARITY_INFO[rarity];
+    const rawStat = lootStatFromRarity(
+        zone,
+        rarity,
+        zoneEquipmentLevel(state, zone)
+    );
+
+    const item = {
+        name: `${ZONE_LOOT_MATERIALS[zone]} ${loot.restriction}`,
+        source: table.id,
+        slot: loot.slot,
+        owner: null,
+        variant: null,
+        rarity: rarityInfo.label,
+        rarityColor: rarityInfo.color,
+        rawStat,
+        qualityRoll,
+        bound: false,
+        sellValue: rawStat * 2,
+        bonus: null,
+        classRestricted: true,
+        tradeStreamEligible: true,
+        restriction: loot.restriction,
+        acquiredFrom: table.id,
+        acquiredAtSource: sourceId
+    };
+
+    if (tome) {
+        const seed = [
+            state.world?.seed || 0,
+            state.rngState || 0,
+            zone,
+            table.id,
+            qualityRoll
+        ].join(':');
+
+        const categories = Object.keys(SKILL_TOME_CATALOG);
+        const categoryId = categories[
+            worldHash(`${seed}:tome-category`) % categories.length
+        ];
+        const category = SKILL_TOME_CATALOG[categoryId];
+        const skill = category.skills[
+            worldHash(`${seed}:tome-skill`) % category.skills.length
+        ];
+        const proficiency = SKILL_TOME_PROFICIENCIES[rarity];
+
+        item.tome = {
+            categoryId,
+            category: category.label,
+            skill,
+            proficiency
+        };
+        item.name = `${skill} · ${proficiency} Skill Tome`;
+        item.restriction = `${category.label} Skill Tome`;
+        item.tradeStat = 10;
+    }
+
+    state.inventory.bagReserves.push(item);
+
+    return item;
+}
+
+/*
+ * Roll and apply exactly one treasure reward.
+ *
+ * The caller supplies a stable sourceId (encounter, foe, chest, step
+ * or lead) so curios keep unique identities and replay protection has
+ * a reliable key, plus any earned Matrix bonus percentage points.
+ *
+ * The zone should be the reward's originating region; it defaults to
+ * the active encounter's zone, then the crew's current zone.
+ */
+export function rollTreasureFromState(
+    state,
+    source,
+    {
+        zone = null,
+        sourceId,
+        matrixBonusPoints = 0
+    } = {}
+) {
+    assert(
+        state && typeof state === 'object',
+        'Treasure generation requires saved state'
+    );
+
+    assert(
+        typeof sourceId === 'string' && sourceId.length > 0,
+        'Treasure generation requires a stable source ID'
+    );
+
+    int(matrixBonusPoints, 'Treasure Matrix bonus', 0);
+
+    const table = treasureTableDefinition(source);
+
+    const targetZone = zone ?? state.encounter?.zone ?? state.zone;
+    assert(ZONES[targetZone], `Unknown treasure zone: ${targetZone}`);
+
+    state.inventory ||= {};
+    state.inventory.consumables ||= [];
+    state.inventory.bagReserves ||= [];
+    state.inventory.curios ||= [];
+
+    const entries = treasureEntriesWithMatrixBonus(
+        table,
+        matrixBonusPoints
+    );
+
+    const rollValue = roll(state, 100);
+
+    let cursor = 0;
+    let selected = null;
+
+    for (const entry of entries) {
+        cursor += entry.weight;
+
+        if (rollValue <= cursor) {
+            selected = entry;
+            break;
+        }
+    }
+
+    assert(
+        selected,
+        `${table.label} treasure roll matched no category`
+    );
+
+    const receipt = {
+        source,
+        sourceId,
+        zone: targetZone,
+        roll: rollValue,
+        category: selected.category
+    };
+
+    switch (selected.category) {
+        case 'nothing':
+            break;
+
+        case 'silver': {
+            const silver =
+                (roll(state, selected.silver.dice) +
+                    selected.silver.base) *
+                zoneEconomicTier(state, targetZone);
+
+            state.crew.purse =
+                int(state.crew.purse, 'crew purse') + silver;
+
+            receipt.silver = silver;
+            break;
+        }
+
+        case 'curio_common':
+        case 'curio_rare': {
+            const rare = selected.category === 'curio_rare';
+
+            const curio = {
+                id: `curio-${sourceId}`,
+                name: rare
+                    ? 'Unidentified Rare Curio'
+                    : 'Unidentified Curio',
+                rarity: rare ? 'Rare' : 'Common',
+                zone: targetZone,
+                value:
+                    (roll(state, selected.value.dice) +
+                        selected.value.base) *
+                    zoneEconomicTier(state, targetZone),
+                sourceId
+            };
+
+            assert(
+                !state.inventory.curios.some(
+                    entry => entry.id === curio.id
+                ),
+                `Treasure source already granted a curio: ${sourceId}`
+            );
+
+            state.inventory.curios.push(curio);
+            receipt.curio = curio;
+            break;
+        }
+
+        case 'consumable': {
+            const stock = herbalistStock(targetZone);
+            const picked = stock[roll(state, stock.length) - 1];
+
+            let entry = state.inventory.consumables.find(
+                item => item.id === picked.id
+            );
+
+            if (!entry) {
+                entry = {
+                    id: picked.id,
+                    name: cosmeticStockName(
+                        state,
+                        potionCosmeticStockKey(picked.id),
+                        picked.name
+                    ),
+                    type: picked.type,
+                    quantity: 0,
+                    recipient: null
+                };
+                state.inventory.consumables.push(entry);
+            }
+
+            entry.quantity += 1;
+
+            receipt.consumable = {
+                id: picked.id,
+                name: entry.name || picked.name,
+                type: picked.type,
+                heal: picked.heal || 0
+            };
+            break;
+        }
+
+        case 'matrix_uncommon':
+        case 'matrix_rare':
+        case 'matrix_epic': {
+            receipt.matrix = addAetherMatrix(
+                state.inventory,
+                createAetherMatrix(
+                    state,
+                    TREASURE_MATRIX_RARITIES[selected.category],
+                    targetZone
+                )
+            );
+            break;
+        }
+
+        case 'off_class':
+        case 'skill_tome': {
+            receipt.item = grantTreasureMerchandise(
+                state,
+                table,
+                targetZone,
+                sourceId,
+                selected.category === 'skill_tome'
+            );
+            break;
+        }
+
+        default:
+            throw new Error(
+                `Unsupported treasure category: ${selected.category}`
+            );
+    }
+
+    return receipt;
+}
+
     const roleNames = {
         brute: 'Brute',
         archer: 'Skirmisher',

@@ -16,6 +16,7 @@ import {
     GEAR_QUALITY_MULTIPLIERS,
     AETHER_MATRIX_CATALOG,
     EQUIPMENT_IDENTITY_VERSION,
+    BLACKSMITH_RULES,
     EQUIPMENT_FINISHES,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES
@@ -2857,6 +2858,295 @@ export function matrixBaseResaleValue(rarity, rawStat) {
 }
 
 /*
+ * ================================================================
+ * BLACKSMITH ECONOMICS
+ * ================================================================
+ *
+ * Equipment resale is reclamation of an already manufactured
+ * vessel. It never returns a Matrix to the crew.
+ *
+ * Existing equipment, off-class merchandise and Skill Tomes retain
+ * their historical ordinary equipment resale formula. Aether-Net
+ * merchandise valuation remains a separate market calculation.
+ */
+
+export function equipmentResaleValue(item) {
+    assert(
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item),
+        'Equipment reclamation requires an item'
+    );
+
+    const rawStat = privilegeInteger(
+        item.stat ?? item.rawStat,
+        'Equipment reclamation raw stat',
+        1
+    );
+
+    const rate = privilegeInteger(
+        BLACKSMITH_RULES.equipmentResalePerStat,
+        'Equipment reclamation rate',
+        1
+    );
+
+    return privilegeInteger(
+        rawStat * rate,
+        'Equipment reclamation value',
+        1
+    );
+}
+
+/*
+ * Quote the aggregate value of all physical Matrices being sold
+ * in one exchange.
+ *
+ * Apply the earned resale privilege once to the complete base
+ * proceeds rather than rounding a bonus separately for every
+ * individual Matrix.
+ *
+ * Ownership and available quantities are validated by the
+ * transaction engine.
+ */
+export function matrixResaleQuote(
+    crew,
+    materials,
+    privileges = null
+) {
+    assert(
+        Array.isArray(materials),
+        'Matrix reclamation requires a material list'
+    );
+
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    const bonusPct = privilegeInteger(
+        benefits.matrixResalePct,
+        'Matrix resale privilege'
+    );
+
+    const lines = [];
+    const seen = new Set();
+
+    let baseProceeds = 0;
+
+    for (const material of materials) {
+        assert(
+            material &&
+            typeof material === 'object',
+            'Invalid Matrix reclamation selection'
+        );
+
+        const key = matrixStackKey(
+            material.rarity,
+            material.rawStat
+        );
+
+        assert(
+            !seen.has(key),
+            `Duplicate Matrix reclamation selection: ${key}`
+        );
+
+        seen.add(key);
+
+        const quantity = privilegeInteger(
+            material.quantity,
+            `${key} sale quantity`,
+            1
+        );
+
+        const unitValue = matrixBaseResaleValue(
+            material.rarity,
+            material.rawStat
+        );
+
+        const value = privilegeInteger(
+            unitValue * quantity,
+            `${key} reclamation value`,
+            1
+        );
+
+        baseProceeds = privilegeInteger(
+            baseProceeds + value,
+            'Combined Matrix reclamation value'
+        );
+
+        lines.push({
+            key,
+            rarity: material.rarity,
+            rawStat: material.rawStat,
+            quantity,
+            unitValue,
+            baseProceeds: value
+        });
+    }
+
+    const proceeds = amountWithPercentageBonus(
+        baseProceeds,
+        bonusPct
+    );
+
+    return {
+        lines,
+        baseProceeds,
+        bonusPct,
+        bonusSilver: proceeds - baseProceeds,
+        proceeds
+    };
+}
+
+/*
+ * Shared commission and refit pricing.
+ *
+ * Apply finish pricing and the combined merchant discount to
+ * the original labor amount before rounding down once.
+ *
+ * Reclamation credit is applied AFTER discounts. It is neither
+ * another percentage discount nor a silver payment.
+ *
+ * Existing-item reclamation is deliberately calculated from its
+ * actual saved power, never from the current regional floor.
+ */
+export function blacksmithLaborQuote({
+    crew,
+    rarity,
+    rawStat,
+    finishId = 'standard',
+    reputationPct = 0,
+    privileges = null,
+    existingItem = null
+}) {
+    const definition = matrixDefinition(rarity);
+    const finish = equipmentFinishDefinition(finishId);
+    const benefits = privileges ?? achievementPrivileges(crew);
+
+    privilegeInteger(
+        rawStat,
+        'Blacksmith raw stat',
+        1
+    );
+
+    const baseLabor = privilegeInteger(
+        rawStat * definition.commissionPerStat,
+        'Blacksmith base labor',
+        1
+    );
+
+    const discountPct = blacksmithDiscountPct(
+        crew,
+        reputationPct,
+        benefits
+    );
+
+    const finishProduct = privilegeInteger(
+        baseLabor * finish.pricePct,
+        'Blacksmith finish labor',
+        1
+    );
+
+    const discountedProduct = privilegeInteger(
+        finishProduct * (100 - discountPct),
+        'Discounted Blacksmith labor',
+        1
+    );
+
+    const minimumLabor = privilegeInteger(
+        BLACKSMITH_RULES.minimumLaborSilver,
+        'Minimum Blacksmith labor',
+        1
+    );
+
+    const priceBeforeDiscount = Math.max(
+        minimumLabor,
+        Math.floor(finishProduct / 100)
+    );
+
+    const commissionCost = Math.max(
+        minimumLabor,
+        Math.floor(discountedProduct / 10000)
+    );
+
+    const isRefit = existingItem !== null;
+
+    const reclamationValue = isRefit
+        ? equipmentResaleValue(existingItem)
+        : 0;
+
+    const minimumRefitPct = privilegeInteger(
+        BLACKSMITH_RULES.minimumRefitLaborPct,
+        'Minimum refit labor percentage',
+        1
+    );
+
+    assert(
+        minimumRefitPct <= 100,
+        'Minimum refit labor cannot exceed 100%'
+    );
+
+    const minimumRefitCost = isRefit
+        ? Math.max(
+            minimumLabor,
+            Math.ceil(
+                privilegeInteger(
+                    commissionCost * minimumRefitPct,
+                    'Minimum refit labor calculation',
+                    1
+                ) / 100
+            )
+        )
+        : 0;
+
+    const cost = isRefit
+        ? Math.max(
+            minimumRefitCost,
+            commissionCost - reclamationValue
+        )
+        : commissionCost;
+
+    const creditApplied = commissionCost - cost;
+
+    /*
+     * A commissioned item must never be more valuable as scrap
+     * than the labor paid to manufacture it, even when material
+     * is supplied locally and discounts reach their allowed cap.
+     */
+    const resultingResaleValue = equipmentResaleValue({
+        rawStat
+    });
+
+    assert(
+        commissionCost > resultingResaleValue,
+        'Blacksmith pricing would permit profitable manufacture and resale'
+    );
+
+    return {
+        service: isRefit ? 'refit' : 'commission',
+        rarity,
+        rawStat,
+
+        baseLabor,
+        finishId: finish.id,
+        finishPct: finish.pricePct,
+        priceBeforeDiscount,
+        finishSurcharge: priceBeforeDiscount - baseLabor,
+
+        reputationPct,
+        achievementDiscountPct: benefits.commissionDiscountPct,
+        discountPct,
+        discountSilver: priceBeforeDiscount - commissionCost,
+
+        commissionCost,
+        reclamationValue,
+        creditApplied,
+        unusedCredit: reclamationValue - creditApplied,
+        minimumRefitCost,
+
+        resultingResaleValue,
+        cost
+    };
+}
+
+/*
  * Shared presentation for inventory, reward cards and Blacksmith
  * quotations. Quantity is optional so an individual material can
  * be described without implying a stack.
@@ -3091,6 +3381,346 @@ export function consumeAetherMatrix(
     };
 }
 
+/*
+ * ================================================================
+ * BLACKSMITH MANUFACTURING
+ * ================================================================
+ *
+ * Resolve the intended mechanical result without creating an
+ * owned item, consuming material, allocating an equipment ID,
+ * spending silver or advancing RNG.
+ *
+ * Common material is always supplied at the current settlement's
+ * equipment reference. Physical Matrices retain their saved raw
+ * power irrespective of the current region.
+ *
+ * A Keystone expresses one of the wearer's own abilities. Its
+ * accessory allocation is fixed and independent of that ability.
+ */
+
+export function blacksmithMaterialQuote(
+    state,
+    material
+) {
+    assert(
+        state?.inventory &&
+        state?.world?.zones?.[state.zone]?.visited === true,
+        'Blacksmith material selection requires a visited region'
+    );
+
+    assert(
+        material &&
+        typeof material === 'object' &&
+        !Array.isArray(material),
+        'Select a Blacksmith material'
+    );
+
+    const definition = matrixDefinition(material.rarity);
+
+    if (definition.suppliedBySmith === true) {
+        const rawStat = lootStatFromRarity(
+            state.zone,
+            definition.id,
+            zoneEquipmentLevel(state, state.zone)
+        );
+
+        if (material.rawStat != null) {
+            assert(
+                material.rawStat === rawStat,
+                'Common material no longer matches the local equipment floor'
+            );
+        }
+
+        return {
+            rarity: definition.id,
+            rawStat,
+            suppliedBySmith: true,
+            supportsKeystone: definition.supportsKeystone,
+            stackKey: null,
+            quantityOwned: null,
+            quantityRequired: 0,
+            available: true
+        };
+    }
+
+    const rawStat = privilegeInteger(
+        material.rawStat,
+        'Selected Matrix raw stat',
+        1
+    );
+
+    const quantityOwned = matrixQuantity(
+        state.inventory,
+        definition.id,
+        rawStat
+    );
+
+    return {
+        rarity: definition.id,
+        rawStat,
+        suppliedBySmith: false,
+        supportsKeystone: definition.supportsKeystone,
+
+        stackKey: matrixStackKey(
+            definition.id,
+            rawStat
+        ),
+
+        quantityOwned,
+        quantityRequired: 1,
+        available: quantityOwned >= 1
+    };
+}
+
+export function blacksmithMaterialOptions(state) {
+    const common = blacksmithMaterialQuote(
+        state,
+        { rarity: 'common' }
+    );
+
+    const physical = (state.inventory?.matrices || [])
+        .map(material =>
+            blacksmithMaterialQuote(state, material)
+        )
+        .sort((first, second) =>
+            matrixDefinition(first.rarity).rank -
+            matrixDefinition(second.rarity).rank ||
+            first.rawStat - second.rawStat
+        );
+
+    return [common, ...physical];
+}
+
+/*
+ * Return a detached, complete mechanical preview.
+ *
+ * Existing ordinary equipment may retain old-style allocations.
+ * A genuine refit replaces those with the modern selected finish
+ * while leaving the original appearance and history intact.
+ */
+export function blacksmithEquipmentQuote(
+    state,
+    {
+        owner,
+        slot,
+        material,
+        finishId = 'standard',
+        abilityId = null,
+        existingItem = null
+    },
+    {
+        reputationPct = 0,
+        privileges = null
+    } = {}
+) {
+    assert(
+        state?.crew?.gear &&
+        state?.inventory,
+        'Blacksmith quotation requires crew and inventory'
+    );
+
+    assert(
+        owner === 'tansy' || owner === 'qtik',
+        'Select a valid equipment recipient'
+    );
+
+    const slots = owner === 'tansy'
+        ? TANSY_SLOTS
+        : QTIK_SLOTS;
+
+    assert(
+        slots.includes(slot),
+        `Invalid Blacksmith slot: ${owner}.${slot}`
+    );
+
+    const isRefit = existingItem !== null;
+
+    if (isRefit) {
+        assert(
+            isCrewEquipment(existingItem),
+            'Only owned crew equipment can be refitted'
+        );
+
+        assert(
+            existingItem.owner === owner &&
+            existingItem.slot === slot,
+            'Refitting cannot change equipment ownership or slot'
+        );
+
+        validateEquipmentIdentity(existingItem);
+    }
+
+    const selectedMaterial = blacksmithMaterialQuote(
+        state,
+        material
+    );
+
+    const isKeystone =
+        (owner === 'tansy' && slot === 'neck') ||
+        (owner === 'qtik' && slot === 'amulet');
+
+    let trinket = null;
+
+    if (isKeystone) {
+        assert(
+            selectedMaterial.supportsKeystone === true,
+            'Keystone Trinkets require an Uncommon or better Aether Matrix'
+        );
+
+        assert(
+            finishId === 'standard',
+            'Keystone Trinkets use the Standard hybrid allocation'
+        );
+
+        const selectedAbility = isRefit
+            ? existingItem.trinket?.id
+            : abilityId;
+
+        assert(
+            typeof selectedAbility === 'string' &&
+            selectedAbility.length > 0,
+            'Select a Keystone ability'
+        );
+
+        if (isRefit && abilityId !== null) {
+            assert(
+                abilityId === selectedAbility,
+                'Refitting cannot change a Keystone ability'
+            );
+        }
+
+        const definition = KEYSTONE_TRINKETS[owner].find(
+            entry => entry.id === selectedAbility
+        );
+
+        assert(
+            definition,
+            'The selected Keystone ability is unavailable for this recipient'
+        );
+
+        trinket = clone(definition);
+    } else {
+        assert(
+            abilityId === null &&
+            !existingItem?.trinket?.id,
+            'Ordinary equipment cannot receive a Keystone ability'
+        );
+    }
+
+    const benefits =
+        privileges ?? achievementPrivileges(state.crew);
+
+    const finish = resolveEquipmentFinish(
+        state.crew,
+        owner,
+        slot,
+        selectedMaterial.rawStat,
+        finishId,
+        benefits
+    );
+
+    const allocation = clone(finish.allocation);
+
+    const bonus = lootBonus(
+        owner,
+        slot,
+        null,
+        selectedMaterial.rawStat,
+        finish.qualityRoll
+    );
+
+    assert(
+        sameGearAllocation(allocation, bonus.allocation),
+        'Blacksmith allocation does not match its equipment bonus'
+    );
+
+    const rarityInfo =
+        LOOT_RARITY_INFO[selectedMaterial.rarity];
+
+    assert(
+        rarityInfo,
+        'Blacksmith material has no rarity presentation'
+    );
+
+    const pricing = blacksmithLaborQuote({
+        crew: state.crew,
+        rarity: selectedMaterial.rarity,
+        rawStat: selectedMaterial.rawStat,
+        finishId: finish.id,
+        reputationPct,
+        privileges: benefits,
+        existingItem
+    });
+
+    const wornItem =
+        state.crew.gear[owner]?.[slot] || null;
+
+    const comparisonItem = isRefit
+        ? existingItem
+        : wornItem;
+
+    const previousAllocation =
+        comparisonItem &&
+        Number(
+            comparisonItem.stat ??
+            comparisonItem.rawStat ??
+            0
+        ) > 0
+            ? gearBonus(owner, slot, comparisonItem)
+            : emptyGearBonus();
+
+    const allocationChange = Object.fromEntries(
+        ['atk', 'def', 'hp', 'luk'].map(key => [
+            key,
+            allocation[key] - previousAllocation[key]
+        ])
+    );
+
+    const unchanged = Boolean(
+        isRefit &&
+        String(existingItem.rarity || 'common')
+            .toLowerCase() === selectedMaterial.rarity &&
+        Number(
+            existingItem.stat ?? existingItem.rawStat
+        ) === selectedMaterial.rawStat &&
+        sameGearAllocation(
+            previousAllocation,
+            allocation
+        )
+    );
+
+    return {
+        service: isRefit ? 'refit' : 'commission',
+
+        owner,
+        slot,
+        isKeystone,
+        trinket,
+
+        rarity: rarityInfo.label,
+        rarityId: selectedMaterial.rarity,
+        rarityColor: rarityInfo.color,
+
+        rawStat: selectedMaterial.rawStat,
+        material: selectedMaterial,
+
+        finishId: finish.id,
+        finishLabel: finish.label,
+        qualityRoll: finish.qualityRoll,
+
+        allocation,
+        bonus,
+        previousAllocation,
+        allocationChange,
+
+        pricing,
+        sellValue: pricing.resultingResaleValue,
+
+        unchanged,
+        materialAvailable: selectedMaterial.available
+    };
+}
+
 export function lootBonus(
     owner,
     slot,
@@ -3098,6 +3728,7 @@ export function lootBonus(
     stat,
     qualityRoll = 2
 ) {
+
     /*
      * `variant` remains accepted so callers and saved records stay
      * structurally compatible. Ordinary generated gear now gets its

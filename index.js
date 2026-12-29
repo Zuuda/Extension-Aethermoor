@@ -22401,7 +22401,11 @@ const AETHERMOOR_MOVE_COMMAND =
 const AETHERMOOR_EXPLORE_COMMAND =
     /\[\s*AETHERMOOR:EXPLORE_REGION\s*\]/i;
 
+const AETHERMOOR_INSTANCE_COMMAND =
+    /\[\s*AETHERMOOR:INSTANCE\s+instance="([^"]+)"\s+action="([^"]+)"(?:\s+room="([^"]+)")?\s*\]/i;
+
 function instanceCommand(instanceId, action, roomId = null) {
+
     return `[AETHERMOOR:INSTANCE instance="${instanceId}" ` +
         `action="${action}"` +
         (roomId ? ` room="${roomId}"` : '') +

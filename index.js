@@ -1038,11 +1038,8 @@ function ensureWorldRecords(state) {
 
         /*
          * Fresh campaigns establish Thornhaven directly.
-         * Other missing historical regions retain the previous
-         * zone-number fallback rather than borrowing today's
-         * crew level for a visit that happened in the past.
-         *
-         * Unvisited onward records receive no progression snapshot.
+         * Unvisited onward records receive no progression snapshot;
+         * actual first arrival owns it (establishRegionalArrival).
          */
         const progression =
             visitedNow &&
@@ -1239,56 +1236,6 @@ function ensureWorldRecords(state) {
     }
 
     /*
-     * Earlier builds could bind a Boss while its quest was merely
-     * offered. Remove stale ownership without regenerating rooms,
-     * resetting encounters or changing historical victories.
-     */
-    const regionalSite =
-        state.instances?.[`instance-z${state.zone}-known`];
-
-    const regionalBoss =
-        regionalSite?.rooms?.boss_chamber;
-
-    if (
-        regionalBoss?.threat &&
-        regionalBoss.threatStatus !== 'cleared' &&
-        regionalSite.bossBoundQuestId
-    ) {
-        const ownerId = regionalSite.bossBoundQuestId;
-
-        const owner = findQuestById(state, ownerId);
-
-        if (owner?.status !== 'in_progress') {
-            regionalSite.bossBoundQuestId = null;
-            regionalBoss.requiresClimaxBinding = true;
-
-            if (regionalBoss.threat.questId === ownerId) {
-                delete regionalBoss.threat.questId;
-                delete regionalBoss.threat.targetId;
-            }
-
-            if (
-                regionalBoss.encounterBlueprint?.questTerminal?.questId === ownerId
-            ) {
-                delete regionalBoss.encounterBlueprint.questTerminal;
-            }
-
-            changed = true;
-        }
-    }
-
-    if (migrateLegacyTrinkets(state)) {
-        changed = true;
-    }
-
-    /*
-     * Legacy Keystone migration must run before equipment identity.
-     * It establishes the modern owner, slot and hybrid allocation for
-     * older trinkets while preserving their original raw power.
-     */
-    if (ensureEquipmentInventory(state)) {
-
-    /*
      * The zone dungeon plan requires the regional map (its entrance and
      * clue anchors are map nodes), so it is established only after the
      * map exists and before the known instance consumes the plan.
@@ -1301,6 +1248,12 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
+    /*
+     * Final ownership normalization: consolidate equivalent Matrix
+     * stacks and validate permanent equipment identity across worn
+     * gear and the bag. One pass after all world generators covers
+     * every record touched above.
+     */
     if (ensureEquipmentInventory(state)) {
         changed = true;
     }

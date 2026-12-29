@@ -85,6 +85,9 @@ import {
     achievementBonuses,
     achievementPrivileges,
     achievementUnlockRewards,
+    achievementXpQuote,
+    amountWithPercentageBonus,
+    startingReputationSteps,
     tradeListingCapacity,
     concurrentRumorCapacity,
     landmarkProgress,
@@ -415,10 +418,11 @@ import { createAethermoorUi } from './ui.js';
  * - ACHIEVEMENT_REWARD_VERSION stamps each crew. Bump it whenever a
  *   catalog revision changes derived maximum HP; the migration scales
  *   saved current HP proportionally using the saved maxHp readouts.
- * - Privileges already consumed by the engine: Blacksmith discount and
+ * - Privileges consumed by the engine: Blacksmith discount and
  *   finishes, Matrix resale, chest/cache Matrix points, Aether-Net
- *   listing and rumor capacity. XP percentages, curio resale, Bidding
- *   War proceeds and starting reputation integrate in a later pass.
+ *   listing and rumor capacity, combat/contract/landmark XP
+ *   percentages, curio resale, Bidding War proceeds and first-arrival
+ *   starting reputation.
  *
  * 11. FICTIONAL AND MECHANICAL AUTHORITY:
  *    - Aethermoor is a shared, inhabited VRMMO. The scenario owns
@@ -932,6 +936,36 @@ function establishRegionalArrival(
                     ? destination.name
                     : null
         };
+    }
+
+    /*
+     * Starting reputation privileges belong to actual first regional
+     * arrival, never to settlement pre-generation, road selection or
+     * migration. The region's primary settlement receives the earned
+     * steps once, through the ordinary tier-threshold arithmetic.
+     * Fresh crews begin Thornhaven Unknown; a new crew cannot have
+     * earned this privilege, and Zone 1 does not arrive through this
+     * transaction.
+     */
+    const startingSteps = startingReputationSteps(state.crew);
+
+    if (startingSteps > 0) {
+        const settlement =
+            world.settlements[destination.primarySettlementId];
+
+        if (settlement) {
+            state.reputation ||= {};
+            state.reputation[settlement.reputationKey] ||= {
+                tier: 'Unknown',
+                steps: 0
+            };
+
+            applyReputationSteps(
+                state.reputation[settlement.reputationKey],
+                startingSteps,
+                settlement.reputationKey
+            );
+        }
     }
 
     return destination;
@@ -5201,6 +5235,13 @@ function finalizeEncounterRewards(state, slainIds) {
             `Unsupported encounter reward type: ${encounter.type}`
         );
     }
+
+    /*
+     * Achievement XP privileges apply once to the complete encounter
+     * XP after ordinary level-gap adjustments. Combat silver remains
+     * tied to enemy levels and receives no achievement modifier.
+     */
+    xp = achievementXpQuote(crew, xp, 'combat').totalXp;
 
     const packDrop = resolveClearedPackDrop(state);
     loot.push(...treasureLootEntries(packDrop));
@@ -10295,8 +10336,20 @@ function resolveCurioAction(test) {
     let silverGained = 0;
 
     if (test.action === 'sell') {
-        silverGained = int(curio.value, 'curio.value', 1);
-        state.crew.purse = int(state.crew.purse, 'crew purse') + silverGained;
+        /*
+         * Curio sale privileges improve the complete sale value once,
+         * before rounding. The curio's saved value remains its base.
+         */
+        const baseValue = int(curio.value, 'curio.value', 1);
+        const bonusPct =
+            achievementPrivileges(state.crew).curioResalePct;
+
+        silverGained = amountWithPercentageBonus(
+            baseValue,
+            bonusPct
+        );
+        state.crew.purse =
+            int(state.crew.purse, 'crew purse') + silverGained;
     }
 
     return {
@@ -10769,11 +10822,26 @@ function resolveTravelStep(test) {
 
             } else if (event === 'point_of_interest') {
                 const percent = roll(state, 4) + 1;
-                const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));
-                const levelUps = applyXp(state.crew, xp);
-                outcome.discovery = { xp, percent, levelUps };
+                const baseXp = Math.max(
+                    1,
+                    Math.round(nextXp(state.crew.level) * percent / 100)
+                );
+                const xpQuote = achievementXpQuote(
+                    state.crew,
+                    baseXp,
+                    'landmark'
+                );
+                const levelUps = applyXp(state.crew, xpQuote.totalXp);
+                outcome.discovery = {
+                    xp: xpQuote.totalXp,
+                    baseXp: xpQuote.baseXp,
+                    bonusPct: xpQuote.bonusPct,
+                    percent,
+                    levelUps
+                };
                 targetNode.featureNote = 'Landmark';
             } else if (event === 'wild_encounter') {
+
                 assert(
                     !state.encounter || ['cleared', 'fled', 'dead'].includes(state.encounter.status),
                     'Cannot discover a new encounter while another is unresolved'
@@ -11254,9 +11322,23 @@ function resolveTrailSignInvestigation(test) {
     
     } else if (event === 'point_of_interest') {
         const percent = roll(state, 4) + 1;
-        const xp = Math.max(1, Math.round(nextXp(state.crew.level) * percent / 100));
-        const levelUps = applyXp(state.crew, xp);
-        outcome.discovery = { xp, percent, levelUps };
+        const baseXp = Math.max(
+            1,
+            Math.round(nextXp(state.crew.level) * percent / 100)
+        );
+        const xpQuote = achievementXpQuote(
+            state.crew,
+            baseXp,
+            'landmark'
+        );
+        const levelUps = applyXp(state.crew, xpQuote.totalXp);
+        outcome.discovery = {
+            xp: xpQuote.totalXp,
+            baseXp: xpQuote.baseXp,
+            bonusPct: xpQuote.bonusPct,
+            percent,
+            levelUps
+        };
     }
 
     const activeMsq = state.world?.zones?.[state.zone]?.msq;
@@ -11337,6 +11419,53 @@ const QUEST_OFFER_RANKS_BY_REPUTATION = {
 };
 
 const QUEST_REPUTATION_STEPS_PER_TIER = 3;
+
+/*
+ * Shared reputation advancement. Quest payouts and first-arrival
+ * starting reputation both pass through the same tier-threshold
+ * arithmetic so no caller re-implements the ladder. The saved step
+ * count always stays below the per-tier threshold except at the
+ * highest tier, where further steps no longer accumulate.
+ */
+function applyReputationSteps(record, steps, label) {
+    int(steps, `${label} reputation step award`, 0);
+    int(record.steps, `${label} reputation steps`);
+
+    const tierOrder = [
+        'Unknown',
+        'Slightly Known',
+        'Known',
+        'Well Respected',
+        'Renowned'
+    ];
+
+    let rung = tierOrder.indexOf(record.tier);
+    assert(rung >= 0, `Unknown reputation tier: ${record.tier}`);
+
+    assert(
+        record.steps < QUEST_REPUTATION_STEPS_PER_TIER ||
+            rung === tierOrder.length - 1,
+        `${label} reputation steps must be below ` +
+            `${QUEST_REPUTATION_STEPS_PER_TIER}`
+    );
+
+    let remaining = record.steps + steps;
+
+    while (
+        remaining >= QUEST_REPUTATION_STEPS_PER_TIER &&
+        rung < tierOrder.length - 1
+    ) {
+        remaining -= QUEST_REPUTATION_STEPS_PER_TIER;
+        rung += 1;
+    }
+
+    record.tier = tierOrder[rung];
+    record.steps = rung === tierOrder.length - 1
+        ? 0
+        : remaining;
+
+    return record;
+}
 
 function normalizeQuestRepTier(value) {
     assert(
@@ -13839,7 +13968,18 @@ function resolveQuestAction(test) {
     saveQuestToJournal(state, quest);
     finalizeQuestClosure(true);
 
-    result.rewards.xp = payout.xp;
+    /*
+     * Contract XP privileges apply once to the complete payout of any
+     * completed contract, including Main Story chapters. The locked
+     * payout remains the base; earned privileges are read at payment.
+     */
+    const contractXpQuote = achievementXpQuote(
+        state.crew,
+        payout.xp,
+        'contract'
+    );
+
+    result.rewards.xp = contractXpQuote.totalXp;
     result.rewards.silver = payout.silver;
     result.rewards.repSteps = payout.repSteps;
 
@@ -13880,28 +14020,14 @@ function resolveQuestAction(test) {
         state.reputation ||= {};
         state.reputation[town] ||= { tier: 'Unknown', steps: 0 };
 
-        const tierOrder = ['Unknown', 'Slightly Known', 'Known', 'Well Respected', 'Renowned'];
-        const rep = state.reputation[town];
-        let rung = tierOrder.indexOf(rep.tier);
-        assert(rung >= 0, `Unknown reputation tier: ${rep.tier}`);
-
-        const stepsPerTier = QUEST_REPUTATION_STEPS_PER_TIER;
-        int(rep.steps, `${town} reputation steps`);
-        assert(
-            rep.steps < stepsPerTier || rung === tierOrder.length - 1,
-            `${town} reputation steps must be below ${stepsPerTier}`
+        applyReputationSteps(
+            state.reputation[town],
+            payout.repSteps,
+            town
         );
-
-        let steps = rep.steps + payout.repSteps;
-        while (steps >= stepsPerTier && rung < tierOrder.length - 1) {
-            steps -= stepsPerTier;
-            rung++;
-        }
-        rep.tier = tierOrder[rung];
-        rep.steps = rung === tierOrder.length - 1 ? 0 : steps;
     }
 
-    result.levelUps = applyXp(state.crew, payout.xp);
+    result.levelUps = applyXp(state.crew, contractXpQuote.totalXp);
     state.crew.purse += payout.silver;
     return result;
 }
@@ -14284,10 +14410,28 @@ function resolveTradeAction(test) {
             };
         }
 
-        const proceeds = Number(lockedSale.proceeds);
-        assert(Number.isInteger(proceeds) && proceeds >= 0, 'Locked Aether-Net proceeds are invalid');
+        const baseProceeds = Number(lockedSale.proceeds);
+        assert(
+            Number.isInteger(baseProceeds) && baseProceeds >= 0,
+            'Locked Aether-Net proceeds are invalid'
+        );
+
+        /*
+         * Bidding War proceeds are improved by the earned privilege
+         * once, at settlement. The listing's locked market outcome and
+         * base proceeds are never rewritten.
+         */
+        const bonusPct = lockedSale.result === 'bidding_war'
+            ? achievementPrivileges(state.crew).biddingWarPct
+            : 0;
+
+        const proceeds = amountWithPercentageBonus(
+            baseProceeds,
+            bonusPct
+        );
 
         state.crew.purse += proceeds;
+
         state.inventory.tradeHistory.push({
             name: listing.name || 'Unnamed item',
             rarity: listing.rarity || 'Common',

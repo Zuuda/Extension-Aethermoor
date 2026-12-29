@@ -3881,7 +3881,8 @@ export function rollTreasureFromState(
                     name: cosmeticStockName(
                         state,
                         potionCosmeticStockKey(picked.id),
-                        picked.name
+                        picked.name,
+                        targetZone
                     ),
                     type: picked.type,
                     quantity: 0,

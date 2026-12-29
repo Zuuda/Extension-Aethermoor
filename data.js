@@ -1129,7 +1129,7 @@ const achDef = (id, title, requirement, blurb, bonus, chain) =>
 
 export const AETHERMOOR_ACHIEVEMENTS = [
     // Combat & Escalation
-    achDef('first_blood', 'First Blood', 'Win your first encounter.', 'Every legend starts with somebody swinging first. Mostly you.', { once: { consumables: [{ id: 'basic_health_potion', quantity: 2 }] } }, 'kills'),
+    achDef('first_blood', 'First Blood', 'Win your first encounter.', 'Every legend starts with somebody swinging first. Mostly you.', { once: { consumables: [{ id: 'basic_health_potion_z1', quantity: 2 }] } }, 'kills'),
     achDef('kills_10', 'Field Clearing', 'Defeat 10 foes.', 'Ten down and the local wildlife is already rethinking its life choices.', { atk: 1 }, 'kills'),
     achDef('kills_50', 'Seasoned Blades', 'Defeat 50 foes.', 'Fifty fights later, you have stopped counting bruises and started counting silver.', { privileges: { combatXpPct: 2 } }, 'kills'),
     achDef('kills_100', 'Centurion', 'Defeat 100 foes.', 'One hundred hostiles cleared. The regional ecology sends its regards.', { atk: 2 }, 'kills'),
@@ -1231,7 +1231,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('commission_three_towns', 'Patron of Three Forges', 'Commission equipment from Blacksmiths in 3 different settlements.', 'Three separate towns know your measurements, your business, and your silver.', { privileges: { commissionDiscountPct: 3 } }),
     achDef('high_roller', 'High Roller', 'Rent a Luxurious Room at an inn.', 'Clean sheets, hot water, and not a single squeaky floorboard.', { hp: 5 }),
     achDef('friends_high_places', 'Friends in High Places', 'Buy from a settlement shop or inn with a Reputation discount active.', 'Being known in town finally pays off right at the counter.', { privileges: { curioResalePct: 5 } }),
-    achDef('field_medicine', 'Field Medicine', 'Use your first healing potion or tonic.', 'Turns out medicine works better when you actually drink it.', { once: { consumables: [{ id: 'basic_health_potion', quantity: 1 }] } }),
+    achDef('field_medicine', 'Field Medicine', 'Use your first healing potion or tonic.', 'Turns out medicine works better when you actually drink it.', { once: { consumables: [{ id: 'basic_health_potion_z1', quantity: 1 }] } }),
     achDef('curio_broker', 'Curio Broker', 'Sell 5 salvaged curios.', 'One dead empire’s trash is your smoked-trout budget.', { luk: 1 }),
     achDef('bidding_frenzy', 'Bidding Frenzy', 'Trigger a Bidding War on the Aether-Net.', 'Nothing raises a price tag like two proud Immortals refusing to blink.', { privileges: { biddingWarPct: 5 } }),
     achDef('whale_bait', 'Whale Bait', 'Trigger a Whale Collector Buyout on the Aether-Net.', 'Somewhere out there, a rich Immortal just overpaid wildly.', { luk: 1 }),

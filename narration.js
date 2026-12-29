@@ -18,8 +18,8 @@ import {
     QTIK_AWAKENING_LEVEL,
     SHADOW_TYPE_LABELS,
     shadowSummaryText,
+    assert,
     formatAchievementBonus,
-    narrativeFoeLabel,
     herbalistStock,
     matrixDisplayName,
     cosmeticStockName,
@@ -178,28 +178,24 @@ function contractBadgeLabel({ isMsq, isClimax, chapter, contractType, inTown, ra
 }
 
 /*
- * Quest salvage is either a locked Aether Matrix (Sealed Cache
- * contracts) or a legacy wearable item from offers created before the
- * treasure conversion. Presentation branches on the saved shape; the
- * quest engine owns what is actually paid.
+ * Quest salvage is a locked Aether Matrix. The quest engine owns
+ * what is actually paid; this helper only supplies its presentation.
  */
 export function questSalvageDisplay(salvage) {
     if (!salvage || typeof salvage !== 'object') return null;
 
-    if (salvage.kind === 'matrix' && salvage.matrix) {
-        const info = LOOT_RARITY_INFO[
-            String(salvage.matrix.rarity).toLowerCase()
-        ];
+    assert(
+        salvage.kind === 'matrix' && salvage.matrix,
+        'Quest salvage must be a locked Aether Matrix'
+    );
 
-        return {
-            label: matrixDisplayName(salvage.matrix, true),
-            color: salvage.rarityColor || info?.color || '#ffffff'
-        };
-    }
+    const info = LOOT_RARITY_INFO[
+        String(salvage.matrix.rarity).toLowerCase()
+    ];
 
     return {
-        label: formatGearLabel(salvage),
-        color: salvage.rarityColor || '#ffffff'
+        label: matrixDisplayName(salvage.matrix, true),
+        color: salvage.rarityColor || info?.color || '#ffffff'
     };
 }
 
@@ -774,15 +770,6 @@ export function chestLootNarrationLines(cache) {
         ];
     }
 
-    if (cache.kind === 'gear') {
-        return [
-            `Found (Gear): ${cache.item.name} (${cache.item.rarity}, ` +
-                `Stat ${cache.item.rawStat}) — placed in Bag Reserves, NOT equipped.`,
-            'Display this exact System HTML card verbatim (visible to Q’tik and Tansy):',
-            acquiredItemsCardHtml([{ kind: 'gear', item: cache.item }])
-        ];
-    }
-
     return [];
 }
 
@@ -1099,11 +1086,7 @@ export function travelNarrationPacket(result, state = null) {
         lines.push(
             questOfferNarrationPacket(result.questOffer, effectiveState)
         );
-    } else if (result.event === 'environmental_sign') {
-        lines.push(
-            `Environmental sign: ${result.environmentalSign}.`,
-            'Portray this roadside sign naturally without resolving what lies behind it. Leave the choice to pause and investigate or keep moving to the protagonists.'
-        );
+
     } else if (result.event === 'point_of_interest' && result.discovery) {
         const { xp, levelUps = [] } = result.discovery;
 
@@ -1284,52 +1267,6 @@ export function travelNarrationPacket(result, state = null) {
             ...(opt.transitBridge ? [`Diegetic crossing: ${opt.transitBridge}.`] : []),
             'Begin the geographical transition here. Let the approaching terrain, weather, vegetation, coastline or surviving infrastructure suggest the neighboring region naturally.',
             'The crew is still on this side of the boundary. Leave crossing to the player.'
-        );
-    }
-
-    return lines.join('\n');
-}
-
-export function trailSignInvestigationNarrationPacket(result) {
-    const lines = [
-        `The crew paused to investigate the roadside sign: ${result.sign}.`,
-        'No journey segment was consumed by this detour.'
-    ];
-
-    if (result.event === 'cold_trail') {
-        lines.push(
-            'INVESTIGATION RESULT: Cold trail / benign oddity.',
-            'Following the sign leads to a grounded, mundane explanation or a trail that fades out cleanly. Make it clear there is nothing further to find here—do not add encounters, loot, or quests.'
-        );
-    } else if (result.event === 'wild_encounter') {
-        lines.push(
-            'INVESTIGATION RESULT: Following the sign led to a hostile group.'
-        );
-    } else if (result.event === 'hidden_cache' && result.cache) {
-        lines.push(
-            '* **INVESTIGATION RESULT: HIDDEN CACHE FOUND!**',
-            'Following the sign led the crew to a tucked-away stash or salvageable cache. The contents below are ALREADY added to saved state. Do not add extra coin, gear, traps, or combat.',
-            ...chestLootNarrationLines(result.cache)
-        );
-    } else if (result.event === 'social_opportunity' && result.social) {
-        lines.push(
-            'INVESTIGATION RESULT: Following the sign led to a traveler, local, or small pair nearby.',
-            ...socialSeedNarrationLines(result.social),
-            ...(result.rumor
-                ? rumorDeliveryLines(result.rumor, 'overheard_pair')
-                : ['No rumor or quest lead surfaces here.'])
-        );
-    }
-        
- else if (result.event === 'point_of_interest' && result.discovery) {
-        const { xp, levelUps = [] } = result.discovery;
-        lines.push(
-            '* **INVESTIGATION RESULT: LANDMARK DISCOVERED!** Following the sign revealed a memorable local landmark or Pre-Calamity curiosity.',
-            `Discovery XP (+${xp} XP) is ALREADY applied to saved state. Display this exact System HTML card verbatim (replacing ONLY [Landmark Name] and [Short 1–2 sentence lore blurb]):`,
-            landmarkDiscoveredCardHtml(xp, result.state?.crew),
-            ...(levelUps.length > 0
-                ? xpProgressNarrationLines(result.state?.crew, levelUps)
-                : [])
         );
     }
 

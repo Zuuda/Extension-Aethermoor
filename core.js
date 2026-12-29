@@ -8,7 +8,6 @@
 import {
     ZONE_NAMES,
     REGION_PROGRESSION,
-    KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
     ACHIEVEMENT_PRIVILEGES,
     SYSTEM_PRIVILEGE_RULES,
@@ -1042,92 +1041,6 @@ export function keystoneAllocation(owner, rawStat) {
     assert(['tansy', 'qtik'].includes(owner), 'Invalid Keystone owner');
     return gearAllocation(owner, 'ring1', rawStat, 2);
 }
-
-export function rollTrinketFromState(
-    state,
-    zone,
-    rarity = 'uncommon',
-    source = 'instance',
-    sourceId = null,
-    { skipIfNoUpgrade = false } = {}
-) {
-    assert(ZONES[zone], `Unknown trinket zone: ${zone}`);
-
-    const rarityInfo = LOOT_RARITY_INFO[rarity];
-
-    assert(
-        rarityInfo,
-        `Unsupported trinket rarity: ${rarity}`
-    );
-
-    const rawStat = lootStatFromRarity(
-        zone,
-        rarity,
-        zoneEquipmentLevel(state, zone)
-    );
-
-    const bestOwnedStat = new Map();
-    const recordOwned = item => {
-        const id = item?.trinket?.id;
-        if (!id) return;
-        const stat = Number(item.stat ?? item.rawStat ?? 0);
-        if (stat > (bestOwnedStat.get(id) || 0)) {
-            bestOwnedStat.set(id, stat);
-        }
-    };
-
-    recordOwned(state.crew?.gear?.tansy?.neck);
-    recordOwned(state.crew?.gear?.qtik?.amulet);
-    for (const item of state.inventory?.bagReserves || []) recordOwned(item);
-    for (const item of state.inventory?.activeTradeListings || []) recordOwned(item);
-
-    const allCandidates = [
-        ...KEYSTONE_TRINKETS.tansy.map(def => ({ owner: 'tansy', slot: 'neck', def })),
-        ...KEYSTONE_TRINKETS.qtik.map(def => ({ owner: 'qtik', slot: 'amulet', def }))
-    ];
-    const unowned = allCandidates.filter(entry => !bestOwnedStat.has(entry.def.id));
-    const upgrades = allCandidates.filter(
-        entry => (bestOwnedStat.get(entry.def.id) || 0) < rawStat
-    );
-
-    if (skipIfNoUpgrade && unowned.length === 0 && upgrades.length === 0) {
-        return null;
-    }
-
-    const pool = unowned.length > 0
-        ? unowned
-        : upgrades.length > 0
-            ? upgrades
-            : allCandidates;
-    const { owner, slot, def } = pool[roll(state, pool.length) - 1];
-
-    const bonus = lootBonus(owner, slot, null, rawStat);
-
-    return {
-        name: `${ZONE_LOOT_MATERIALS[zone]} ${def.name}`,
-        owner,
-        slot,
-        variant: null,
-        keystoneAllocationVersion: 1,
-        rarity: rarityInfo.label,
-        rarityColor: rarityInfo.color,
-        rawStat,
-        sellValue: rawStat * 2,
-        bound: true,
-        classRestricted: false,
-        tradeStreamEligible: false,
-        allocation: clone(bonus.allocation),
-        bonus,
-        trinket: {
-            id: def.id,
-            name: def.name,
-            summary: def.summary
-        },
-        acquiredFrom: source,
-        ...(sourceId ? { acquiredAtSource: sourceId } : {})
-    };
-}
-
 
 export const SHADOW_UNLOCK_LEVEL = 10;
 export const QTIK_AWAKENING_LEVEL = 10;

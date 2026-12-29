@@ -170,7 +170,8 @@ export function createAethermoorUi(api) {
                 accent: '#4da6ff',
                 items: clone(victoryReceipt.loot),
                 xp: Number(victoryReceipt.xp || 0),
-                silver: Number(victoryReceipt.silver || 0)
+                silver: Number(victoryReceipt.silver || 0),
+                keystoneSalvage: Number(victoryReceipt.keystoneSalvage || 0)
             });
         }
 
@@ -1316,6 +1317,7 @@ export function createAethermoorUi(api) {
         loot = null,
         xp = 0,
         silver = 0,
+        keystoneSalvage = 0,
         fromQueue = false
     }) {
         addAethermoorPanelStyles();
@@ -1435,6 +1437,16 @@ export function createAethermoorUi(api) {
                 summaryNodes.push(el('b', { style: { color: '#ffd166' }, text: `+${silverTotal} silver` }));
             }
             rows.push(el('div', { style: { marginTop: '4px' } }, ...summaryNodes));
+        }
+
+        if (Number(keystoneSalvage || 0) > 0) {
+            rows.push(el('div', {
+                style: { marginTop: '2px', color: '#9caab8', fontSize: '10px' }
+            },
+                el('span', { text: 'incl. ' }),
+                el('b', { style: { color: '#ffd166' }, text: `+${keystoneSalvage}s` }),
+                el('span', { text: " Magpie's Fang salvage" })
+            ));
         }
 
         for (const entry of items || []) {
@@ -4662,12 +4674,21 @@ function gearItemSummary(item) {
     ].filter(Boolean).join(' · ');
 }
 
+    /*
+     * Magpie's Fang salvage preview. Mirrors the authoritative payout
+     * formula in finalizeEncounterRewards(): ceil(trinket power / 4),
+     * minimum 1, once per victorious encounter while Tansy stands.
+     */
+    function magpieSalvageFromPower(power) {
+        return Math.max(1, Math.ceil(Number(power || 0) / 4));
+    }
+
     function keystoneEffectText(item, stats, level) {
         if (!item?.trinket?.id) return 'No Keystone ability';
         const power = trinketBudget(item, stats.luk, level);
         switch (item.trinket.id) {
-            case 'keen_edge':
-                return `Opening strike: ${power} damage with spillover.`;
+            case 'magpie_fang':
+                return `Victory: weasels salvage +${magpieSalvageFromPower(power)}s (Tansy standing at victory).`;
             case 'umbral_ward':
                 return `Absorbs up to ${power} Veil damage per turn for 1 loose weasel.`;
             case 'thorns_ward': {
@@ -4766,7 +4787,7 @@ function gearItemSummary(item) {
             },
             {
                 label: 'Crew FIN', value: String(stats.luk), sub: `Trinket: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} · Flee: +${fleeBonus}`, accent: '#ffd166',
-                tooltip: `CREW FINESSE (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + FIN / (FIN + 10 + 2 × Lv ${level})).\n• Visor Exposed: When an enemy rolls 1 while Tansy uses Visor, the next hit deals +${stats.luk} bonus damage.\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(FIN / 5), max +3; need 6+ to flee).`
+                tooltip: `CREW FINESSE (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + FIN / (FIN + 10 + 2 × Lv ${level})).\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(FIN / 5), max +3; need 6+ to flee).`
             },
             {
                 label: "Q'tik HP", value: `${crew.qtik.hp}/${stats.qtikMaxHp}`, sub: `Regen: +${stats.regen}/exch`, accent: '#38bdf8',
@@ -4823,10 +4844,10 @@ function gearItemSummary(item) {
             let trinketTip = '';
             if (raw.trinket?.name) {
                 let dynamicDetails = raw.trinket.summary;
-                if (raw.trinket.id === 'umbral_ward' || raw.trinket.id === 'keen_edge' || raw.trinket.id === 'thorns_ward') {
+                if (raw.trinket.id === 'umbral_ward' || raw.trinket.id === 'magpie_fang' || raw.trinket.id === 'thorns_ward') {
                     const budget = trinketBudget(raw, stats.luk, level);
                     if (raw.trinket.id === 'umbral_ward') dynamicDetails = `1/turn: sacrifices 1 loose weasel to absorb up to ${budget} damage aimed at Tansy`;
-                    if (raw.trinket.id === 'keen_edge') dynamicDetails = `Ex1: bonus single-target strike for ${budget} damage (spills overkill)`;
+                    if (raw.trinket.id === 'magpie_fang') dynamicDetails = `Victory: weasels salvage +${magpieSalvageFromPower(budget)}s (Tansy standing at victory)`;
                     if (raw.trinket.id === 'thorns_ward') {
                         const thornsDmg = Math.max(2, Math.round(stat * 1.5 + stats.def * 0.5));
                         dynamicDetails = `1/turn: reflects ${thornsDmg} damage on first frontline hit`;
@@ -5462,8 +5483,8 @@ function gearItemSummary(item) {
                 effects: [
                     `Keystone effectiveness: +${((finesseMultiplier - 1) * 100).toFixed(1)}%.`,
                     `Escape chance: ${fleeChance}%.`,
-                    ...(tansyKeystone?.trinket.id === 'keen_edge'
-                        ? [`Executioner’s Fang: ${tansyPower} bonus damage on the opening exchange.`]
+                    ...(tansyKeystone?.trinket.id === 'magpie_fang'
+                        ? [`Magpie's Fang: +${magpieSalvageFromPower(tansyPower)}s salvage per victorious encounter while Tansy stands.`]
                         : []),
                     ...(tansyKeystone?.trinket.id === 'umbral_ward'
                         ? [`Umbral Ward: absorbs up to ${tansyPower} damage once per turn at the cost of one loose Shadow-Weasel.`]
@@ -5688,8 +5709,8 @@ function gearItemSummary(item) {
             if (keystone) {
                 let description = keystone.trinket.summary;
 
-                if (keystone.trinket.id === 'keen_edge') {
-                    description = `Opening exchange: strikes for ${tansyPower} bonus damage. Excess damage spills into another living foe.`;
+                if (keystone.trinket.id === 'magpie_fang') {
+                    description = `Victory salvage: after each victorious encounter, Tansy's Shadow-Weasels recover +${magpieSalvageFromPower(tansyPower)}s (FIN-scaled) while Tansy stands. No in-combat effect.`;
                 } else if (keystone.trinket.id === 'umbral_ward') {
                     description = `Once per turn, sacrifices one loose Shadow-Weasel to absorb up to ${tansyPower} incoming Veil damage.`;
                 } else if (keystone.trinket.id === 'thorns_ward') {
@@ -6438,9 +6459,13 @@ function gearItemSummary(item) {
 
         const lines = [
             `+${receipt.xp} XP · +${receipt.silver}s`,
+            ...(Number(receipt.keystoneSalvage || 0) > 0
+                ? [`Magpie's Fang salvage: +${receipt.keystoneSalvage}s (included in the silver above).`]
+                : []),
             ...(receipt.loot || []).map(entry =>
                 `Loot: ${lootLabel(entry)}`
             ),
+
             ...(receipt.levelUps || []).map(change =>
                 `Reached level ${change.level}.`
             ),
@@ -8991,11 +9016,9 @@ function gearItemSummary(item) {
             (menderTurnDrain > 0 ? ` · Mender +${menderTurnDrain} drain/heal` : '') +
             (exposed > 0 ? ` · +${exposed} Exposed` : '');
 
-        let trinketTurnBonus = 0;
         let trinketNote = '';
-        if (trinketId === 'keen_edge') {
-            trinketTurnBonus = trinketPower;
-            trinketNote = ` · Fang +${trinketPower}`;
+        if (trinketId === 'magpie_fang') {
+            trinketNote = ` · Magpie's Fang: +${magpieSalvageFromPower(trinketPower)}s on victory`;
         } else if (trinketId === 'umbral_ward') {
             trinketNote = activeWeasels > 0
                 ? ` · Umbral Ward: absorbs ${trinketPower} (1 weasel)`
@@ -9037,8 +9060,8 @@ function gearItemSummary(item) {
                     : rawMaxEx + exposed
             );
 
-            const turnMin = firstMin + minEx * 2 + trinketTurnBonus;
-            const turnMax = firstMax + maxEx * 2 + trinketTurnBonus;
+            const turnMin = firstMin + minEx * 2;
+            const turnMax = firstMax + maxEx * 2;
             const foeScope =
 
                 (livingFoes.length > 1 ? ` · AoE hits all ${livingFoes.length} foes` : '') +
@@ -9050,8 +9073,8 @@ function gearItemSummary(item) {
 
         const minEx = Math.max(1, effectiveAtk - targetDef + 2 + vitalsBonus) + fireDmg;
         const maxEx = Math.max(1, effectiveAtk - targetDef + 6 + vitalsBonus) + fireDmg;
-        const turnMin = minEx * 3 + exposed + trinketTurnBonus;
-        const turnMax = maxEx * 3 + exposed + trinketTurnBonus;
+        const turnMin = minEx * 3 + exposed;
+        const turnMax = maxEx * 3 + exposed;
 
         return `Combo (${qLabel} + ${tLabel} vs ${targetLabel || 'target'}): ` +
             `~${turnMin}–${turnMax} turn (~${minEx}–${maxEx}/exch ×3${trinketNote}${exposedNote})`;

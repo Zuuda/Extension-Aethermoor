@@ -53,6 +53,20 @@ import {
     gearAllocation,
     normalizeMatrixInventory,
     normalizeEquipmentIdentities,
+    isCrewEquipment,
+    establishEquipmentIdentity,
+    equipmentCommissionProvenance,
+    recordEquipmentRefit,
+    matrixStackKey,
+    matrixQuantity,
+    matrixDisplayName,
+    consumeAetherMatrix,
+    equipmentResaleValue,
+    matrixResaleQuote,
+    blacksmithLaborQuote,
+    blacksmithMaterialOptions,
+    blacksmithEquipmentQuote,
+    availableEquipmentFinishes,
     lukTrinketMultiplier,
     equippedTrinket,
     trinketBudget,
@@ -297,14 +311,44 @@ import { createAethermoorUi } from './ui.js';
  *   combat, treasure, world generation and social RNG.
  * - Historical equipment preserves its existing statistics and
  *   appearance. Unknown commissioning provenance remains unknown.
- * - Future commissions establish original region and settlement
- *   provenance. Refits preserve identity, provenance, cosmetic
- *   appearance and Keystone ability while replacing mechanical
- *   power and applicable ordinary equipment finishes.
+ * - Genuine commissions establish original region and settlement
+ *   provenance. Refits preserve identity, provenance, appearance,
+ *   owner, current location and Keystone ability while replacing
+ *   mechanical power and applicable ordinary equipment finishes.
  * - Refit history tracks total refits and distinct refit regions.
  *   The previous Matrix is destroyed, never returned to inventory.
+ * - BLACKSMITH_RULES owns equipment reclamation and minimum refit
+ *   labor. AETHER_MATRIX_CATALOG owns material and commission rates.
  * - Equipment and Matrix resale are distinct reclamation systems.
- *   Future pricing must prevent profitable circular transactions.
+ *   Matrix resale privileges apply once to aggregate sale value.
+ * - blacksmithLaborQuote() combines finish pricing and applicable
+ *   discounts before rounding. Reclamation credit applies afterward
+ *   and can never produce a separate silver payment.
+ * - Refitting costs the equivalent commission less equipment
+ *   reclamation credit, subject to minimum labor. Unused credit
+ *   is forfeited. Refitting never recovers a physical Matrix.
+ * - blacksmithEquipmentQuote() resolves manufacturing results.
+ *   planBlacksmithExchange() owns authoritative exchange planning,
+ *   material reservations, sales, ownership changes and pricing.
+ * - resolveVendorSelection() returns detached quotations without
+ *   a state property. resolveVendorTradeCommit() reconstructs the
+ *   transaction against current inventory and settlement authority.
+ * - Never trust UI-provided prices, discount rates, allocations,
+ *   equipment objects, provenance or material availability.
+ * - Equipment refits identify owned items by permanent equipmentId,
+ *   not mutable bag positions. Sale and refit of the same item are
+ *   mutually exclusive. Shared Matrix demand cannot exceed stock.
+ * - Commissioned equipment is bound. Direct equipping returns
+ *   displaced equipment to the bag without automatically selling it.
+ * - synchronizeEquipmentStats() adjusts current health proportionally
+ *   once per complete equipment exchange, avoiding intermediate
+ *   rounding. Crafting never heals a fallen protagonist.
+ * - Common stock and the historical purchasing interface currently
+ *   remain as compatibility adapters for stock naming, settlement
+ *   narration and the old UI. Legacy purchases use genuine modern
+ *   commissions rather than an independent manufacturing path.
+ * - Transitional wearable treasure and random Keystone acquisition
+ *   remain active until dedicated crafting UI and treasure conversion.
  * - Fictional civilian possessions are independent of combat gear
  *   and do not occupy equipment slots or grant combat attributes.
  *
@@ -4285,9 +4329,19 @@ function evaluateAethermoorAchievements(
         stats.curiosSold += 1;
         stats.shopSilver += Number(caseResult?.silverGained || 0);
     }
-    if (oneCase?.kind === 'vendor' && oneCase.action === 'commit') {
-        stats.shopSilver += Number(caseResult?.receipt?.proceeds || 0);
+    if (
+        oneCase?.kind === 'vendor' &&
+        ['buy', 'commit'].includes(oneCase.action)
+    ) {
+        /*
+         * Reclamation credit is not income. Only actual proceeds
+         * from equipment and Matrix sales count as shop earnings.
+         */
+        stats.shopSilver += Number(
+            caseResult?.receipt?.proceeds || 0
+        );
     }
+
     if (
         oneCase?.kind === 'gear' &&
         oneCase.action === 'equip' &&
@@ -4317,12 +4371,18 @@ function evaluateAethermoorAchievements(
               ? savedPrimarySettlement(beforeState, beforeState.zone)
               : null)
         : null;
-    const shopDiscount = settlementRepDiscount(beforeState, shopSettlement);
+    const shopDiscount = settlementRepDiscount(
+        beforeState,
+        shopSettlement
+    );
+
     if (
-        (oneCase?.kind === 'vendor' &&
-            oneCase.action === 'commit' &&
-            (caseResult?.receipt?.bought?.length || 0) > 0 &&
-            shopDiscount.smithPct > 0) ||
+        (
+            oneCase?.kind === 'vendor' &&
+            ['buy', 'commit'].includes(oneCase.action) &&
+            (caseResult?.receipt?.work?.length || 0) > 0 &&
+            shopDiscount.smithPct > 0
+        ) ||
         (oneCase?.kind === 'herbalist' &&
             oneCase.action === 'commit' &&
             (caseResult?.receipt?.choices || []).some(c => c.side === 'buy') &&
@@ -13661,17 +13721,110 @@ function resolveQuestAction(test) {
 
 function scaleHpForMaxChange(currentHp, oldMax, newMax) {
     if (currentHp <= 0) return 0;
-    if (oldMax <= 0 || currentHp >= oldMax) return newMax;
-    if (oldMax === newMax) return Math.min(newMax, currentHp);
-    return Math.max(1, Math.min(newMax, Math.round((currentHp * newMax) / oldMax)));
+
+    if (oldMax <= 0 || currentHp >= oldMax) {
+        return newMax;
+    }
+
+    if (oldMax === newMax) {
+        return Math.min(newMax, currentHp);
+    }
+
+    return Math.max(
+        1,
+        Math.min(
+            newMax,
+            Math.round((currentHp * newMax) / oldMax)
+        )
+    );
 }
 
-function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
-    assert(stateInput && typeof stateInput === 'object', 'gear equip requires state');
-    const state = clone(stateInput);
+/*
+ * Synchronize equipment changes once per complete transaction.
+ *
+ * Several sales, commissions or refits may affect the same
+ * protagonist in one exchange. Repeatedly scaling HP after each
+ * intermediate operation would introduce unnecessary rounding
+ * and allow the order of selections to affect the outcome.
+ *
+ * The original derived maxima and the completed equipment set
+ * are the only two health references that matter.
+ */
+function synchronizeEquipmentStats(crew, beforeStats) {
+    const afterStats = derived(crew);
 
-    // Keystone choice and equipment are committed when combat begins.
-    // Spotted encounters still allow preparation before engagement.
+    crew.qtik.hp = scaleHpForMaxChange(
+        crew.qtik.hp,
+        beforeStats.qtikMaxHp,
+        afterStats.qtikMaxHp
+    );
+
+    crew.tansy.hp = scaleHpForMaxChange(
+        crew.tansy.hp,
+        beforeStats.tansyMaxHp,
+        afterStats.tansyMaxHp
+    );
+
+    crew.qtik.maxHp = afterStats.qtikMaxHp;
+    crew.qtik.def = afterStats.def;
+    crew.qtik.regen = afterStats.regen;
+    crew.tansy.maxHp = afterStats.tansyMaxHp;
+
+    return afterStats;
+}
+
+/*
+ * Public inventory equipment operation.
+ * Preserve its existing detached-state contract and result shape.
+ */
+function equipBagItem(
+    stateInput,
+    itemIndex,
+    requestedSlot = null
+) {
+    assert(
+        stateInput && typeof stateInput === 'object',
+        'Gear equip requires state'
+    );
+
+    const state = clone(stateInput);
+    const beforeStats = derived(state.crew);
+
+    const exchange = equipReserveItemInPlace(
+        state,
+        itemIndex,
+        requestedSlot
+    );
+
+    const afterStats = synchronizeEquipmentStats(
+        state.crew,
+        beforeStats
+    );
+
+    return {
+        ok: true,
+        equipped: exchange.equipped,
+        replaced: exchange.replaced,
+        derivedBefore: beforeStats,
+        derivedAfter: afterStats,
+        state
+    };
+}
+
+/*
+ * Shared physical exchange for ordinary inventory operations
+ * and Blacksmith commissions delivered directly into a worn slot.
+ *
+ * The caller owns the detached transaction and handles aggregate
+ * current-HP adjustment after all equipment changes are complete.
+ * Displaced equipment returns to the bag with its identity intact.
+ */
+function equipReserveItemInPlace(
+    state,
+    itemIndex,
+    requestedSlot = null
+) {
+    // Spotted encounters still allow preparation.
     assert(
         state.encounter?.status !== 'active',
         'Equipment cannot be changed during active combat.'
@@ -13748,9 +13901,9 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
         );
     }
 
-    const oldDerived = derived(state.crew);
-    const character = state.crew[item.owner];
-    const oldItem = state.crew.gear[item.owner][targetSlot] || null;
+    const oldItem =
+        state.crew.gear[item.owner][targetSlot] || null;
+
     const equippedItem = {
         ...item,
         slot: targetSlot,
@@ -13801,24 +13954,9 @@ function equipBagItem(stateInput, itemIndex, requestedSlot = null) {
 
     state.crew.gear[item.owner][targetSlot] = equippedItem;
 
-    const newDerived = derived(state.crew);
-
-    // Preserve HP proportionally when MaxHP changes so swapping Vitality gear never knocks a wounded character to 0 HP.
-    const maxKey = item.owner === 'qtik' ? 'qtikMaxHp' : 'tansyMaxHp';
-    character.hp = scaleHpForMaxChange(character.hp, oldDerived[maxKey], newDerived[maxKey]);
-
-    state.crew.qtik.maxHp = newDerived.qtikMaxHp;
-    state.crew.qtik.def = newDerived.def;
-    state.crew.qtik.regen = newDerived.regen;
-    state.crew.tansy.maxHp = newDerived.tansyMaxHp;
-
     return {
-        ok: true,
         equipped: equippedItem,
-        replaced: oldItem,
-        derivedBefore: oldDerived,
-        derivedAfter: newDerived,
-        state
+        replaced: oldItem
     };
 }
 
@@ -14015,31 +14153,294 @@ function resolveTradeAction(test) {
 }
 
 /*
- * Validates and prices a vendor trade basket against current state.
- * Called internally by resolveVendorTradeCommit() before mutating gear or silver.
+ * ================================================================
+ * BLACKSMITH — AUTHORITATIVE QUOTATIONS AND TRANSACTIONS
+ * ================================================================
+ *
+ * Adventuring supplies exceptional materials.
+ * Civilization supplies expertise.
+ * Silver pays for the labor.
+ *
+ * A quotation and a commit execute the same transaction planner.
+ * A quotation discards its detached working state. A commit returns
+ * that state to the ordinary serialized persistence boundary.
+ *
+ * Never trust UI-provided equipment objects, allocations, prices,
+ * discounts, reclamation values, material availability or history.
+ *
+ * Native basket shape:
+ *
+ * {
+ *     work: [
+ *         {
+ *             service: 'commission',
+ *             owner: 'tansy',
+ *             slot: 'weapon',
+ *             material: { rarity: 'rare', rawStat: 5 },
+ *             finishId: 'standard',
+ *             delivery: 'equip'
+ *         },
+ *         {
+ *             service: 'refit',
+ *             equipmentId: 'equipment-7',
+ *             material: { rarity: 'epic', rawStat: 7 },
+ *             finishId: 'standard'
+ *         }
+ *     ],
+ *     sell: [
+ *         { location: 'bag', index: 0 },
+ *         { location: 'worn', owner: 'qtik', slot: 'ring1' }
+ *     ],
+ *     sellMatrices: [
+ *         { rarity: 'uncommon', rawStat: 3, quantity: 2 }
+ *     ],
+ *     allowKeystoneSales: false
+ * }
+ *
+ * A Keystone commission additionally supplies abilityId.
+ * A refit always preserves its existing ability.
+ *
+ * The temporary legacy buy adapter supports the old Common shop
+ * interface until the dedicated Blacksmith UI replaces it.
  */
-function resolveVendorSelection(test) {
-    assert(test.state && typeof test.state === 'object', 'Vendor selection requires saved state');
-    const state = clone(test.state);
-    const settlement = freeZoneSettlement(state);
-    assert(settlement, 'Trade selection requires presence at the open shop');
 
+/*
+ * Resolve a specific physical item without relying on a mutable
+ * bag index. Worn rings carry their actual equipped finger.
+ */
+function findBlacksmithEquipment(state, equipmentId) {
     assert(
-        settlement && !state.currentJourney && !['active', 'spotted'].includes(state.encounter?.status),
-        'Trade selection requires presence at the open shop'
-    );
-    const basket = test.basket;
-
-    assert(
-        basket &&
-        Array.isArray(basket.buy) &&
-        Array.isArray(basket.sell) &&
-        basket.buy.length + basket.sell.length > 0,
-        'Select at least one item to trade'
+        typeof equipmentId === 'string' &&
+        /^equipment-[1-9]\d*$/.test(equipmentId),
+        'Select an owned item to refit'
     );
 
-    const allowKeystoneSales =
-        basket.allowKeystoneSales === true;
+    const matches = [];
+
+    for (const [owner, slots] of [
+        ['tansy', TANSY_SLOTS],
+        ['qtik', QTIK_SLOTS]
+    ]) {
+        for (const slot of slots) {
+            const item = state.crew.gear[owner]?.[slot];
+
+            if (item?.equipmentId === equipmentId) {
+                matches.push({
+                    location: 'worn',
+                    owner,
+                    slot,
+                    item
+                });
+            }
+        }
+    }
+
+    state.inventory.bagReserves.forEach((item, index) => {
+        if (item?.equipmentId === equipmentId) {
+            matches.push({
+                location: 'bag',
+                index,
+                owner: item.owner,
+                slot: item.slot,
+                item
+            });
+        }
+    });
+
+    assert(
+        matches.length === 1 &&
+        isCrewEquipment(matches[0].item),
+        'The selected equipment is no longer uniquely owned'
+    );
+
+    return matches[0];
+}
+
+/*
+ * Display labels are created by the regional stock naming system.
+ * The owner and mechanical allocation are independent of appearance.
+ *
+ * Refits never consult this function: they retain the original name.
+ */
+function blacksmithCommissionName(state, quote) {
+    const ownerName = quote.owner === 'qtik'
+        ? "Q'tik"
+        : 'Tansy';
+
+    if (quote.isKeystone) {
+        const key = gearCosmeticStockKey(
+            quote.owner,
+            quote.slot,
+            quote.trinket.id
+        );
+
+        return cosmeticStockName(
+            state,
+            key,
+            quote.trinket.name,
+            state.zone
+        );
+    }
+
+    const slotNames = {
+        weapon: 'Focus',
+        gloves: 'Bracers',
+        chest: 'Chest',
+        trousers: 'Trousers',
+        headgear: 'Headgear',
+        boots: 'Boots',
+        ring1: 'Ring 1',
+        ring2: 'Ring 2',
+        wristCuffs: 'Wrist Cuffs'
+    };
+
+    const fallback = [
+        ownerName,
+        ZONE_LOOT_MATERIALS[state.zone],
+        slotNames[quote.slot] || quote.slot
+    ].join(' ');
+
+    return cosmeticStockName(
+        state,
+        gearCosmeticStockKey(
+            quote.owner,
+            quote.slot,
+            null
+        ),
+        fallback,
+        state.zone
+    );
+}
+
+/*
+ * These are the mechanical properties replaced by a refit.
+ * Original identity, appearance and acquisition provenance are
+ * deliberately excluded from this block.
+ */
+function blacksmithMechanicalFields(quote) {
+    return {
+        owner: quote.owner,
+        slot: quote.slot,
+        variant: null,
+
+        rarity: quote.rarity,
+        rarityColor: quote.rarityColor,
+
+        rawStat: quote.rawStat,
+        allocation: clone(quote.allocation),
+        bonus: clone(quote.bonus),
+
+        finishId: quote.finishId,
+        qualityRoll: quote.qualityRoll,
+
+        sellValue: quote.sellValue,
+
+        bound: true,
+        classRestricted: false,
+        tradeStreamEligible: false,
+
+        ...(quote.isKeystone
+            ? {
+                keystoneAllocationVersion: 1,
+                trinket: clone(quote.trinket)
+            }
+            : {})
+    };
+}
+
+/*
+ * Manufacture a genuinely new, individually identified item.
+ * Equipment identity is allocated only on detached working state.
+ */
+function manufactureBlacksmithEquipment(
+    state,
+    settlement,
+    quote
+) {
+    const item = {
+        name: blacksmithCommissionName(state, quote),
+
+        ...blacksmithMechanicalFields(quote),
+
+        acquiredFrom: 'blacksmith',
+        cost: quote.pricing.cost
+    };
+
+    establishEquipmentIdentity(
+        state.inventory,
+        item,
+        equipmentCommissionProvenance(
+            state,
+            settlement
+        )
+    );
+
+    return item;
+}
+
+/*
+ * Replace the mechanically active material of an existing item.
+ * There is no old-Matrix recovery and no ability reforging.
+ *
+ * Preserve original purchase cost as historical provenance.
+ * Future resale always follows the new raw stat.
+ */
+function refitBlacksmithEquipment(
+    state,
+    target,
+    quote
+) {
+    const item = target.item;
+    const originalId = item.equipmentId;
+    const originalName = item.name;
+    const originalAbility = item.trinket?.id || null;
+
+    const worn = target.location === 'worn';
+
+    Object.assign(
+        item,
+        blacksmithMechanicalFields(quote)
+    );
+
+    if (worn) {
+        item.stat = quote.rawStat;
+    } else {
+        delete item.stat;
+    }
+
+    recordEquipmentRefit(
+        item,
+        state.zone
+    );
+
+    assert(
+        item.equipmentId === originalId &&
+        item.name === originalName &&
+        (item.trinket?.id || null) === originalAbility,
+        'Refitting changed permanent equipment identity'
+    );
+
+    return item;
+}
+
+/*
+ * Translate legacy Common stock selections into genuine modern
+ * commissions. The old shop interface does not manufacture items
+ * itself or bypass the new economy.
+ *
+ * Remove this adapter after the old purchasing UI is retired.
+ */
+function legacyBlacksmithWorkOrders(state, basket) {
+    const purchases = basket.buy || [];
+
+    assert(
+        Array.isArray(purchases),
+        'Invalid legacy Blacksmith purchases'
+    );
+
+    if (purchases.length === 0) {
+        return [];
+    }
 
     const stock = resolveVendorAction({
         action: 'stock',
@@ -14047,231 +14448,896 @@ function resolveVendorSelection(test) {
         state
     });
 
-    const seenBuys = new Set();
-    const seenSales = new Set();
+    const selected = new Set();
 
-    const buy = basket.buy.map(choice => {
-        const entry = stock.catalog.find(item => item.number === choice.number);
-        assert(entry, `Unknown shop row ${choice.number}`);
+    return purchases.map(choice => {
         assert(
-            entry.variants.some(option => option.variant === choice.variant),
-            `Invalid tuning for shop row ${choice.number}`
+            choice &&
+            Number.isInteger(choice.number),
+            'Invalid legacy Blacksmith selection'
+        );
+
+        const entry = stock.catalog.find(
+            row => row.number === choice.number
+        );
+
+        assert(
+            entry,
+            `Unknown shop row ${choice.number}`
+        );
+
+        assert(
+            choice.variant == null ||
+            choice.variant === '',
+            'Legacy Blacksmith purchases support Standard equipment only'
         );
 
         const key = `${entry.owner}:${entry.slot}`;
-        assert(!seenBuys.has(key), `Select only one replacement for ${key}`);
-        seenBuys.add(key);
+
+        assert(
+            !selected.has(key),
+            `Select only one Common replacement for ${key}`
+        );
+
+        selected.add(key);
+
+        const sellingWorn = (basket.sell || []).some(
+            sale =>
+                sale?.location === 'worn' &&
+                sale.owner === entry.owner &&
+                sale.slot === entry.slot
+        );
+
+        assert(
+            entry.upgradeable || sellingWorn,
+            `${entry.owner} ${entry.slot} already meets the vendor floor`
+        );
 
         return {
-            number: entry.number,
+            service: 'commission',
             owner: entry.owner,
             slot: entry.slot,
-            variant: choice.variant,
-            price: entry.price
+
+            material: {
+                rarity: 'common'
+            },
+
+            finishId: 'standard',
+            delivery: 'bag'
         };
     });
+}
 
-    const sell = basket.sell.map(choice => {
-        const key = choice.location === 'worn'
-            ? `worn:${choice.owner}:${choice.slot}`
-            : `bag:${choice.index}`;
+/*
+ * Validate a selected equipment sale against pre-transaction
+ * ownership. Stable identity may supplement the bag index but
+ * never substitutes for the ordinary inventory revision guard.
+ */
+function resolveBlacksmithEquipmentSale(
+    state,
+    choice,
+    allowKeystoneSales
+) {
+    assert(
+        choice &&
+        ['worn', 'bag'].includes(choice.location),
+        'Select an equipped or reserve item to sell'
+    );
 
-        assert(
-            !seenSales.has(key),
-            `Duplicate sale: ${key}`
-        );
+    let item;
+    let key;
+    let location;
 
-        seenSales.add(key);
-
-        const item = choice.location === 'worn'
-            ? state.crew.gear?.[choice.owner]?.[choice.slot]
-            : choice.location === 'bag'
-                ? state.inventory?.bagReserves?.[choice.index]
+    if (choice.location === 'worn') {
+        const slots = choice.owner === 'tansy'
+            ? TANSY_SLOTS
+            : choice.owner === 'qtik'
+                ? QTIK_SLOTS
                 : null;
 
-        const statVal = item?.rawStat ?? item?.stat;
-
         assert(
-            item &&
-            Number.isInteger(statVal) &&
-            statVal > 0,
-            `Selected item is unavailable: ${key}`
+            slots?.includes(choice.slot),
+            'Invalid equipped-item sale selection'
         );
 
-        const isKeystone = Boolean(item.trinket?.id);
+        item = state.crew.gear[choice.owner]?.[choice.slot];
 
-        assert(
-            !isKeystone || allowKeystoneSales,
-            'Keystone Trinkets are protected. Explicitly enable Keystone sales before selling one.'
-        );
+        key = `worn:${choice.owner}:${choice.slot}`;
 
-        return {
-            location: choice.location,
-            ...(choice.location === 'worn'
-                ? {
-                    owner: choice.owner,
-                    slot: choice.slot
-                }
-                : {
-                    index: choice.index
-                }),
-            item: clone(item),
-            isKeystone,
-            proceeds: 2 * statVal
+        location = {
+            location: 'worn',
+            owner: choice.owner,
+            slot: choice.slot
         };
-    });
-
-    const cost = buy.reduce((total, item) => total + item.price, 0);
-    const proceeds = sell.reduce((total, item) => total + item.proceeds, 0);
-    const purseAfter = state.crew.purse + proceeds - cost;
-    assert(purseAfter >= 0, `Trade would leave the crew ${-purseAfter}s short`);
-
-    // Equal-or-worse purchases are forbidden unless the worn item in that slot is sold in the same exchange.
-    for (const choice of buy) {
-        const wornStat = Number(state.crew.gear?.[choice.owner]?.[choice.slot]?.stat || 0);
-        const sellingWorn = sell.some(
-            item => item.location === 'worn' && item.owner === choice.owner && item.slot === choice.slot
+    } else {
+        int(
+            choice.index,
+            'Blacksmith reserve sale index'
         );
-        assert(sellingWorn || wornStat < stock.stat, `${choice.owner} ${choice.slot} already meets the vendor floor`);
+
+        assert(
+            choice.index < state.inventory.bagReserves.length,
+            'Selected reserve item is no longer available'
+        );
+
+        item = state.inventory.bagReserves[choice.index];
+        key = `bag:${choice.index}`;
+
+        location = {
+            location: 'bag',
+            index: choice.index
+        };
     }
 
+    assert(
+        item &&
+        Number.isSafeInteger(item.stat ?? item.rawStat) &&
+        (item.stat ?? item.rawStat) > 0,
+        `Selected equipment is unavailable: ${key}`
+    );
+
+    if (choice.equipmentId != null) {
+        assert(
+            item.equipmentId === choice.equipmentId,
+            'The selected equipment changed. Reopen the Blacksmith.'
+        );
+    }
+
+    const isKeystone = Boolean(item.trinket?.id);
+
+    assert(
+        !isKeystone || allowKeystoneSales === true,
+        'Keystone Trinkets are protected. Explicitly enable Keystone sales before selling one.'
+    );
+
     return {
-        ok: true,
-        action: 'stage',
-        basket: {
-            settlementId: settlement.id,
-            zone: state.zone,
-            buy,
-            sell,
-            allowKeystoneSales,
-            cost,
-            proceeds,
-            purseBefore: state.crew.purse,
-            purseAfter
-        },
-        state
+        key,
+        ...location,
+
+        equipmentId: item.equipmentId || null,
+        name: item.name || 'Unnamed gear',
+
+        item: clone(item),
+        isKeystone,
+
+        proceeds: equipmentResaleValue(item)
     };
 }
 
 /*
- * Direct-confirm vendor trade. Validates the submitted basket against
- * current state and applies all sales, purchases, and silver changes atomically.
+ * Build a native work-order quotation from real owned equipment
+ * and the actual stored Matrix collection.
+ *
+ * Refits identify their target exclusively by equipment ID.
+ * The caller cannot provide an alternative owner, item identity
+ * or fabricated source allocation.
  */
-function resolveVendorTradeCommit(test) {
-    assert(test.state && typeof test.state === 'object', 'Trade commit requires saved state');
-    const state = clone(test.state);
-    const settlement = freeZoneSettlement(state);
-    assert(settlement, 'The crew must be free at a saved settlement to trade');
-
-    const requested = test.basket;
+function resolveBlacksmithWorkOrder(
+    state,
+    order,
+    pricingContext
+) {
     assert(
-        requested && Array.isArray(requested.buy) && Array.isArray(requested.sell),
-        'Select at least one item to trade'
+        order &&
+        typeof order === 'object' &&
+        !Array.isArray(order) &&
+        ['commission', 'refit'].includes(order.service),
+        'Invalid Blacksmith work order'
     );
-    const checked = resolveVendorSelection({
+
+    const isRefit = order.service === 'refit';
+
+    const target = isRefit
+        ? findBlacksmithEquipment(
+            state,
+            order.equipmentId
+        )
+        : null;
+
+    if (isRefit) {
+        assert(
+            order.owner == null ||
+            order.owner === target.owner,
+            'Refitting cannot change the recipient'
+        );
+
+        assert(
+            order.slot == null ||
+            order.slot === target.slot,
+            'Refitting cannot move an item to another slot'
+        );
+
+        assert(
+            order.delivery == null ||
+            order.delivery === target.location,
+            'Refitting must preserve the current equipment location'
+        );
+    } else {
+        assert(
+            order.equipmentId == null,
+            'New commissions cannot reuse an existing equipment ID'
+        );
+    }
+
+    const owner = target?.owner ?? order.owner;
+    const slot = target?.slot ?? order.slot;
+
+    const delivery = isRefit
+        ? target.location
+        : order.delivery ?? 'bag';
+
+    assert(
+        isRefit ||
+        ['bag', 'equip'].includes(delivery),
+        'Commission delivery must be Equip or Bag'
+    );
+
+    const quote = blacksmithEquipmentQuote(
         state,
-        action: 'stage',
-        basket: {
-            buy: requested.buy.map(({ number, variant }) => ({
-                number,
-                variant
-            })),
-            sell: requested.sell.map(item =>
-                item.location === 'worn'
-                    ? {
-                        location: 'worn',
-                        owner: item.owner,
-                        slot: item.slot
-                    }
-                    : {
-                        location: 'bag',
-                        index: item.index
-                    }
-            ),
-            allowKeystoneSales:
-                requested.allowKeystoneSales === true
+        {
+            owner,
+            slot,
+            material: order.material,
+            finishId: order.finishId ?? 'standard',
+            abilityId: order.abilityId ?? null,
+            existingItem: target?.item || null
+        },
+        pricingContext
+    );
+
+    assert(
+        !quote.unchanged,
+        'This refit would leave the equipment mechanically unchanged'
+    );
+
+    const original = target
+        ? clone(target.item)
+        : null;
+
+    return {
+        ...quote,
+
+        name: original?.name ||
+            blacksmithCommissionName(state, quote),
+
+        delivery,
+
+        equipmentId: original?.equipmentId || null,
+        original,
+
+        cost: quote.pricing.cost
+    };
+}
+
+/*
+ * Prepare a complete exchange on detached working state.
+ *
+ * Validation is performed against the original inventory before
+ * any sale, refit or equipment displacement changes bag indices.
+ *
+ * Sale proceeds may pay for labor in the same exchange.
+ * A selected material cannot simultaneously be sold and consumed.
+ */
+function planBlacksmithExchange(test) {
+    assert(
+        test.state &&
+        typeof test.state === 'object',
+        'Blacksmith exchange requires saved state'
+    );
+
+    const state = clone(test.state);
+
+    const settlement = freeZoneSettlement(state);
+
+    assert(
+        settlement,
+        'Visit a free settlement to use the Blacksmith'
+    );
+
+    assert(
+        test.zone == null ||
+        test.zone === state.zone,
+        'The selected Blacksmith belongs to another region'
+    );
+
+    ensureEquipmentInventory(state);
+
+    const basket = test.basket;
+
+    assert(
+        basket &&
+        typeof basket === 'object' &&
+        !Array.isArray(basket),
+        'Choose a Blacksmith service'
+    );
+
+    if (basket.settlementId != null) {
+        assert(
+            basket.settlementId === settlement.id,
+            'The selected Blacksmith is no longer available here'
+        );
+    }
+
+    if (basket.zone != null) {
+        assert(
+            basket.zone === state.zone,
+            'The Blacksmith basket belongs to another region'
+        );
+    }
+
+    const requestedWork = basket.work ?? [];
+    const requestedSales = basket.sell ?? [];
+    const requestedMatrices = basket.sellMatrices ?? [];
+    const legacyPurchases = basket.buy ?? [];
+
+    assert(
+        Array.isArray(requestedWork) &&
+        Array.isArray(requestedSales) &&
+        Array.isArray(requestedMatrices) &&
+        Array.isArray(legacyPurchases),
+        'Invalid Blacksmith basket'
+    );
+
+    assert(
+        requestedWork.length === 0 ||
+        legacyPurchases.length === 0,
+        'Do not mix legacy purchases and modern work orders'
+    );
+
+    const workOrders = requestedWork.length > 0
+        ? requestedWork
+        : legacyBlacksmithWorkOrders(state, basket);
+
+    assert(
+        workOrders.length +
+        requestedSales.length +
+        requestedMatrices.length > 0,
+        'Select at least one commission, refit or sale'
+    );
+
+    const allowKeystoneSales =
+        basket.allowKeystoneSales === true;
+
+    const privileges = achievementPrivileges(state.crew);
+
+    const reputation = settlementRepDiscount(
+        state,
+        settlement
+    );
+
+    const pricingContext = {
+        privileges,
+        reputationPct: reputation.smithPct
+    };
+
+    const beforeStats = derived(state.crew);
+
+    const purseBefore = int(
+        state.crew.purse,
+        'Blacksmith purse'
+    );
+
+    assert(
+        Number.isSafeInteger(purseBefore),
+        'Blacksmith purse exceeds the safe integer range'
+    );
+
+    const seenSales = new Set();
+    const soldEquipmentIds = new Set();
+
+    const sales = requestedSales.map(choice => {
+        const sale = resolveBlacksmithEquipmentSale(
+            state,
+            choice,
+            allowKeystoneSales
+        );
+
+        assert(
+            !seenSales.has(sale.key),
+            `Duplicate equipment sale: ${sale.key}`
+        );
+
+        seenSales.add(sale.key);
+
+        if (sale.equipmentId) {
+            assert(
+                !soldEquipmentIds.has(sale.equipmentId),
+                'The same equipment cannot be sold twice'
+            );
+
+            soldEquipmentIds.add(sale.equipmentId);
         }
+
+        return sale;
     });
 
-    const pending = checked.basket;
-    let working = checked.state;
-    const beforeStats = derived(working.crew);
-    const purseBefore = working.crew.purse;
-    const sold = pending.sell.map(choice => ({
-        name: choice.item.name || 'Unnamed gear',
-        location: choice.location,
-        owner: choice.owner || null,
-        slot: choice.slot || null,
-        proceeds: choice.proceeds
+    const matrixSale = matrixResaleQuote(
+        state.crew,
+        requestedMatrices,
+        privileges
+    );
+
+    const work = workOrders.map(order =>
+        resolveBlacksmithWorkOrder(
+            state,
+            order,
+            pricingContext
+        )
+    );
+
+    const refitIds = new Set();
+    const occupiedWorkSlots = new Set();
+    const requiredMaterials = new Map();
+
+    function reserveMaterial(
+        rarity,
+        rawStat,
+        quantity,
+        purpose
+    ) {
+        const key = matrixStackKey(
+            rarity,
+            rawStat
+        );
+
+        let entry = requiredMaterials.get(key);
+
+        if (!entry) {
+            entry = {
+                key,
+                rarity,
+                rawStat,
+
+                owned: matrixQuantity(
+                    state.inventory,
+                    rarity,
+                    rawStat
+                ),
+
+                craftingQuantity: 0,
+                sellingQuantity: 0,
+                quantity: 0
+            };
+
+            requiredMaterials.set(key, entry);
+        }
+
+        entry.quantity += quantity;
+
+        assert(
+            Number.isSafeInteger(entry.quantity),
+            'Selected Matrix quantity exceeds the safe integer range'
+        );
+
+        if (purpose === 'sell') {
+            entry.sellingQuantity += quantity;
+        } else {
+            entry.craftingQuantity += quantity;
+        }
+    }
+
+    for (const sale of matrixSale.lines) {
+        reserveMaterial(
+            sale.rarity,
+            sale.rawStat,
+            sale.quantity,
+            'sell'
+        );
+    }
+
+    for (const line of work) {
+        if (line.service === 'refit') {
+            assert(
+                !refitIds.has(line.equipmentId),
+                'The same equipment cannot be refitted twice in one exchange'
+            );
+
+            assert(
+                !soldEquipmentIds.has(line.equipmentId),
+                'The same equipment cannot be sold and refitted'
+            );
+
+            refitIds.add(line.equipmentId);
+        }
+
+        /*
+         * A worn slot receives at most one manufacturing change.
+         * Bag deliveries are independent physical possessions.
+         */
+        if (
+            line.delivery === 'equip' ||
+            line.delivery === 'worn'
+        ) {
+            const key = `${line.owner}:${line.slot}`;
+
+            assert(
+                !occupiedWorkSlots.has(key),
+                `Choose only one equipped change for ${key}`
+            );
+
+            occupiedWorkSlots.add(key);
+        }
+
+        if (!line.material.suppliedBySmith) {
+            reserveMaterial(
+                line.material.rarity,
+                line.material.rawStat,
+                1,
+                'craft'
+            );
+        }
+    }
+
+    const materialUsage = [
+        ...requiredMaterials.values()
+    ];
+
+    const missingMaterials = materialUsage.filter(
+        entry => entry.quantity > entry.owned
+    );
+
+    const equipmentProceeds = sales.reduce(
+        (total, sale) => total + sale.proceeds,
+        0
+    );
+
+    const proceeds =
+        equipmentProceeds + matrixSale.proceeds;
+
+    const cost = work.reduce(
+        (total, line) => total + line.cost,
+        0
+    );
+
+    assert(
+        Number.isSafeInteger(equipmentProceeds) &&
+        Number.isSafeInteger(proceeds) &&
+        Number.isSafeInteger(cost) &&
+        Number.isSafeInteger(purseBefore + proceeds),
+        'Blacksmith exchange exceeds the safe silver range'
+    );
+
+    const purseAfter =
+        purseBefore + proceeds - cost;
+
+    assert(
+        Number.isSafeInteger(purseAfter),
+        'Blacksmith purse calculation is invalid'
+    );
+
+    const affordable = purseAfter >= 0;
+    const materialsAvailable = missingMaterials.length === 0;
+
+    /*
+     * A quotation may describe an unaffordable commission.
+     * The player can inspect its real result before choosing
+     * whether to sell additional possessions or save for later.
+     */
+    const quote = {
+        settlementId: settlement.id,
+        settlementName: settlement.label,
+        zone: state.zone,
+
+        work: clone(work),
+
+        sell: clone(sales),
+        sellMatrices: clone(matrixSale.lines),
+
+        allowKeystoneSales,
+
+        equipmentProceeds,
+        matrixSale,
+
+        proceeds,
+        cost,
+
+        purseBefore,
+        purseAfter,
+        shortfall: Math.max(0, -purseAfter),
+
+        materialUsage,
+        missingMaterials,
+
+        affordable,
+        materialsAvailable,
+        canCommit: affordable && materialsAvailable,
+
+        derivedBefore: beforeStats,
+        derivedAfter: null,
+
+        reputationDiscountPct: reputation.smithPct
+    };
+
+    if (!materialsAvailable) {
+        return {
+            quote,
+            state: null,
+            receipt: null
+        };
+    }
+
+    /*
+     * Physical ownership changes begin only after all selections
+     * have been validated against the same original inventory.
+     */
+    for (const entry of materialUsage) {
+        consumeAetherMatrix(
+            state.inventory,
+            entry.rarity,
+            entry.rawStat,
+            entry.quantity
+        );
+    }
+
+    for (const sale of sales.filter(
+        entry => entry.location === 'worn'
+    )) {
+        delete state.crew.gear[sale.owner][sale.slot];
+    }
+
+    const reserveSales = sales
+        .filter(entry => entry.location === 'bag')
+        .sort((first, second) =>
+            second.index - first.index
+        );
+
+    for (const sale of reserveSales) {
+        state.inventory.bagReserves.splice(
+            sale.index,
+            1
+        );
+    }
+
+    const bought = [];
+    const refitted = [];
+    const displaced = [];
+    const completedWork = [];
+
+    for (const line of work) {
+        let item;
+
+        if (line.service === 'refit') {
+            /*
+             * Re-locate by permanent identity after all sales
+             * and any preceding equipment displacements.
+             */
+            const target = findBlacksmithEquipment(
+                state,
+                line.equipmentId
+            );
+
+            assert(
+                target.location === line.delivery,
+                'Refit target changed location during the exchange'
+            );
+
+            item = refitBlacksmithEquipment(
+                state,
+                target,
+                line
+            );
+
+            refitted.push({
+                equipmentId: item.equipmentId,
+                location: target.location,
+                previous: clone(line.original),
+                item: clone(item),
+                cost: line.cost,
+                creditApplied: line.pricing.creditApplied
+            });
+        } else {
+            item = manufactureBlacksmithEquipment(
+                state,
+                settlement,
+                line
+            );
+
+            state.inventory.bagReserves.push(item);
+
+            if (line.delivery === 'equip') {
+                const exchange = equipReserveItemInPlace(
+                    state,
+                    state.inventory.bagReserves.length - 1,
+                    line.slot
+                );
+
+                item = exchange.equipped;
+
+                if (
+                    exchange.replaced &&
+                    Number(
+                        exchange.replaced.stat ??
+                        exchange.replaced.rawStat ??
+                        0
+                    ) > 0
+                ) {
+                    displaced.push(
+                        clone(exchange.replaced)
+                    );
+                }
+            }
+
+            bought.push(clone(item));
+        }
+
+        completedWork.push({
+            service: line.service,
+            owner: line.owner,
+            slot: line.slot,
+            delivery: line.delivery,
+
+            equipmentId: item.equipmentId,
+            name: item.name,
+
+            rarity: item.rarity,
+            rawStat: item.rawStat,
+
+            finishId: line.finishId,
+            finishLabel: line.finishLabel,
+            abilityId: item.trinket?.id || null,
+
+            material: clone(line.material),
+            pricing: clone(line.pricing),
+
+            cost: line.cost,
+            allocation: clone(item.allocation)
+        });
+    }
+
+    /*
+     * A simulated quote may have a negative projected purse,
+     * but an invalid purse is never installed in working state.
+     */
+    if (affordable) {
+        state.crew.purse = purseAfter;
+    }
+
+    const afterStats = synchronizeEquipmentStats(
+        state.crew,
+        beforeStats
+    );
+
+    ensureEquipmentInventory(state);
+
+    quote.derivedAfter = clone(afterStats);
+
+    quote.healthAfter = {
+        qtik: state.crew.qtik.hp,
+        tansy: state.crew.tansy.hp
+    };
+
+    const sold = sales.map(sale => ({
+        name: sale.name,
+        equipmentId: sale.equipmentId,
+        location: sale.location,
+        owner: sale.item.owner || null,
+        slot: sale.item.slot || null,
+        rarity: sale.item.rarity || null,
+        rawStat: sale.item.stat ?? sale.item.rawStat,
+        proceeds: sale.proceeds
     }));
 
-    for (const choice of pending.sell.filter(item => item.location === 'worn')) {
-        delete working.crew.gear[choice.owner][choice.slot];
-    }
-    for (const choice of pending.sell.filter(item => item.location === 'bag').sort((a, b) => b.index - a.index)) {
-        working.inventory.bagReserves.splice(choice.index, 1);
-    }
+    const receipt = {
+        settlementId: settlement.id,
+        settlementName: settlement.label,
+        zone: state.zone,
 
-    // Sale proceeds can fund purchases in the same exchange.
-    working.crew.purse += pending.proceeds;
-    const bought = [];
+        work: completedWork,
 
-    for (const choice of pending.buy) {
-        const purchase = resolveVendorAction({
-            state: working,
-            action: 'buy',
-            zone: pending.zone,
-            owner: choice.owner,
-            slot: choice.slot,
-            variant: choice.variant
-        });
-        working = purchase.state;
-        bought.push(clone(purchase.item));
-    }
+        bought,
+        refitted,
+        displaced,
+        sold,
 
-    assert(working.crew.purse === pending.purseAfter, 'Trade purse does not match the validated quote');
+        soldMatrices: clone(matrixSale.lines),
+        matrixSale: clone(matrixSale),
+        materialUsage: clone(materialUsage),
 
-    const afterStats = derived(working.crew);
-    working.crew.qtik.hp = scaleHpForMaxChange(
-        working.crew.qtik.hp,
-        beforeStats.qtikMaxHp,
-        afterStats.qtikMaxHp
+        equipmentProceeds,
+        proceeds,
+        cost,
+
+        purseBefore,
+        purseAfter,
+
+        reputationDiscountPct: reputation.smithPct,
+
+        derivedBefore: clone(beforeStats),
+        derivedAfter: clone(afterStats),
+
+        healthAfter: clone(quote.healthAfter)
+    };
+
+    return {
+        quote,
+
+        state: affordable
+            ? state
+            : null,
+
+        receipt: affordable
+            ? receipt
+            : null
+    };
+}
+
+/*
+ * Read-only full basket preview.
+ *
+ * Never return working state through a quotation. This prevents
+ * runStoredMechanic() from treating a preview as a saved action.
+ */
+function resolveVendorSelection(test) {
+    const planned = planBlacksmithExchange(test);
+
+    return {
+        ok: true,
+        action: 'quote',
+        quote: planned.quote,
+
+        // Transitional compatibility for existing basket readers.
+        basket: planned.quote
+    };
+}
+
+/*
+ * Authoritative Blacksmith commit.
+ *
+ * The persistent inventory guard is checked by runStoredMechanic()
+ * before resolution. The complete quotation is reconstructed here
+ * using the current saved inventory, settlement and earned privileges.
+ */
+function resolveVendorTradeCommit(test) {
+    const planned = planBlacksmithExchange(test);
+    const quote = planned.quote;
+
+    assert(
+        quote.materialsAvailable,
+        quote.missingMaterials.map(entry =>
+            `${matrixDisplayName(entry)}: ` +
+            `need ${entry.quantity}, own ${entry.owned}`
+        ).join('; ') || 'Required Aether Matrices are unavailable'
     );
-    working.crew.tansy.hp = scaleHpForMaxChange(
-        working.crew.tansy.hp,
-        beforeStats.tansyMaxHp,
-        afterStats.tansyMaxHp
+
+    assert(
+        quote.affordable,
+        `Blacksmith exchange would leave the crew ${quote.shortfall}s short`
     );
-    working.crew.qtik.maxHp = afterStats.qtikMaxHp;
-    working.crew.qtik.def = afterStats.def;
-    working.crew.qtik.regen = afterStats.regen;
-    working.crew.tansy.maxHp = afterStats.tansyMaxHp;
+
+    assert(
+        planned.state &&
+        planned.receipt &&
+        planned.state.crew.purse === quote.purseAfter,
+        'Blacksmith transaction does not match its quotation'
+    );
 
     return {
         ok: true,
         created: true,
         action: 'commit',
-        receipt: {
-            settlementId: settlement.id,
-            bought,
-            sold,
-            cost: pending.cost,
-            proceeds: pending.proceeds,
-            purseBefore,
-            purseAfter: working.crew.purse,
-            derivedBefore: beforeStats,
-            derivedAfter: afterStats
-        },
-        state: working
+        receipt: planned.receipt,
+        state: planned.state
     };
 }
 
 function settlementRepDiscount(state, settlement) {
     const tier = settlement
-        ? (state?.reputation?.[settlement.reputationKey]?.tier || 'Unknown')
+        ? (
+            state?.reputation?.[settlement.reputationKey]?.tier ||
+            'Unknown'
+        )
         : 'Unknown';
-    const knownOrBetter = ['Known', 'Well Respected', 'Renowned'].includes(tier);
-    const respectedOrBetter = ['Well Respected', 'Renowned'].includes(tier);
+
+    const knownOrBetter = [
+        'Known',
+        'Well Respected',
+        'Renowned'
+    ].includes(tier);
+
+    const respectedOrBetter = [
+        'Well Respected',
+        'Renowned'
+    ].includes(tier);
 
     return {
         tier,
@@ -14281,18 +15347,223 @@ function settlementRepDiscount(state, settlement) {
     };
 }
 
+/*
+ * Read-only Blacksmith service discovery.
+ *
+ * The interface selects from actual owned equipment, available
+ * materials and catalog abilities. It must not synthesize wearers,
+ * ability IDs, material strengths or mechanical allocations.
+ *
+ * Dynamic finish availability is queried separately for the
+ * selected owner, slot and raw stat; a finish may be unlocked
+ * but redundant for a particular rounding outcome.
+ */
+function blacksmithServiceOptions(state) {
+    assert(
+        state &&
+        typeof state === 'object',
+        'Blacksmith services require saved state'
+    );
+
+    const settlement = freeZoneSettlement(state);
+
+    assert(
+        settlement,
+        'Visit a free settlement to use the Blacksmith'
+    );
+
+    const privileges = achievementPrivileges(
+        state.crew
+    );
+
+    const reputation = settlementRepDiscount(
+        state,
+        settlement
+    );
+
+    const materials = blacksmithMaterialOptions(
+        state
+    );
+
+    const common = materials[0];
+
+    const localPricing = blacksmithLaborQuote({
+        crew: state.crew,
+        rarity: 'common',
+        rawStat: common.rawStat,
+        finishId: 'standard',
+        reputationPct: reputation.smithPct,
+        privileges
+    });
+
+    const equipment = [];
+    const merchandise = [];
+
+    for (const [owner, slots] of [
+        ['tansy', TANSY_SLOTS],
+        ['qtik', QTIK_SLOTS]
+    ]) {
+        for (const slot of slots) {
+            const item = state.crew.gear[owner]?.[slot];
+
+            if (!isCrewEquipment(item)) {
+                continue;
+            }
+
+            equipment.push({
+                location: 'worn',
+                owner,
+                slot,
+
+                equipmentId: item.equipmentId,
+                item: clone(item),
+
+                isKeystone: Boolean(item.trinket?.id),
+                resaleValue: equipmentResaleValue(item),
+
+                refittable: Boolean(
+                    item.equipmentId &&
+                    (
+                        !['neck', 'amulet'].includes(slot) ||
+                        item.trinket?.id
+                    )
+                )
+            });
+        }
+    }
+
+    state.inventory.bagReserves.forEach((item, index) => {
+        if (
+            !item ||
+            !Number.isSafeInteger(
+                item.stat ?? item.rawStat
+            ) ||
+            (item.stat ?? item.rawStat) < 1
+        ) {
+            return;
+        }
+
+        const wearable = isCrewEquipment(item);
+
+        const entry = {
+            location: 'bag',
+            index,
+
+            owner: item.owner || null,
+            slot: item.slot || null,
+
+            equipmentId: item.equipmentId || null,
+            item: clone(item),
+
+            isKeystone: Boolean(item.trinket?.id),
+            resaleValue: equipmentResaleValue(item),
+
+            refittable: Boolean(
+                wearable &&
+                item.equipmentId &&
+                (
+                    !['neck', 'amulet'].includes(item.slot) ||
+                    item.trinket?.id
+                )
+            )
+        };
+
+        if (wearable) {
+            equipment.push(entry);
+        } else {
+            merchandise.push(entry);
+        }
+    });
+
+    return {
+        ok: true,
+        action: 'services',
+
+        settlementId: settlement.id,
+        settlementName: settlement.label,
+
+        zone: state.zone,
+        regionName: zoneDisplayName(state),
+        equipmentLevel: zoneEquipmentLevel(state),
+
+        purse: state.crew.purse,
+
+        reputationTier: reputation.tier,
+        reputationDiscountPct: reputation.smithPct,
+        achievementDiscountPct:
+            privileges.commissionDiscountPct,
+
+        discountPct: localPricing.discountPct,
+        matrixResalePct: privileges.matrixResalePct,
+
+        materials,
+        equipment,
+        merchandise,
+
+        recipients: [
+            {
+                owner: 'tansy',
+                label: 'Tansy',
+                slots: [...TANSY_SLOTS],
+                keystoneSlot: 'neck',
+                abilities: clone(KEYSTONE_TRINKETS.tansy)
+            },
+            {
+                owner: 'qtik',
+                label: "Q'tik",
+                slots: [...QTIK_SLOTS],
+                keystoneSlot: 'amulet',
+                abilities: clone(KEYSTONE_TRINKETS.qtik)
+            }
+        ],
+
+        unlockedFinishes: [
+            'standard',
+            ...privileges.finishes
+        ]
+    };
+}
+
 function resolveVendorAction(test) {
-    assert(Number.isInteger(test.zone) && ZONES[test.zone], `Unknown zone: ${test.zone}`);
+
+    /*
+     * Native Blacksmith operations.
+     *
+     * Stock remains available independently of a physical visit
+     * because regional stock naming and preparation also read it.
+     *
+     * Quotations and transactions require the actual Blacksmith.
+     */
+    if (
+        test.action === 'quote' ||
+        test.action === 'stage'
+    ) {
+        return resolveVendorSelection(test);
+    }
+
+    if (test.action === 'commit') {
+        return resolveVendorTradeCommit(test);
+    }
+
+    if (test.action === 'services') {
+        return blacksmithServiceOptions(test.state);
+    }
+
+    assert(
+        Number.isInteger(test.zone) &&
+        ZONES[test.zone],
+        `Unknown zone: ${test.zone}`
+    );
 
     const zone = test.zone;
     const zoneInfo = ZONES[zone];
 
     /*
-     * Blacksmith equipment follows the regional equipment
-     * reference, independently of the selected combat difficulty.
+     * Transitional Common stock catalog used by regional naming,
+     * existing settlement narration and the previous shop UI.
      *
-     * Commission and refit pricing replace this transitional
-     * vendor price during the Blacksmith overhaul.
+     * It shares the actual commission economy. No independent
+     * purchase price or alternative manufacturing path exists.
      */
     const stat = zoneGearBase(
         zone,
@@ -14301,14 +15572,28 @@ function resolveVendorAction(test) {
             : null
     );
 
-    const basePrice = stat * 8;
+    const zoneSettlement =
+        test.state?.world?.zones?.[zone]
+            ? savedPrimarySettlement(test.state, zone)
+            : null;
 
-    const zoneSettlement = test.state?.world?.zones?.[zone]
-        ? (currentZoneSettlement(test.state) || savedPrimarySettlement(test.state, zone))
-        : null;
-    const discount = settlementRepDiscount(test.state, zoneSettlement);
-    const price = Math.floor(basePrice * (100 - discount.smithPct) / 100);
-    const pawnValue = stat * 2;
+    const discount = settlementRepDiscount(
+        test.state,
+        zoneSettlement
+    );
+
+    const pricing = blacksmithLaborQuote({
+        crew: test.state?.crew,
+        rarity: 'common',
+        rawStat: stat,
+        finishId: 'standard',
+        reputationPct: discount.smithPct
+    });
+
+    const basePrice = pricing.baseLabor;
+    const price = pricing.commissionCost;
+    const pawnValue = pricing.resultingResaleValue;
+
     const definitions = [
         { owner: 'tansy', slot: 'weapon', variants: [null] },
         { owner: 'tansy', slot: 'gloves', variants: [null] },
@@ -14388,11 +15673,17 @@ function resolveVendorAction(test) {
         return {
             ok: true,
             action: 'stock',
+
             zone,
-            zoneName: zoneInfo.name,
+            zoneName: test.state
+                ? zoneDisplayName(test.state, zone)
+                : zoneInfo.name,
+
             stat,
             basePrice,
-            discountPct: discount.smithPct,
+            discountPct: pricing.discountPct,
+            reputationDiscountPct: discount.smithPct,
+            achievementDiscountPct: pricing.achievementDiscountPct,
             herbalistDiscountPct: discount.herbalistPct,
             price,
             pawnValue,
@@ -14404,78 +15695,64 @@ function resolveVendorAction(test) {
         };
     }
 
-    assert(test.action === 'buy', `Unsupported vendor action: ${test.action}`);
-    assert(test.state && typeof test.state === 'object', 'Vendor purchase requires state');
-
-    const state = clone(test.state);
-    assert(state.crew?.gear && state.inventory, 'Vendor purchase requires crew and inventory state');
-    state.inventory.bagReserves ||= [];
-    assert(Array.isArray(state.inventory.bagReserves), 'inventory.bagReserves must be an array');
-    assert(Number.isInteger(state.crew.purse) && state.crew.purse >= price, `Insufficient silver: purchase costs ${price}s`);
-    assert(['tansy', 'qtik'].includes(test.owner), 'Purchase owner must be tansy or qtik');
-
-    const definition = definitions.find(entry => entry.owner === test.owner && entry.slot === test.slot);
-    assert(definition, `Invalid ${test.owner} vendor slot: ${test.slot}`);
-
-    const equippedStat = Number(state.crew.gear[test.owner]?.[test.slot]?.stat || 0);
     assert(
-        equippedStat < stat,
-        `${test.owner} ${test.slot} already meets the Zone ${zone} vendor floor of Stat ${stat}`
+        test.action === 'buy',
+        `Unsupported vendor action: ${test.action}`
     );
 
-    const variant = test.variant === undefined || test.variant === null || test.variant === '' ? null : test.variant;
     assert(
-        definition.variants.includes(variant),
-        `${test.owner} ${test.slot} requires one of: ${definition.variants.map(v => v || 'no variant').join(', ')}`
+        test.state &&
+        test.state.zone === zone,
+        'Vendor purchase requires the current saved region'
     );
 
-    const fallbackName = [ZONE_LOOT_MATERIALS[zone], variantTitle(variant), slotNames[test.slot]]
-        .filter(Boolean)
-        .join(' ');
-
-    const qualityRoll = 2;
-    const allocation = gearAllocation(
-        test.owner,
-        test.slot,
-        stat,
-        qualityRoll
+    const definitionIndex = definitions.findIndex(
+        entry =>
+            entry.owner === test.owner &&
+            entry.slot === test.slot
     );
 
-    const item = {
-        name: cosmeticStockName(
-            state,
-            gearCosmeticStockKey(test.owner, test.slot, null),
-            fallbackName,
-            zone
-        ),
-        owner: test.owner,
-        slot: test.slot,
-        variant: null,
-        rarity: 'Common',
-        rarityColor: LOOT_RARITY_INFO.common.color,
-        rawStat: stat,
-        allocation,
-        qualityRoll,
-        cost: price,
-        sellValue: pawnValue,
-        bound: false,
-        classRestricted: false,
-        tradeStreamEligible: false,
-        bonus: lootBonus(
-            test.owner,
-            test.slot,
-            null,
-            stat,
-            qualityRoll
-        ),
-        acquiredFrom: 'armory'
+    assert(
+        definitionIndex >= 0,
+        `Invalid ${test.owner} vendor slot: ${test.slot}`
+    );
+
+    /*
+     * Compatibility entry point for older Common purchase callers.
+     * Translate into the authoritative commissioning transaction.
+     * No independent equipment creation or silver mutation.
+     */
+    const committed = resolveVendorTradeCommit({
+        ...test,
+        action: 'commit',
+
+        basket: {
+            buy: [{
+                number: definitionIndex + 1,
+                variant: test.variant ?? null
+            }],
+
+            sell: [],
+            sellMatrices: [],
+            allowKeystoneSales: false
+        }
+    });
+
+    const item = committed.receipt.bought[0];
+
+    assert(
+        item,
+        'Common commission produced no equipment'
+    );
+
+    return {
+        ...committed,
+        action: 'buy',
+
+        item,
+        purseBefore: committed.receipt.purseBefore,
+        purseAfter: committed.receipt.purseAfter
     };
-
-    const purseBefore = state.crew.purse;
-    state.crew.purse -= price;
-    state.inventory.bagReserves.push(item);
-
-    return { ok: true, action: 'buy', item, purseBefore, purseAfter: state.crew.purse, state };
 }
 
 function resolveCurrencyAction(test) {
@@ -18193,14 +19470,13 @@ function resolveBatch(args) {
                 case 'world':
                     result = resolveWorldAction(test);
                     break;
-                case 'vendor':
-                    result = test.action === 'commit'
-                        ? resolveVendorTradeCommit(test)
-                        : resolveVendorAction(test);
-                    break;
-                case 'shadows':
-                    result = resolveShadowDeckAction(test);
-                    break;
+            case 'vendor':
+                result = resolveVendorAction(test);
+                break;
+
+            case 'shadows':
+                result = resolveShadowDeckAction(test);
+                break;
                 case 'trade':
                     result = resolveTradeAction(test);
                     break;
@@ -23598,6 +24874,8 @@ const aethermoorUi = createAethermoorUi({
     freeZoneSettlement,
     settlementRepDiscount,
     resolveVendorAction,
+    blacksmithEquipmentQuote,
+    availableEquipmentFinishes,
     resolveShadowDeckAction,
     normalizeEncounterPotionUses,
     passiveAttackPenalty,

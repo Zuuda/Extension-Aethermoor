@@ -33,7 +33,9 @@ import {
     shadowSummaryText,
     shadowMechanics,
     achievementBonuses,
+    achievementPrivileges,
     achievementPrivilegeRows,
+    amountWithPercentageBonus,
     landmarkProgress,
     formatAchievementBonus,
     consumableDefinition,
@@ -3281,6 +3283,9 @@ export function createAethermoorUi(api) {
                 if (!abilities.some(def => def.id === commission.abilityId)) {
                     commission.abilityId = abilities[0]?.id || null;
                 }
+                if (commission.abilityId) {
+                    abilitySelect.value = commission.abilityId;
+                }
             } else {
                 commission.abilityId = null;
             }
@@ -3302,10 +3307,16 @@ export function createAethermoorUi(api) {
             }
             materialSelect.replaceChildren(...options);
 
-            if (![...materialSelect.options].some(
+            const usableMaterials = [...materialSelect.options].filter(
+                option => !option.disabled
+            );
+            if (!usableMaterials.some(
                 option => option.value === commission.materialKey
             )) {
-                commission.materialKey = materialSelect.options[0]?.value || 'common';
+                commission.materialKey = usableMaterials[0]?.value || null;
+            }
+            if (commission.materialKey) {
+                materialSelect.value = commission.materialKey;
             }
 
             rebuildCommissionFinish();
@@ -3340,6 +3351,9 @@ export function createAethermoorUi(api) {
                 option => option.value === commission.finishId
             )) {
                 commission.finishId = finishes[0]?.id || 'standard';
+            }
+            if (finishes.length > 0) {
+                finishSelect.value = commission.finishId;
             }
         }
 
@@ -3506,11 +3520,13 @@ export function createAethermoorUi(api) {
                         `${gearAllocationText({ allocation: finish.allocation })}`
                 })
             ));
-
             if (![...refitFinishSelect.options].some(
                 option => option.value === refit.finishId
             )) {
                 refit.finishId = finishes[0]?.id || 'standard';
+            }
+            if (finishes.length > 0) {
+                refitFinishSelect.value = refit.finishId;
             }
         }
 
@@ -3747,7 +3763,12 @@ export function createAethermoorUi(api) {
 
             basket.work.forEach((order, index) => {
                 const line = quote?.work?.[index] || null;
-                const ownerLabel = order.owner === 'qtik' ? "Q'tik" : 'Tansy';
+                const owner = line?.owner ??
+                    order.owner ??
+                    services.equipment.find(
+                        entry => entry.equipmentId === order.equipmentId
+                    )?.owner;
+                const ownerLabel = owner === 'qtik' ? "Q'tik" : 'Tansy';
 
                 orderHost.appendChild(el('div', { className: 'aethermoor-vendor-row' },
                     el('div', {
@@ -4422,13 +4443,19 @@ function inventorySlotDiff(gear, item, compareSlot) {
 
         // 3. Curios Drawer
         const curios = inventory.curios || [];
-        const curioTotalSilver = curios.reduce((sum, entry) => sum + Number(entry?.value || 0), 0);
+        const curioBonusPct = achievementPrivileges(state.crew).curioResalePct;
+        const curioPayout = curio => amountWithPercentageBonus(
+            Math.max(0, Number(curio?.value || 0)),
+            curioBonusPct
+        );
+        const curioTotalSilver = curios.reduce((sum, entry) => sum + curioPayout(entry), 0);
         const curioNodes = curios.length === 0
             ? [el('div', { className: 'aethermoor-ui-text', text: 'No curios in inventory.' })]
             : curios.map(curio => {
+                const payout = curioPayout(curio);
                 const sell = el('button', {
                     type: 'button',
-                    text: `Sell (+${curio.value}s)`,
+                    text: `Sell (+${payout}s)`,
                     onClick: async () => {
                         sell.disabled = true;
                         try {
@@ -4436,7 +4463,7 @@ function inventorySlotDiff(gear, item, compareSlot) {
                                 host,
                                 'inventory',
                                 { name: `sell_curio_${curio.id}`, kind: 'curio', action: 'sell', curioId: curio.id },
-                                `Sold ${curio.name} for +${curio.value}s.`
+                                `Sold ${curio.name} for +${payout}s.`
                             );
                         } finally {
                             sell.disabled = false;
@@ -4464,7 +4491,11 @@ function inventorySlotDiff(gear, item, compareSlot) {
                 return el('div', { className: 'aethermoor-inventory-item' },
                     el('div', { className: 'aethermoor-inventory-item-main' },
                         el('div', { className: `aethermoor-vendor-name ${rarityClass(curio)}`, text: curio.name || 'Unnamed curio' }),
-                        el('div', { className: 'aethermoor-vendor-detail', text: `${zoneDisplayName(state, curio.zone)} (z${curio.zone}) · Value ${curio.value}s` })
+                        el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: `${zoneDisplayName(state, curio.zone)} (z${curio.zone}) · Value ${payout}s` +
+                                (curioBonusPct > 0 ? ` (base ${curio.value}s +${curioBonusPct}%)` : '')
+                        })
                     ),
                     el('div', { className: 'aethermoor-inventory-item-actions' }, sell, remove)
                 );

@@ -13,6 +13,7 @@ import {
     REGION_GEOGRAPHY_PROFILES,
     KEYSTONE_TRINKETS,
     AETHERMOOR_ACHIEVEMENTS,
+    ACHIEVEMENT_REWARD_VERSION,
     QUEST_ARCHETYPES,
     QUEST_ARCHETYPES_BY_CHANNEL,
     QUEST_PROBLEM_LENSES,
@@ -83,6 +84,7 @@ import {
     shadowMechanics,
     achievementBonuses,
     achievementPrivileges,
+    achievementUnlockRewards,
     tradeListingCapacity,
     concurrentRumorCapacity,
     landmarkProgress,
@@ -405,11 +407,18 @@ import { createAethermoorUi } from './ui.js';
  * - Do not introduce permanent achievement benefits that replace
  *   Veil attrition, debuff counterplay, summon constraints or
  *   limited-use tactical abilities.
- * - Transitional catalog: existing achievement rewards remain
- *   unchanged until the coordinated achievement overhaul. Privilege
- *   readers initially return neutral values. One-time payments,
- *   revised XP and treasure payouts, starting reputation and revised
- *   combat-stat rewards are not yet activated.
+ * - The revised reward catalog (Revision 1) is active. Flat combat
+ *   rewards are deliberately modest for early achievements; permanent
+ *   privileges and one-time starter payments carry the rest. One-time
+ *   silver and consumables pay atomically with each genuinely new
+ *   unlock and never retroactively for pre-revision earns.
+ * - ACHIEVEMENT_REWARD_VERSION stamps each crew. Bump it whenever a
+ *   catalog revision changes derived maximum HP; the migration scales
+ *   saved current HP proportionally using the saved maxHp readouts.
+ * - Privileges already consumed by the engine: Blacksmith discount and
+ *   finishes, Matrix resale, chest/cache Matrix points, Aether-Net
+ *   listing and rumor capacity. XP percentages, curio resale, Bidding
+ *   War proceeds and starting reputation integrate in a later pass.
  *
  * 11. FICTIONAL AND MECHANICAL AUTHORITY:
  *    - Aethermoor is a shared, inhabited VRMMO. The scenario owns
@@ -1394,6 +1403,14 @@ function ensureWorldRecords(state) {
         changed = true;
     }
 
+    /*
+     * Achievement catalog migration runs last: it scales saved current
+     * HP against the maximums produced by every normalization above.
+     */
+    if (migrateAchievementRewardCatalog(state)) {
+        changed = true;
+    }
+
     return changed;
 }
 
@@ -1564,6 +1581,76 @@ function migrateLegacyTrinkets(state) {
     }
 
     return changed;
+}
+
+/*
+ * ACHIEVEMENT REWARD CATALOG MIGRATION
+ *
+ * Achievement bonuses are catalog data recalculated from earned IDs on
+ * every read; only the crew's CURRENT health can drift out of bounds
+ * when a catalog revision changes derived maximums. Scale saved current
+ * HP proportionally once, using the saved maximum-HP readouts as the
+ * pre-revision reference, then stamp the catalog version.
+ *
+ * This migration never pays one-time rewards for previously earned
+ * achievements. Starter supplies and silver pay only on genuinely new
+ * unlocks after the revision.
+ */
+function migrateAchievementRewardCatalog(state) {
+    const crew = state?.crew;
+
+    if (!crew || typeof crew !== 'object') {
+        return false;
+    }
+
+    if (crew.achievementRewardVersion === ACHIEVEMENT_REWARD_VERSION) {
+        return false;
+    }
+
+    assert(
+        crew.achievementRewardVersion == null,
+        'Unsupported achievement reward catalog version'
+    );
+
+    const afterStats = derived(crew);
+
+    /*
+     * The saved maxHp readouts track the previously derived maximums
+     * across every transaction that synchronizes them. When a readout
+     * is missing or implausible, fall back to clamping instead of
+     * inventing a historical maximum.
+     */
+    for (const owner of ['qtik', 'tansy']) {
+        const character = crew[owner];
+
+        if (!character || typeof character !== 'object') continue;
+
+        const currentHp = int(character.hp, `${owner}.hp`);
+        const newMax = owner === 'qtik'
+            ? afterStats.qtikMaxHp
+            : afterStats.tansyMaxHp;
+        const savedMax = Number(character.maxHp);
+        const hasReference =
+            Number.isInteger(savedMax) && savedMax > 0;
+
+        if (hasReference && savedMax !== newMax) {
+            character.hp = scaleHpForMaxChange(
+                currentHp,
+                savedMax,
+                newMax
+            );
+        } else if (currentHp > newMax) {
+            character.hp = newMax;
+        }
+    }
+
+    crew.qtik.maxHp = afterStats.qtikMaxHp;
+    crew.qtik.def = afterStats.def;
+    crew.qtik.regen = afterStats.regen;
+    crew.tansy.maxHp = afterStats.tansyMaxHp;
+    crew.achievementRewardVersion = ACHIEVEMENT_REWARD_VERSION;
+
+    return true;
 }
 
 const REGION_DIRECTION_VECTORS = {
@@ -4684,9 +4771,49 @@ function evaluateAethermoorAchievements(
     afterState.crew.qtik.regen = afterStats.regen;
     afterState.crew.tansy.maxHp = afterStats.tansyMaxHp;
 
+    /*
+     * One-time rewards pay atomically with the genuinely new unlock,
+     * inside the same detached state and serialized save. Migration,
+     * reloads and message replay never reach this block for old IDs.
+     * System gifts go straight to the purse and shared stock; they are
+     * not shop, trade or combat income and never touch those counters.
+     */
+    const oneTimeRewards = achievementUnlockRewards(newlyUnlocked);
+
+    if (oneTimeRewards.silver > 0) {
+        afterState.crew.purse = int(
+            afterState.crew.purse,
+            'crew purse'
+        ) + oneTimeRewards.silver;
+    }
+
+    if (oneTimeRewards.consumables.length > 0) {
+        afterState.inventory ||= {};
+        normalizeConsumableInventory(afterState.inventory);
+
+        for (const entry of oneTimeRewards.consumables) {
+            const definition = consumableDefinition(entry.id);
+            let stock = afterState.inventory.consumables.find(
+                item => item.id === entry.id
+            );
+
+            if (!stock) {
+                stock = {
+                    id: entry.id,
+                    name: definition.name,
+                    type: definition.type,
+                    quantity: 0,
+                    recipient: null
+                };
+                afterState.inventory.consumables.push(stock);
+            }
+
+            stock.quantity += entry.quantity;
+        }
+    }
+
     return newlyUnlocked;
 }
-
 
 function checkTape(state) {
     return {
@@ -19686,6 +19813,7 @@ function createInitialCampaignState() {
             level: 1,
             xp: 0,
             purse: 0,
+            achievementRewardVersion: ACHIEVEMENT_REWARD_VERSION,
             qtik: {
                 hp: 150,
                 maxHp: 150,
@@ -20894,7 +21022,8 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                             'Display this exact System Achievement HTML card ' +
                                 'verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
                             achievementUnlockedCardHtml(unlockedAchievements),
-                            'The stat bonuses are already applied to saved state.'
+                            'All listed rewards — stat bonuses, permanent privileges ' +
+                                'and one-time supplies — are already applied to saved state.'
                         ].join('\n')
                     },
                     revision
@@ -21364,7 +21493,8 @@ function buildChronologicalSteps(orderedEntries) {
                 ? [
                     'Display this exact System Achievement HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
                     achievementUnlockedCardHtml(combined),
-                    'The stat bonuses are already applied to saved state.'
+                    'All listed rewards — stat bonuses, permanent privileges ' +
+                        'and one-time supplies — are already applied to saved state.'
                 ].join('\n')
                 : rawPackets.join('\n\n');
 

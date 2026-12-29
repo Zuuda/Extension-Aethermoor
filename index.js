@@ -291,8 +291,14 @@ import { createAethermoorUi } from './ui.js';
  * - Shadow-Hexer provides DEF reduction, not direct ATK.
  *   Skirmishers are safe DPS; loose weasels are maximum DPS.
  * - Randomized Keystone ability reforging remains retired.
- *   Future Blacksmith refitting preserves an existing ability.
+ *   Blacksmith refitting preserves an existing ability.
  *   A different ability requires a separate commission.
+ * - Tansy's Keystones express an economy choice: Umbral Ward preserves
+ *   the Shadow-Veil; Magpie's Fang converts victories into additional
+ *   salvage silver (ceil(trinketBudget / 4), once per victorious
+ *   encounter, Tansy standing at victory). The retired Executioner's
+ *   Fang Ex1 strike is superseded; earned trinket_collateral IDs are
+ *   grandfathered under the new Magpie's Hoard salvage requirement.
  *
  * EQUIPMENT, MATERIALS AND BLACKSMITH DESIGN:
  *
@@ -1481,8 +1487,9 @@ function ensureEquipmentInventory(state) {
 }
 
 const LEGACY_TRINKET_MAP = {
-    ember_burst: 'keen_edge',
-    sundering_charm: 'keen_edge',
+    ember_burst: 'magpie_fang',
+    sundering_charm: 'magpie_fang',
+    keen_edge: 'magpie_fang',
     siphon_fang: 'umbral_ward',
     bastion_seal: 'thorns_ward',
     rime_pulse: 'permafrost_seal'
@@ -4255,6 +4262,7 @@ function evaluateAethermoorAchievements(
     stats.potionsUsed = Number(stats.potionsUsed || 0);
     stats.curiosSold = Number(stats.curiosSold || 0);
     stats.mobSilver = Number(stats.mobSilver || 0);
+    stats.magpieSilver = Number(stats.magpieSilver || 0);
     stats.shopSilver = Number(stats.shopSilver || 0);
     stats.tradeSilver = Number(stats.tradeSilver || 0);
     stats.fled = Number(stats.fled || 0);
@@ -4345,7 +4353,6 @@ function evaluateAethermoorAchievements(
     const trinketFeats = afterState.encounter?.trinketFeats || {};
     if (trinketFeats.reactiveEliteKill) stats.trinketReactiveKill = true;
     if (trinketFeats.noDent) stats.trinketNoDent = true;
-    if (trinketFeats.collateralSpill) stats.trinketCollateral = true;
 
     const combatFeats = afterState.encounter?.combatFeats || {};
     if (combatFeats.stampede) stats.stampede = true;
@@ -4369,6 +4376,9 @@ function evaluateAethermoorAchievements(
     if (justClearedEncounter) {
         const enc = afterState.encounter;
         stats.mobSilver += Number(caseResult?.rewards?.silver || 0);
+        stats.magpieSilver += Number(
+            caseResult?.rewards?.keystoneSalvage || 0
+        );
         stats.encountersWon += 1;
 
         const hadEliteOrBoss = (enc.foes || []).some(
@@ -4832,7 +4842,7 @@ function evaluateAethermoorAchievements(
         trinket_stop_hitting: Boolean(stats.trinketReactiveKill),
         trinket_no_dent: Boolean(stats.trinketNoDent),
         trinket_flash_freeze: Boolean(stats.trinketFlashFreeze),
-        trinket_collateral: Boolean(stats.trinketCollateral)
+        trinket_collateral: stats.magpieSilver >= 25
     };
 
     for (const lvl of [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]) {
@@ -5094,6 +5104,7 @@ function finalizeEncounterRewards(state, slainIds) {
             xp: 0,
             xpBonus: null,
             silver: 0,
+            keystoneSalvage: 0,
             resolved: false,
             encounterCleared: false,
             loot: [],
@@ -5257,6 +5268,37 @@ function finalizeEncounterRewards(state, slainIds) {
         }
         : null;
 
+    /*
+     * Magpie's Fang: deterministic post-victory salvage. Pays
+     * ceil(trinketBudget / 4) once per victorious encounter, and only
+     * when Tansy is standing as the last foe falls. Defeats, escapes
+     * and unresolved rosters never pay. Salvage joins kill silver in
+     * the same purse payment and combat-income counters; the detached
+     * breakdown lets victory receipts and narration display it.
+     * Pre-victory level and LUK are used: level-ups from this victory's
+     * XP apply afterward, keeping the payout deterministic.
+     */
+    let keystoneSalvage = 0;
+
+    const magpieItem = equippedTrinket(crew, 'tansy');
+
+    if (
+        magpieItem?.trinket?.id === 'magpie_fang' &&
+        crew.tansy.hp > 0
+    ) {
+        keystoneSalvage = Math.max(
+            1,
+            Math.ceil(
+                trinketBudget(
+                    magpieItem,
+                    derived(crew).luk,
+                    crew.level
+                ) / 4
+            )
+        );
+        silver += keystoneSalvage;
+    }
+
     const packDrop = resolveClearedPackDrop(state);
     loot.push(...treasureLootEntries(packDrop));
 
@@ -5284,6 +5326,7 @@ function finalizeEncounterRewards(state, slainIds) {
         xp,
         xpBonus,
         silver,
+        keystoneSalvage,
         resolved: true,
         encounterCleared: true,
         loot,
@@ -6052,8 +6095,6 @@ function combatNarrativeTurn(
                 notes.add(`Visor disrupted ${foeName(m[1])}`);
             } else if (effect.startsWith('Target exposed')) {
                 notes.add('Visor exposed a weak point');
-            } else if (effect.startsWith('Executioner’s Fang struck')) {
-                notes.add('Executioner’s Fang triggered');
             } else if (effect.startsWith('Umbral Ward sacrificed')) {
                 notes.add('a Shadow-Weasel dove in front of a blow aimed at Tansy (Umbral Ward)');
             } else if ((m = /^Thorns Ward reflected .* to (\S+)$/.exec(effect))) {
@@ -7014,24 +7055,6 @@ function resolveTurn({ state, actions, rolls }) {
             encounter.combatFeats.deadToRights = true;
         }
 
-        // Tansy's Executioner's Fang fires once per turn on Exchange 1 (zero-RNG).
-        if (ex === 0 && !fleeing && tansyTrinketId === 'keen_edge') {
-            const procTarget = target.hp > 0 ? target : lowestHpFoe();
-            if (procTarget) {
-                const procHits = dealDamage(s, procTarget, tansyTrinketPower, kills);
-                procHits.forEach((hit, index) => {
-                    hit.damageSource = 'keen_edge';
-                    hit.spillover = index > 0;
-                });
-                hits.push(...procHits);
-                damage += tansyTrinketPower;
-                if (procHits.length >= 2 && procHits.slice(1).some(h => h.hp === 0)) {
-                    encounter.trinketFeats.collateralSpill = true;
-                }
-                effects.push(`Executioner’s Fang struck for ${tansyTrinketPower} bonus damage`);
-            }
-        }
-
         /*
          * Q'tik participates in the direct strike against its resolved
          * primary target. Independent Keystone hits and transferred
@@ -7788,6 +7811,7 @@ function resolveTurn({ state, actions, rolls }) {
             xp: encounterRewards.xp,
             xpBonus: clone(encounterRewards.xpBonus || null),
             silver: encounterRewards.silver,
+            keystoneSalvage: encounterRewards.keystoneSalvage || 0,
             applied: encounterRewards.resolved,
             resolved: encounterRewards.resolved,
             loot: encounterRewards.loot,
@@ -7865,6 +7889,7 @@ function resolveTurn({ state, actions, rolls }) {
             xp: encounterRewards.xp,
             xpBonus: clone(encounterRewards.xpBonus || null),
             silver: encounterRewards.silver,
+            keystoneSalvage: encounterRewards.keystoneSalvage || 0,
             loot: clone(encounterRewards.loot),
             treasure: clone(encounterRewards.treasure || null),
             packDrop: encounterRewards.packDrop ? clone(encounterRewards.packDrop) : null,

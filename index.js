@@ -4462,7 +4462,12 @@ function evaluateAethermoorAchievements(
             if (!stock) {
                 stock = {
                     id: entry.id,
-                    name: definition.name,
+                    name: cosmeticStockName(
+                        afterState,
+                        potionCosmeticStockKey(entry.id),
+                        definition.name,
+                        definition.purchaseZone ?? afterState.zone
+                    ),
                     type: definition.type,
                     quantity: 0,
                     recipient: null

@@ -5092,6 +5092,7 @@ function finalizeEncounterRewards(state, slainIds) {
     if (live(state).length > 0) {
         return {
             xp: 0,
+            xpBonus: null,
             silver: 0,
             resolved: false,
             encounterCleared: false,
@@ -5240,8 +5241,21 @@ function finalizeEncounterRewards(state, slainIds) {
      * Achievement XP privileges apply once to the complete encounter
      * XP after ordinary level-gap adjustments. Combat silver remains
      * tied to enemy levels and receives no achievement modifier.
+     *
+     * The detached quote breakdown travels with the rewards so victory
+     * receipts and System cards can distinguish base XP from the
+     * permanent System privilege contribution.
      */
-    xp = achievementXpQuote(crew, xp, 'combat').totalXp;
+    const combatXpQuote = achievementXpQuote(crew, xp, 'combat');
+    xp = combatXpQuote.totalXp;
+
+    const xpBonus = combatXpQuote.bonusXp > 0
+        ? {
+            baseXp: combatXpQuote.baseXp,
+            bonusPct: combatXpQuote.bonusPct,
+            bonusXp: combatXpQuote.bonusXp
+        }
+        : null;
 
     const packDrop = resolveClearedPackDrop(state);
     loot.push(...treasureLootEntries(packDrop));
@@ -5268,6 +5282,7 @@ function finalizeEncounterRewards(state, slainIds) {
 
     return {
         xp,
+        xpBonus,
         silver,
         resolved: true,
         encounterCleared: true,
@@ -7771,6 +7786,7 @@ function resolveTurn({ state, actions, rolls }) {
         itemUse, exchanges: logs, turnEffects, weaselsDestroyed, momentum, kills,
         rewards: {
             xp: encounterRewards.xp,
+            xpBonus: clone(encounterRewards.xpBonus || null),
             silver: encounterRewards.silver,
             applied: encounterRewards.resolved,
             resolved: encounterRewards.resolved,
@@ -7779,6 +7795,7 @@ function resolveTurn({ state, actions, rolls }) {
             packDrop: encounterRewards.packDrop || null,
             trophies: encounterRewards.trophies
         },
+
         levelUps, questGate, death: victoryDeath,
         packCleared: startingCount > 0 && live(s).length === 0,
         state: s, derived: finalStats
@@ -7846,6 +7863,7 @@ function resolveTurn({ state, actions, rolls }) {
             })),
 
             xp: encounterRewards.xp,
+            xpBonus: clone(encounterRewards.xpBonus || null),
             silver: encounterRewards.silver,
             loot: clone(encounterRewards.loot),
             treasure: clone(encounterRewards.treasure || null),
@@ -13980,6 +13998,13 @@ function resolveQuestAction(test) {
     );
 
     result.rewards.xp = contractXpQuote.totalXp;
+    result.rewards.xpBonus = contractXpQuote.bonusXp > 0
+        ? {
+            baseXp: contractXpQuote.baseXp,
+            bonusPct: contractXpQuote.bonusPct,
+            bonusXp: contractXpQuote.bonusXp
+        }
+        : null;
     result.rewards.silver = payout.silver;
     result.rewards.repSteps = payout.repSteps;
 

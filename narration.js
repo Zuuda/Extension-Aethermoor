@@ -1094,10 +1094,10 @@ export function travelNarrationPacket(result, state = null) {
             '* **LANDMARK DISCOVERED!** The crew came across a memorable landmark, vista, Pre-Calamity monument, natural wonder, or local curiosity fitting the saved geography and regional flavor (bigger and more lasting than a minor passing vignette).',
             'Give the landmark an evocative name and weave a short blurb of local or Pre-Calamity lore around it. Do NOT add hidden loot, encounters, or quests.',
             `Discovery XP (+${xp} XP) is ALREADY applied to saved state. Display this exact System HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs), replacing ONLY [Landmark Name] and [Short 1–2 sentence lore blurb]:`,
-            landmarkDiscoveredCardHtml(xp, result.state?.crew),
+            landmarkDiscoveredCardHtml(xp, effectiveState?.crew),
 
             ...(levelUps.length > 0
-                ? xpProgressNarrationLines(result.state?.crew, levelUps)
+                ? xpProgressNarrationLines(effectiveState?.crew, levelUps)
                 : [])
         );
     } else if (result.event === 'outdoor_elite') {

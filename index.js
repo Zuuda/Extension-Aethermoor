@@ -20203,11 +20203,6 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                       caseResult.created
                         ? avoidEncounterNarrationPacket(nextEncounter)
 
-                    : batch &&
-                      oneCase?.kind === 'investigate_sign' &&
-                      caseResult.created
-                        ? trailSignInvestigationNarrationPacket(caseResult)
-
                 : null;
 
         /*

@@ -1825,7 +1825,7 @@ export function achievementUnlockRewards(achievements) {
             assert(
                 entry &&
                 typeof entry.id === 'string' &&
-                Object.hasOwn(CONSUMABLE_CATALOG, entry.id),
+                Boolean(consumableDefinition(entry.id)),
                 `Unknown starter consumable on achievement ${achievement.id}`
             );
 

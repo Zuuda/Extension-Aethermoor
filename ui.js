@@ -585,10 +585,10 @@ export function createAethermoorUi(api) {
 .aethermoor-herbalist-window .aethermoor-vendor-name { color:#4ade80; }
 .aethermoor-inn-window .aethermoor-vendor-name, .aethermoor-inn-window .aethermoor-inn-price { color:#ffffff; }
 .aethermoor-inn-price { font-weight:700; }
-.aethermoor-herbalist-window .aethermoor-vendor-row button, .aethermoor-inn-window .aethermoor-vendor-row button { min-width:28px; margin:7px 6px 0 0; padding:3px 7px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; }
-.aethermoor-herbalist-window .aethermoor-vendor-row button:hover, .aethermoor-inn-window .aethermoor-vendor-row button:hover { border-color:#4da6ff; }
-.aethermoor-herbalist-window .aethermoor-vendor-row button:disabled, .aethermoor-inn-window .aethermoor-vendor-row button:disabled { opacity:0.4; cursor:not-allowed; }
-.aethermoor-herbalist-window .aethermoor-vendor-row span, .aethermoor-inn-window .aethermoor-vendor-row span { display:inline-block; min-width:30px; text-align:center; color:#ffd166; }
+.aethermoor-herbalist-window .aethermoor-vendor-row button, .aethermoor-inn-window .aethermoor-vendor-row button, #aethermoor_shop_window .aethermoor-vendor-row button:not(.aethermoor-queued-move-cancel) { min-width:28px; margin:7px 6px 0 0; padding:3px 7px; color:#d0d7de; background:#181d23; border:1px solid #2b3542; cursor:pointer; }
+.aethermoor-herbalist-window .aethermoor-vendor-row button:hover, .aethermoor-inn-window .aethermoor-vendor-row button:hover, #aethermoor_shop_window .aethermoor-vendor-row button:not(.aethermoor-queued-move-cancel):hover { border-color:#4da6ff; }
+.aethermoor-herbalist-window .aethermoor-vendor-row button:disabled, .aethermoor-inn-window .aethermoor-vendor-row button:disabled, #aethermoor_shop_window .aethermoor-vendor-row button:not(.aethermoor-queued-move-cancel):disabled { opacity:0.4; cursor:not-allowed; }
+.aethermoor-herbalist-window .aethermoor-vendor-row span, .aethermoor-inn-window .aethermoor-vendor-row span, #aethermoor_shop_window .aethermoor-vendor-row span { display:inline-block; min-width:30px; text-align:center; color:#ffd166; }
 .aethermoor-inn-window .aethermoor-vendor-row span.aethermoor-inn-price { min-width:0; text-align:left; color:#ffffff; }
 .aethermoor-trade-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .aethermoor-trade-column { min-width:0; padding:10px; background:#181d23; border:1px solid #2b3542; box-shadow:inset 0 1px 8px rgba(0,0,0,0.25); }
@@ -1416,18 +1416,7 @@ export function createAethermoorUi(api) {
             }
         };
 
-        const itemSilver = (items || []).reduce(
-            (total, entry) =>
-                total + (entry?.kind === 'silver' ? Number(entry.silver || 0) : 0),
-            0
-        );
-
-        const silverTotal =
-            Number(silver || 0) +
-            itemSilver +
-            Number(loot?.silver || 0) +
-            Number(loot?.bossHaul?.silver || 0);
-
+        const silverTotal = Number(silver || 0);
         if (Number(xp || 0) > 0 || silverTotal > 0) {
             const summaryNodes = [];
             if (Number(xp || 0) > 0) {
@@ -2855,21 +2844,11 @@ export function createAethermoorUi(api) {
             onClick: () => onConfirm(confirm, panel)
         });
         const close = el('button', {
-
-                type: 'button',
-                className: 'aethermoor-panel-close',
-                text: 'Close',
-                onClick: () => {
-                    panel.remove();
-
-                    if (
-                        aethermoorCharacterSheetViewKey?.metadata ===
-                        getContext().chatMetadata
-                    ) {
-                        aethermoorCharacterSheetViewKey = null;
-                    }
-                }
-            });
+            type: 'button',
+            className: 'aethermoor-panel-close',
+            text: 'Close',
+            onClick: () => panel.remove()
+        });
 
         const header = el('div', { className: 'aethermoor-shop-header' },
             el('b', { className: 'aethermoor-shop-title', text: titleText }),
@@ -3710,8 +3689,16 @@ export function createAethermoorUi(api) {
                 el('div', {
                     className: 'aethermoor-vendor-name',
                     style: { color: rarityColor },
-                    text: matrixDisplayName(material, true)
+                    text: matrixDisplayName(
+                        {
+                            rarity: material.rarity,
+                            rawStat: material.rawStat,
+                            quantity: material.quantityOwned
+                        },
+                        true
+                    )
                 }),
+
                 el('div', {
                     className: 'aethermoor-vendor-detail',
                     text: 'Sale value appears in the quotation below.'
@@ -3763,12 +3750,17 @@ export function createAethermoorUi(api) {
 
             basket.work.forEach((order, index) => {
                 const line = quote?.work?.[index] || null;
-                const owner = line?.owner ??
-                    order.owner ??
-                    services.equipment.find(
+                const fallbackEntry = order.equipmentId
+                    ? services.equipment.find(
                         entry => entry.equipmentId === order.equipmentId
-                    )?.owner;
+                    )
+                    : null;
+                const owner = line?.owner ?? order.owner ?? fallbackEntry?.owner;
                 const ownerLabel = owner === 'qtik' ? "Q'tik" : 'Tansy';
+                const fallbackLabel = fallbackEntry?.item?.name ||
+                    GEAR_SLOT_LABELS[order.slot ?? fallbackEntry?.slot] ||
+                    order.slot ||
+                    'Equipment';
 
                 orderHost.appendChild(el('div', { className: 'aethermoor-vendor-row' },
                     el('div', {
@@ -3776,8 +3768,9 @@ export function createAethermoorUi(api) {
                         style: line ? { color: line.rarityColor } : null,
                         text: line
                             ? `${line.service === 'refit' ? 'Refit' : 'Commission'} · ${line.name}`
-                            : `${order.service === 'refit' ? 'Refit' : 'Commission'} · ${ownerLabel} · ${GEAR_SLOT_LABELS[order.slot] || order.slot || ''}`
+                            : `${order.service === 'refit' ? 'Refit' : 'Commission'} · ${ownerLabel} · ${fallbackLabel}`
                     }),
+
                     line
                         ? el('div', {
                             className: 'aethermoor-vendor-detail',
@@ -5057,8 +5050,17 @@ function gearItemSummary(item) {
                 type: 'button',
                 className: 'aethermoor-panel-close',
                 text: 'Close',
-                onClick: () => panel.remove()
+                onClick: () => {
+                    panel.remove();
+                    if (
+                        aethermoorCharacterSheetViewKey?.metadata ===
+                        getContext().chatMetadata
+                    ) {
+                        aethermoorCharacterSheetViewKey = null;
+                    }
+                }
             });
+
             const header = el('div', { className: 'aethermoor-shop-header' },
                 el('b', { className: 'aethermoor-shop-title', text: titleText }),
                 close
@@ -6249,6 +6251,7 @@ function gearItemSummary(item) {
             trade_silver_1000: [stats.tradeSilver || 0, 1000],
             shadow_choir: [shadowDeckRoles, 4],
             trinket_reliquary: [(stats.equippedTrinketIds || []).length, 4],
+            trinket_collateral: [stats.magpieSilver || 0, 25],
 
             // Pass 4B chain extensions and crafting/geography milestones.
             kills_250: [stats.kills || 0, 250],

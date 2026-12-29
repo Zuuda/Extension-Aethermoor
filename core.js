@@ -18,7 +18,6 @@ import {
     BLACKSMITH_RULES,
     TREASURE_TABLES,
     EQUIPMENT_FINISHES,
-    KEYSTONE_TRINKETS,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES
 } from './data.js';
@@ -102,20 +101,6 @@ export const ZONE_DIFFICULTIES =
     REGION_PROGRESSION.difficulties;
 
 /*
- * Historical fallback for old saves, isolated test fixtures and
- * procedural records that have not established their references.
- *
- * Live regional arrivals use regionalProgressionSnapshot().
- */
-function legacyZoneBaseLevel(zone) {
-    const number = Number.isInteger(zone) && zone >= 1
-        ? zone
-        : 1;
-
-    return Math.max(1, 5 * number - 4);
-}
-
-/*
  * Calculate a new region's permanent progression references.
  *
  * This function is pure:
@@ -192,9 +177,12 @@ export function regionalProgressionSnapshot(
 export function zoneBaseLevel(state, zone = state?.zone) {
     const saved = state?.world?.zones?.[zone]?.baseLevel;
 
-    return Number.isInteger(saved) && saved >= 1
-        ? saved
-        : legacyZoneBaseLevel(zone);
+    assert(
+        Number.isInteger(saved) && saved >= 1,
+        `Zone ${zone} has no established combat base level`
+    );
+
+    return saved;
 }
 
 /*
@@ -202,17 +190,16 @@ export function zoneBaseLevel(state, zone = state?.zone) {
  *
  * Blacksmith stock and newly generated equipment or materials
  * use the originating region's saved equipment reference.
- *
- * Never use the crew's current level as a fallback. Historical
- * equipment generation followed the regional combat reference,
- * so an unmigrated record retains that behavior.
  */
 export function zoneEquipmentLevel(state, zone = state?.zone) {
     const saved = state?.world?.zones?.[zone]?.equipmentLevel;
 
-    return Number.isInteger(saved) && saved >= 1
-        ? saved
-        : zoneBaseLevel(state, zone);
+    assert(
+        Number.isInteger(saved) && saved >= 1,
+        `Zone ${zone} has no established equipment reference`
+    );
+
+    return saved;
 }
 
 /*
@@ -225,9 +212,12 @@ export function zoneEquipmentLevel(state, zone = state?.zone) {
 export function zoneEconomicLevel(state, zone = state?.zone) {
     const saved = state?.world?.zones?.[zone]?.economicLevel;
 
-    return Number.isInteger(saved) && saved >= 1
-        ? saved
-        : zoneBaseLevel(state, zone);
+    assert(
+        Number.isInteger(saved) && saved >= 1,
+        `Zone ${zone} has no established economic reference`
+    );
+
+    return saved;
 }
 
 /*
@@ -248,43 +238,29 @@ export function zoneContractSilverUnit(state, zone = state?.zone) {
     return 2 * zoneEconomicLevel(state, zone) + 4;
 }
 
-/*
- * Convert an equipment reference level into a Common raw stat.
- * Rarity scaling is applied separately by lootStatFromRarity().
- *
- * The numeric argument is an EQUIPMENT reference, not necessarily
- * the regional combat base.
- */
-export function zoneGearBase(zone, equipmentLevel = null) {
-    if (Number.isInteger(equipmentLevel) && equipmentLevel >= 1) {
-        return Math.floor((equipmentLevel + 3) / 2);
-    }
-
-    return ZONES[zone].base;
+function requireRegionalBase(baseLevel) {
+    assert(
+        Number.isInteger(baseLevel) && baseLevel >= 1,
+        'A saved regional combat base level is required'
+    );
+    return baseLevel;
 }
 
-export function zoneMobLevels(zone, baseLevel = null) {
-    const b = Number.isInteger(baseLevel) && baseLevel >= 1
-        ? baseLevel
-        : Math.max(1, 5 * zone - 4);
+export function zoneMobLevels(zone, baseLevel) {
+    const b = requireRegionalBase(baseLevel);
     return [b + 1, b + 2, b + 3];
 }
 
-export function zoneEliteLevels(zone, baseLevel = null) {
-    const b = Number.isInteger(baseLevel) && baseLevel >= 1
-        ? baseLevel
-        : Math.max(1, 5 * zone - 4);
+export function zoneEliteLevels(zone, baseLevel) {
+    const b = requireRegionalBase(baseLevel);
     return {
         mid: Math.max(4, b + 2),
         high: b + 4
     };
 }
 
-export function zoneBossLevel(zone, baseLevel = null) {
-    const b = Number.isInteger(baseLevel) && baseLevel >= 1
-        ? baseLevel
-        : Math.max(1, 5 * zone - 4);
-    return b + 4;
+export function zoneBossLevel(zone, baseLevel) {
+    return requireRegionalBase(baseLevel) + 4;
 }
 
 export function zoneTierFromBaseLevel(baseLevel) {
@@ -407,66 +383,6 @@ function emptyGearBonus() {
 function roundGearBonus(value) {
     if (!Number.isFinite(value) || value <= 0) return 0;
     return Math.max(1, Math.round(value));
-}
-
-function legacyGearBonus(owner, slot, item) {
-    const result = emptyGearBonus();
-    const stat = int(
-        Number(item.stat ?? item.rawStat),
-        `${owner}.${slot}.stat`,
-        1
-    );
-    const variant = item.variant;
-
-    if (owner === 'tansy') {
-        assert(TANSY_SLOTS.includes(slot), `Invalid Tansy slot: ${slot}`);
-
-        if (slot === 'weapon') {
-            result.atk = 2 * stat;
-        } else if (slot === 'gloves') {
-            result.atk = stat;
-        } else if (slot === 'chest' || slot === 'trousers') {
-            result.hp = 5 * stat;
-            result.luk = 1;
-        } else {
-            assert(
-                MODULAR_TANSY.has(slot),
-                `Invalid Tansy slot: ${slot}`
-            );
-
-            if (stat > 0) {
-                assert(
-                    ['vitality', 'luck'].includes(variant),
-                    `${slot} needs exactly one tuning variant`
-                );
-
-                if (variant === 'vitality') {
-                    result.hp = 5 * stat;
-                } else {
-                    result.luk = stat;
-                }
-            }
-        }
-    } else if (owner === 'qtik') {
-        assert(QTIK_SLOTS.includes(slot), `Invalid Q'tik slot: ${slot}`);
-
-        if (stat > 0) {
-            assert(
-                ['vitality', 'bulwark'].includes(variant),
-                `${slot} needs exactly one tuning variant`
-            );
-
-            if (variant === 'vitality') {
-                result.hp = 15 * stat;
-            } else {
-                result.def = 2 * stat;
-            }
-        }
-    } else {
-        throw new Error(`Unknown gear owner: ${owner}`);
-    }
-
-    return result;
 }
 
 export function gearProfile(owner, slot) {
@@ -732,17 +648,13 @@ export function recordEquipmentRefit(item, zone) {
 }
 
 /*
- * Initialize and validate identity across actual owned equipment.
+ * Validation boundary for permanent equipment identity.
  *
- * Worn slots historically established owner and slot implicitly.
- * Restore those fields where absent without recalculating the
- * equipment's saved allocation or its maximum-HP contribution.
- *
- * Scan existing identities before assigning new IDs so partially
- * migrated inventories cannot reuse an existing sequence number.
- *
- * Never inspect reward receipts, historical encounters, abandoned
- * quest salvage or other non-owned copies of equipment.
+ * Every owned item receives its identity when manufactured or
+ * displaced, so this pass only verifies saved identities: valid
+ * shape, no duplicates, and a sequence that cannot reuse an owned
+ * ID. Pre-identity legacy items are unsupported (fresh campaigns
+ * only; see the save compatibility policy in index.js).
  */
 export function normalizeEquipmentIdentities(state) {
     const inventory = state?.inventory;
@@ -750,14 +662,32 @@ export function normalizeEquipmentIdentities(state) {
 
     assert(
         inventory &&
-        gear?.tansy &&
-        gear?.qtik &&
-        Array.isArray(inventory.bagReserves),
+            gear?.tansy &&
+            gear?.qtik &&
+            Array.isArray(inventory.bagReserves),
         'Equipment identity requires crew gear and bag reserves'
     );
 
-    let changed = false;
-    const owned = [];
+    const seen = new Set();
+    let maxSequence = 0;
+
+    const verify = (item, label) => {
+        maxSequence = Math.max(
+            maxSequence,
+            validateEquipmentIdentity(item)
+        );
+
+        assert(
+            !seen.has(item.equipmentId),
+            `Duplicate owned equipment ID: ${item.equipmentId}`
+        );
+
+        seen.add(item.equipmentId);
+        assert(
+            item.owner && item.slot,
+            `${label} is missing its owner or slot`
+        );
+    };
 
     for (const [owner, slots] of [
         ['tansy', TANSY_SLOTS],
@@ -775,108 +705,34 @@ export function normalizeEquipmentIdentities(state) {
                 continue;
             }
 
-            const stat = item.stat ?? item.rawStat;
-
-            if (!(Number(stat) > 0)) {
-                continue;
-            }
-
-            if (item.owner == null) {
-                item.owner = owner;
-                changed = true;
-            }
-
-            if (item.slot == null) {
-                item.slot = slot;
-                changed = true;
-            }
-
-            assert(
-                item.owner === owner &&
-                item.slot === slot,
-                `Equipped item identity does not match ${owner}.${slot}`
-            );
-
-            /*
-             * Legacy worn equipment may have only its worn stat.
-             * Preserve that exact power for future displacement
-             * and refitting rather than applying regional formulas.
-             */
-            if (item.rawStat == null) {
-                item.rawStat = Number(stat);
-                changed = true;
-            }
-
-            if (item.stat == null) {
-                item.stat = Number(stat);
-                changed = true;
-            }
-
             assert(
                 isCrewEquipment(item),
                 `Invalid wearable equipment in ${owner}.${slot}`
             );
 
-            owned.push(item);
+            assert(
+                item.owner === owner && item.slot === slot,
+                `Equipped item identity does not match ${owner}.${slot}`
+            );
+
+            verify(item, `${owner}.${slot}`);
         }
     }
 
     for (const item of inventory.bagReserves) {
         if (isCrewEquipment(item)) {
-            owned.push(item);
+            verify(item, 'Bag Reserves');
         }
     }
-
-    let nextSequence = inventory.nextEquipmentId ?? 1;
 
     assert(
-        Number.isSafeInteger(nextSequence) &&
-        nextSequence >= 1 &&
-        nextSequence < Number.MAX_SAFE_INTEGER,
-        'Invalid saved equipment identity sequence'
+        Number.isSafeInteger(inventory.nextEquipmentId ?? 1) &&
+            (inventory.nextEquipmentId ?? 1) >= 1 &&
+            (inventory.nextEquipmentId ?? 1) > maxSequence,
+        'Equipment identity sequence is invalid or would reuse an owned ID'
     );
 
-    const seen = new Set();
-    const unassigned = [];
-
-    for (const item of owned) {
-        if (
-            item.equipmentId == null &&
-            item.equipmentIdentityVersion == null
-        ) {
-            unassigned.push(item);
-            continue;
-        }
-
-        const sequence = validateEquipmentIdentity(item);
-
-        assert(
-            !seen.has(item.equipmentId),
-            `Duplicate owned equipment ID: ${item.equipmentId}`
-        );
-
-        seen.add(item.equipmentId);
-        nextSequence = Math.max(nextSequence, sequence + 1);
-    }
-
-    if (inventory.nextEquipmentId !== nextSequence) {
-        inventory.nextEquipmentId = nextSequence;
-        changed = true;
-    }
-
-    for (const item of unassigned) {
-        establishEquipmentIdentity(inventory, item);
-
-        assert(
-            !seen.has(item.equipmentId),
-            `Equipment ID was reused: ${item.equipmentId}`
-        );
-
-        seen.add(item.equipmentId);
-        changed = true;
-    }
-
-    return changed;
+    return false;
 }
 
 export function gearAllocation(
@@ -950,42 +806,37 @@ export function gearAllocation(
 
 export function gearBonus(owner, slot, item) {
 
-    /*
-     * Empty slot objects are treated as empty gear. This allows compact
-     * test fixtures such as gear: { tansy: {}, qtik: {} }.
-     */
+    // Empty or absent slots contribute nothing.
     if (
         item === null ||
         item === undefined ||
         typeof item !== 'object' ||
+        Array.isArray(item) ||
         Object.keys(item).length === 0
     ) {
         return emptyGearBonus();
     }
 
     /*
-     * New generated items save their resolved allocation. This is
-     * authoritative and prevents stats from changing later because the
-     * crew entered another zone or a formula was tuned.
+     * Every owned item saves its resolved allocation at manufacture or
+     * refit time. The saved allocation is authoritative: stats never
+     * change because the crew entered another region or a formula was
+     * tuned. Pre-allocation legacy items are unsupported (fresh
+     * campaigns only; see the save compatibility policy in index.js).
      */
-    if (
+    assert(
         item.allocation &&
-        typeof item.allocation === 'object' &&
-        !Array.isArray(item.allocation)
-    ) {
-        return {
-            atk: Number(item.allocation.atk || 0),
-            def: Number(item.allocation.def || 0),
-            hp: Number(item.allocation.hp || 0),
-            luk: Number(item.allocation.luk || 0)
-        };
-    }
+            typeof item.allocation === 'object' &&
+            !Array.isArray(item.allocation),
+        `${owner}.${slot} equipment requires a saved allocation`
+    );
 
-    /*
-     * Keystone trinkets and old-style fixture items retain their existing
-     * behavior. New ordinary drops will not use this fallback.
-     */
-    return legacyGearBonus(owner, slot, item);
+    return {
+        atk: Number(item.allocation.atk || 0),
+        def: Number(item.allocation.def || 0),
+        hp: Number(item.allocation.hp || 0),
+        luk: Number(item.allocation.luk || 0)
+    };
 }
 
 /*
@@ -1231,25 +1082,17 @@ export function shadowMechanics(crew) {
  */
 
 /*
- * Landmark progression replaces the retired Trail Sign chain.
- * Historical investigations retain their full credit. Landmarks
- * discovered through those investigations are already included in
- * that credit and must not be counted a second time.
- * Ordinary travel receipts are unique, replay-safe discovery records.
+ * Landmark progression counts unique, replay-safe travel discovery
+ * receipts. The saved stats counter never decreases.
  */
 export function landmarkProgress(state) {
-    const legacyCredit = Math.max(
-        Number(state?.stats?.trailSigns || 0),
-        Object.keys(state?.trailSignSteps || {}).length
-    );
-
     const discoveries = Object.values(state?.travelSteps || {})
         .filter(step => step?.event === 'point_of_interest')
         .length;
 
     return Math.max(
         Number(state?.stats?.landmarks || 0),
-        legacyCredit + discoveries
+        discoveries
     );
 }
 
@@ -2532,71 +2375,6 @@ export const ZONE_LOOT_MATERIALS = new Proxy({}, {
     }
 });
 
-function usable(owner, slot, variant = null) {
-    return { owner, slot, variant, usable: true };
-}
-
-function restricted(slot, restriction) {
-    return {
-        owner: null,
-        slot,
-        variant: null,
-        usable: false,
-        restriction
-    };
-}
-
-const OFF_CLASS_LOOT = [
-    restricted('heavy_plate', 'Off-Class Heavy Plate / Brigandine'),
-    restricted('great_weapon', 'Off-Class 2H Greatsword / Halberd'),
-    restricted('shield', 'Off-Class Tower Shield / Buckler'),
-    restricted(
-        'heavy_mail',
-        'Off-Class Heavy Mail Gauntlets / Greathelm'
-    ),
-    restricted(
-        'skill_tome',
-        'Off-Class Martial / Mage Skill Tome'
-    )
-];
-
-/*
- * ONE AUTHORITATIVE ORDINARY EQUIPMENT POOL
- *
- * Every wearable non-Keystone category and all valid tuning variants
- * must be obtainable through ordinary randomized equipment rewards.
- * This also keeps the all-Rare and all-Epic achievements attainable.
- *
- * Rings use ring1 as their acquisition identity. equipBagItem() lets
- * either ring occupy either finger; duplicating ring2 here would
- * artificially double the probability of rolling rings.
- *
- * Ordinary necklaces and amulets remain valid Blacksmith purchases
- * and legacy inventory items, but never roll as treasure. Their slots
- * are served by the independent Keystone Trinket reward system.
- *
- * Quest salvage imports only the wearable rows. Combat and treasure
- * additionally permit off-class merchandise for the Aether-Net.
- * Rarity belongs to the reward source, not the equipment pool.
- */
-export const CREW_LOOT_SLOTS = [
-    usable('tansy', 'weapon'),
-    usable('tansy', 'gloves'),
-    usable('tansy', 'chest'),
-    usable('tansy', 'trousers'),
-    usable('tansy', 'ring1'),
-    usable('tansy', 'headgear'),
-    usable('tansy', 'boots'),
-    usable('qtik', 'ring1'),
-    usable('qtik', 'wristCuffs')
-];
-
-const RANDOM_LOOT_SLOTS = [
-    ...CREW_LOOT_SLOTS,
-    ...OFF_CLASS_LOOT
-];
-
-
 function lootRarityFromRoll(rollValue) {
     assert(
         Number.isInteger(rollValue) && rollValue >= 1 && rollValue <= 6,
@@ -2615,11 +2393,15 @@ function lootRarityFromRoll(rollValue) {
  * an explicit Blacksmith refit replaces it.
  */
 export function lootStatFromRarity(
-    zone,
     rarity,
-    equipmentLevel = null
+    equipmentLevel
 ) {
-    const base = zoneGearBase(zone, equipmentLevel);
+    assert(
+        Number.isInteger(equipmentLevel) && equipmentLevel >= 1,
+        'An equipment reference level is required'
+    );
+
+    const base = Math.floor((equipmentLevel + 3) / 2);
 
     if (rarity === 'common') {
         return base;
@@ -2742,7 +2524,6 @@ export function createAetherMatrix(
     const equipmentLevel = zoneEquipmentLevel(state, zone);
 
     const rawStat = lootStatFromRarity(
-        zone,
         rarity,
         equipmentLevel
     );
@@ -3339,7 +3120,6 @@ export function blacksmithMaterialQuote(
 
     if (definition.suppliedBySmith === true) {
         const rawStat = lootStatFromRarity(
-            state.zone,
             definition.id,
             zoneEquipmentLevel(state, state.zone)
         );
@@ -3672,220 +3452,6 @@ export function lootBonus(
     };
 }
 
-function lootItemName(material, loot) {
-    if (!loot.usable) {
-        return `${material} ${loot.restriction}`;
-    }
-
-    const variantName = loot.variant === 'luck'
-        ? ' Finesse'
-        : loot.variant
-            ? ` ${loot.variant[0].toUpperCase()}${loot.variant.slice(1)}`
-            : '';
-
-    const slotNames = {
-        weapon: 'Focus',
-        gloves: 'Bracers',
-        chest: 'Chest',
-        trousers: 'Trousers',
-        headgear: 'Headgear',
-        boots: 'Boots',
-        ring1: 'Ring',
-        ring2: 'Ring',
-        neck: 'Necklace',
-        amulet: 'Amulet',
-        wristCuffs: 'Wrist Cuffs'
-    };
-
-    return `${material}${variantName} ${slotNames[loot.slot]}`;
-}
-
-export function rollLootFromState(
-    state,
-    source,
-    zone = state.encounter?.zone ?? state.zone
-) {
-    assert(ZONES[zone], `Unknown loot zone: ${zone}`);
-
-    const slotRoll = roll(state, RANDOM_LOOT_SLOTS.length);
-    const rarityRoll = source === 'wild'
-        ? roll(state, 6)
-        : source === 'elite'
-            ? roll(state, 10)
-            : undefined;
-    const qualityRoll = roll(state, 4);
-
-    return {
-        ...resolveLootSeed({
-            zone,
-            source,
-            slotRoll,
-            rarityRoll,
-            qualityRoll,
-            equipmentLevel: zoneEquipmentLevel(state, zone)
-        }, state),
-
-        rolls: {
-            slotRoll,
-            rarityRoll,
-            qualityRoll
-        }
-    };
-}
-
-export function resolveLootSeed(test, state = null) {
-    assert(ZONES[test.zone], `Unknown zone: ${test.zone}`);
-
-    assert(
-        ['wild', 'elite', 'rare', 'boss'].includes(test.source),
-        `Unsupported loot source: ${test.source}`
-    );
-
-    assert(
-        Number.isInteger(test.slotRoll) &&
-        test.slotRoll >= 1 &&
-        test.slotRoll <= RANDOM_LOOT_SLOTS.length,
-        `slotRoll must be 1-${RANDOM_LOOT_SLOTS.length} for ${test.source}`
-    );
-
-    const qualityRoll = test.qualityRoll ?? 2;
-
-    assert(
-        Number.isInteger(qualityRoll) &&
-        GEAR_QUALITY_MULTIPLIERS[qualityRoll],
-        'qualityRoll must be 1-4'
-    );
-
-    const loot = RANDOM_LOOT_SLOTS[test.slotRoll - 1];
-    let rarity;
-    if (test.source === 'wild') {
-        rarity = lootRarityFromRoll(test.rarityRoll);
-    } else if (test.source === 'elite') {
-        if (test.rarityRoll !== undefined) {
-            assert(
-                Number.isInteger(test.rarityRoll) &&
-                test.rarityRoll >= 1 &&
-                test.rarityRoll <= 10,
-                'elite rarityRoll must be 1-10'
-            );
-            rarity = test.rarityRoll <= 3 ? 'rare' : 'uncommon';
-        } else {
-            rarity = 'uncommon';
-        }
-    } else if (test.source === 'rare') {
-        rarity = 'rare';
-    } else {
-        rarity = 'epic';
-    }
-
-    const rarityInfo = LOOT_RARITY_INFO[rarity];
-
-    /*
-     * Historical deterministic fixtures supplied baseLevel.
-     * Live callers now supply the equipment reference explicitly.
-     */
-    const equipmentLevel =
-        test.equipmentLevel ??
-        test.baseLevel ??
-        (state ? zoneEquipmentLevel(state, test.zone) : null);
-
-    const rawStat = lootStatFromRarity(
-        test.zone,
-        rarity,
-        equipmentLevel
-    );
-
-    const fallbackName = lootItemName(
-        ZONE_LOOT_MATERIALS[test.zone],
-        loot
-    );
-
-    const allocation = loot.usable
-        ? gearAllocation(
-            loot.owner,
-            loot.slot,
-            rawStat,
-            qualityRoll
-        )
-        : null;
-
-    const item = {
-        name: loot.usable && state
-            ? cosmeticStockName(
-                state,
-                gearCosmeticStockKey(loot.owner, loot.slot, loot.variant),
-                fallbackName,
-                test.zone
-            )
-            : fallbackName,
-
-        source: test.source,
-        slot: loot.slot,
-        owner: loot.owner,
-        variant: loot.variant,
-        rarity: rarityInfo.label,
-        rarityColor: rarityInfo.color,
-        rawStat,
-        ...(allocation ? { allocation } : {}),
-        qualityRoll,
-        bound: false,
-        sellValue: rawStat * 2,
-        bonus: allocation
-            ? lootBonus(
-                loot.owner,
-                loot.slot,
-                loot.variant,
-                rawStat,
-                qualityRoll
-            )
-            : null,
-        classRestricted: !loot.usable,
-
-        // Only off-class gear and skill tomes may be listed on Aether-Net.
-        tradeStreamEligible: !loot.usable
-    };
-
-    if (!loot.usable) {
-        item.restriction = loot.restriction;
-    }
-
-    if (loot.slot === 'skill_tome') {
-        // Derive cosmetic identity without consuming another RNG roll.
-        const seed = [
-            state?.world?.seed || 0,
-            state?.rngState || 0,
-            test.zone,
-            test.source,
-            test.slotRoll,
-            test.rarityRoll ?? 0,
-            qualityRoll
-        ].join(':');
-
-        const categories = Object.keys(SKILL_TOME_CATALOG);
-        const categoryId = categories[
-            worldHash(`${seed}:tome-category`) % categories.length
-        ];
-        const category = SKILL_TOME_CATALOG[categoryId];
-        const skill = category.skills[
-            worldHash(`${seed}:tome-skill`) % category.skills.length
-        ];
-        const proficiency = SKILL_TOME_PROFICIENCIES[rarity];
-
-        item.tome = {
-            categoryId,
-            category: category.label,
-            skill,
-            proficiency
-        };
-
-        item.name = `${skill} · ${proficiency} Skill Tome`;
-        item.restriction = `${category.label} Skill Tome`;
-        item.tradeStat = 10;
-    }
-
-    return item;
-}
-
 /*
  * ================================================================
  * UNIFIED TREASURE GENERATION
@@ -4120,7 +3686,6 @@ function grantTreasureMerchandise(
 
     const rarityInfo = LOOT_RARITY_INFO[rarity];
     const rawStat = lootStatFromRarity(
-        zone,
         rarity,
         zoneEquipmentLevel(state, zone)
     );
@@ -4366,7 +3931,6 @@ export function rollTreasureFromState(
             );
     }
 
-    return receipt;
     return receipt;
 }
 

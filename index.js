@@ -4823,7 +4823,9 @@ function treasureLootEntries(receipt) {
         });
     }
 
-    if (receipt.curio) entries.push(clone(receipt.curio));
+    if (receipt.curio) {
+        entries.push({ kind: 'curio', curio: clone(receipt.curio) });
+    }
 
     if (receipt.silver) {
         entries.push({ kind: 'silver', silver: receipt.silver });
@@ -4832,7 +4834,7 @@ function treasureLootEntries(receipt) {
     if (receipt.consumable) {
         entries.push({
             kind: 'consumable',
-            ...clone(receipt.consumable)
+            item: clone(receipt.consumable)
         });
     }
 
@@ -9463,6 +9465,10 @@ function resolveInstanceChestOpen(test) {
                 sourceId: room.chest.id
             }
         );
+
+        // Presentation compatibility: the vault's guaranteed Matrix uses
+        // the same kind-tagged shape as ordinary chest outcomes.
+        loot.kind = 'matrix';
 
         const econTier = zoneEconomicTier(
             state,

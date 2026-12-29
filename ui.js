@@ -4808,12 +4808,28 @@ function gearItemSummary(item) {
             const slotLabel = GEAR_SLOT_LABELS[slot] || slot;
 
             if (!filled) {
-                const slotHint = owner === 'tansy'
-                    ? (slot === 'weapon' ? 'Grants +2 ATK per Stat'
-                        : slot === 'gloves' ? 'Grants +1 ATK per Stat'
-                        : slot === 'chest' || slot === 'trousers' ? 'Grants +5 Tansy MaxHP per Stat and +1 FIN'
-                        : 'Modular: Vitality (+5 HP/Stat) or Finesse (+1 FIN/Stat)')
-                    : 'Modular: Vitality (+15 HP/Stat) or Bulwark (+2 DEF/Stat)';
+                const slotHints = {
+                    tansy: {
+                        weapon: 'Grants +2 ATK and +1 MaxHP per Stat',
+                        gloves: 'Grants +1 ATK and +1 MaxHP per Stat',
+                        chest: 'Grants +5 MaxHP and +1 FIN per Stat',
+                        trousers: 'Grants +5 MaxHP and +1 FIN per Stat',
+                        headgear: 'Grants +5 MaxHP per Stat (+1 FIN per 2 Stat)',
+                        boots: 'Grants +1 FIN and +2 MaxHP per Stat',
+                        neck: 'Keystone Trinket slot — commission at a Blacksmith with an Uncommon or better Aether Matrix',
+                        ring1: 'Grants +1 FIN and +2 MaxHP per Stat',
+                        ring2: 'Grants +1 FIN and +2 MaxHP per Stat'
+                    },
+                    qtik: {
+                        ring1: 'Grants +2 DEF and +5 MaxHP per Stat',
+                        ring2: 'Grants +2 DEF and +5 MaxHP per Stat',
+                        amulet: 'Keystone Trinket slot — commission at a Blacksmith with an Uncommon or better Aether Matrix',
+                        wristCuffs: 'Grants +2 DEF and +5 MaxHP per Stat'
+                    }
+                };
+
+                const slotHint = slotHints[owner]?.[slot] ||
+                    'Commission this slot at a Blacksmith';
 
                 return el('div', {
                     className: 'aethermoor-doll-slot',

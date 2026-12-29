@@ -1053,9 +1053,9 @@ export const SKILL_TOME_PROFICIENCIES = {
 export const KEYSTONE_TRINKETS = {
     tansy: [
         {
-            id: 'keen_edge',
-            name: 'Executioner’s Fang',
-            summary: 'Ex1: bonus single-target strike (spills overkill)'
+            id: 'magpie_fang',
+            name: 'Magpie’s Fang',
+            summary: 'Victory: Shadow-Weasels salvage bonus silver (FIN-scaled; Tansy standing at victory)'
         },
         {
             id: 'umbral_ward',
@@ -1063,6 +1063,7 @@ export const KEYSTONE_TRINKETS = {
             summary: '1/turn: sacrifices 1 loose weasel to absorb damage aimed at Tansy'
         }
     ],
+
     qtik: [
         {
             id: 'thorns_ward',
@@ -1237,7 +1238,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat an Elite or Boss with Q’tik’s Thorns Ward.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
     achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming hit on Tansy to 0 damage with Umbral Ward.', 'One shadow-weasel took the hit for mom and dissolved in a puff of smoke without a scratch on Tansy.', { tansyHp: 5, luk: 1 }),
     achDef('trinket_flash_freeze', 'Flash Freeze', 'Use both Ice Patch charges against a Zone Boss and win.', 'Just when they found their footing, the floor froze right back under them.', { qtikHp: 5 }),
-    achDef('trinket_collateral', 'Collateral Spill', 'Kill a foe on Exchange 1 via Executioner’s Fang overkill spill.', 'One clean strike, two problems solved.', { atk: 1 })
+    achDef('trinket_collateral', 'Magpie’s Hoard', 'Salvage 25 cumulative silver through Magpie’s Fang.', 'The Shadow-Weasels have started sorting battlefield salvage by shine. Somewhere, an actual magpie is filing a copyright complaint.', { atk: 1 })
 ];
 
 export const QUEST_ARCHETYPES = [

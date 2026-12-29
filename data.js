@@ -1050,6 +1050,29 @@ export const SKILL_TOME_PROFICIENCIES = {
     legendary: 'Master'
 };
 
+/*
+ * OFF-CLASS MERCHANDISE CATALOG
+ *
+ * Trade goods for classes the crew cannot play. These are never
+ * crew-wearable equipment: they carry `classRestricted: true`, occupy
+ * no equipment slot, and exist as Aether-Net merchandise and pawn
+ * fodder. `slot` is a cosmetic trade classification only; `skill_tome`
+ * entries are filtered into the Skill Tome construction branch, which
+ * overrides name and restriction with the rolled tome identity.
+ */
+export const OFF_CLASS_LOOT = [
+    { slot: 'weapon',   restriction: 'Greatblade' },
+    { slot: 'weapon',   restriction: 'Warhammer' },
+    { slot: 'weapon',   restriction: 'Bow' },
+    { slot: 'weapon',   restriction: 'Staff' },
+    { slot: 'chest',    restriction: 'Cuirass' },
+    { slot: 'chest',    restriction: 'Robe' },
+    { slot: 'headgear', restriction: 'Helm' },
+    { slot: 'gloves',   restriction: 'Gauntlets' },
+    { slot: 'boots',    restriction: 'Boots' },
+    { slot: 'skill_tome', restriction: 'Skill Tome' }
+];
+
 export const KEYSTONE_TRINKETS = {
     tansy: [
         {

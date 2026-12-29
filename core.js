@@ -20,7 +20,8 @@ import {
     EQUIPMENT_FINISHES,
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES,
-    OFF_CLASS_LOOT
+    OFF_CLASS_LOOT,
+    KEYSTONE_TRINKETS
 } from './data.js';
 
 export function worldHash(text) {

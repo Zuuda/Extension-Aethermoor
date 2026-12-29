@@ -21,6 +21,7 @@ import {
     formatAchievementBonus,
     narrativeFoeLabel,
     herbalistStock,
+    matrixDisplayName,
     cosmeticStockName,
     potionCosmeticStockKey
 } from './core.js';
@@ -3601,14 +3602,17 @@ export function crewLocationStatusLine(state) {
 }
 
 /*
- * Shop menu briefing for the handoff. The caller (index.js) computes the
- * vendor stock, keeping this module free of mechanics imports.
+ * Shop & services briefing for the handoff. The caller (index.js)
+ * supplies the live herbalist discount, keeping this module free of
+ * mechanics imports. Actual Blacksmith pricing is quoted and paid
+ * through the UI, so the briefing describes services and the crafting
+ * fiction rather than a fixed gear catalog.
  */
-export function settlementShopBriefingPacket(state, settlement, stock) {
-    const gearNames = stock.catalog.flatMap(entry =>
-        entry.variants.map(option => option.displayName)
-    );
-
+export function settlementShopBriefingPacket(
+    state,
+    settlement,
+    { herbalistDiscountPct = 0 } = {}
+) {
     const potions = herbalistStock(state.zone).map(item => {
         const name = cosmeticStockName(
             state,
@@ -3620,21 +3624,96 @@ export function settlementShopBriefingPacket(state, settlement, stock) {
             : 'clears debuffs';
 
         const price = Math.floor(
-            item.buyPrice * (100 - Number(stock.herbalistDiscountPct || 0)) / 100
+            item.buyPrice * (100 - Number(herbalistDiscountPct || 0)) / 100
         );
 
         return `${name} (${effect}): ${price}s`;
     });
 
     return [
-        `PRIVATE SHOP MENU BRIEFING — ${settlement.label} (${zoneDisplayName(state, state.zone)}).`,
-        `Blacksmith (Stat ${stock.stat}, ${stock.price}s each; pawn value ${stock.pawnValue}s): ` +
-            gearNames.join('; ') + '.',
+        `PRIVATE SHOP & SERVICES BRIEFING — ${settlement.label} (${zoneDisplayName(state, state.zone)}).`,
+        'BLACKSMITH — COMMISSION, REFIT & RECLAMATION (transactions are completed and paid through the System interface; do not quote or collect labor prices in prose):',
+        'Pre-Calamity mimetic aetherwork: the smith shapes the vessel and integrates an Aether Matrix; on attunement the piece adapts to the wearer’s physiology and aetheric signature. This is why equipment fits unusual physiques, binds to its owner, and why Keystone powers express the bearer’s own nature.',
+        '- Commissioning: the crew supplies an Uncommon or better Aether Matrix found while adventuring; Common pieces use smith-supplied material. Silver pays the labor.',
+        '- Refitting: an owned piece is rebuilt around a new Matrix, keeping its name, appearance and Keystone ability. The old Matrix is consumed.',
+        '- Reclamation: the smith buys used equipment and unwanted Matrices for silver.',
         `Herbalist: ${potions.join('; ')}.`,
         'Lodging (UI): Common-room bed 1s, Private room 2s, Luxurious room 5s before discounts. Meals are separate.',
-        'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
-        'Record the merchant menus, prices and curio buyer rule in a compact <template> note.'
+        'Curios: The Blacksmith, Herbalist, and Innkeeper do NOT buy curios; only a pawnbroker, scrap-dealer, or niche collector will buy them.',
+        'Record the merchant services and the curio buyer rule in a compact <template> note.'
     ].join('\n');
+}
+
+/*
+ * GM handoff for a completed Blacksmith transaction. All costs and
+ * proceeds are already applied to saved state; the narrator portrays
+ * the work and handover without repricing anything.
+ */
+export function blacksmithTransactionNarrationPacket(receipt) {
+    if (!receipt) return null;
+
+    const ownerLabel = owner =>
+        owner === 'qtik' ? "Q'tik" : 'Tansy';
+    const slotLabel = slot =>
+        GEAR_SLOT_LABELS[slot] || slot;
+
+    const lines = [
+        `BLACKSMITH TRANSACTION COMPLETED — ${receipt.settlementName || 'the settlement'}.`,
+        'All costs and proceeds below are ALREADY applied to saved state. Portray the smith’s work and the handover naturally, grounded in this region’s crafting aesthetics; do not quote, collect or renegotiate prices, and do not invent additional purchases.'
+    ];
+
+    for (const work of receipt.work || []) {
+        const finish = work.finishLabel && work.finishLabel !== 'Standard'
+            ? ` (${work.finishLabel} finish)`
+            : '';
+
+        if (work.service === 'refit') {
+            lines.push(
+                `- Refitted ${work.name} (${ownerLabel(work.owner)}, ${slotLabel(work.slot)}): now ${work.rarity} S${work.rawStat}${finish}. ` +
+                'Its name, appearance and identity are unchanged' +
+                (work.abilityId ? ', and its Keystone ability endures' : '') +
+                '; the previous Matrix was consumed in the rebuild.'
+            );
+        } else {
+            lines.push(
+                `- Commissioned ${work.name} (${ownerLabel(work.owner)}, ${slotLabel(work.slot)}): ${work.rarity} S${work.rawStat}${finish}. ` +
+                (work.delivery === 'equip'
+                    ? 'Equipped immediately.'
+                    : 'Delivered to Bag Reserves.')
+            );
+        }
+    }
+
+    for (const item of receipt.displaced || []) {
+        lines.push(
+            `- Displaced ${item.name || 'previous equipment'} returned to Bag Reserves (not sold).`
+        );
+    }
+
+    for (const sale of receipt.sold || []) {
+        lines.push(
+            `- Sold ${sale.name || 'equipment'} for reclamation: +${sale.proceeds}s.`
+        );
+    }
+
+    if ((receipt.soldMatrices || []).length > 0) {
+        const total = Number(receipt.matrixSale?.proceeds || 0);
+        const bonus = Number(receipt.matrixSale?.bonusSilver || 0);
+
+        lines.push(
+            `- Sold Aether Matrices (${receipt.soldMatrices
+                .map(entry => `${matrixDisplayName(entry)} ×${entry.quantity}`)
+                .join(', ')}): +${total}s` +
+            (bonus > 0 ? ` (including +${bonus}s Matrix privilege)` : '') + '.'
+        );
+    }
+
+    lines.push(
+        `Purse: ${receipt.purseBefore}s → ${receipt.purseAfter}s.`,
+        'Combat attributes and current health have already been updated.'
+    );
+
+    return lines.join('\n');
 }
 
 export function settlementWorkContextPacket(state, settlement) {

@@ -5,7 +5,8 @@ import {
     WORLD_FLAVORS,
     REGION_LAYOUTS,
     REGION_TERRAINS,
-    AETHERMOOR_ACHIEVEMENTS
+    AETHERMOOR_ACHIEVEMENTS,
+    AETHER_MATRIX_CATALOG
 } from './data.js';
 
 import {
@@ -92,7 +93,6 @@ export function createAethermoorUi(api) {
         INN_SERVICES,
         AETHERMOOR_INSTANCE_COMMAND,
         AETHERMOOR_MOVE_COMMAND,
-        AETHERMOOR_INVESTIGATE_SIGN_COMMAND,
         AETHERMOOR_EXPLORE_COMMAND,
         runStoredMechanic,
         resetAethermoorCampaign,
@@ -116,7 +116,6 @@ export function createAethermoorUi(api) {
         routeNodeId,
         destinationCommand,
         exploreRegionCommand,
-        investigateSignCommand,
         instanceCommand,
         saveNarrationDebugChange,
         isHandoffsPaused,
@@ -1462,10 +1461,7 @@ export function createAethermoorUi(api) {
             if (loot.consumable || loot.potion || loot.kind === 'consumable') {
                 addConsumableRow(loot.consumable || loot.potion || loot.item);
             } else if (loot.item) {
-                addGearRow(
-                    loot.item,
-                    loot.kind === 'merchandise' ? 'Merchandise' : 'Gear'
-                );
+                addGearRow(loot.item, 'Merchandise');
             }
 
             if (loot.silver) addSilverRow(loot.silver);
@@ -2683,14 +2679,6 @@ export function createAethermoorUi(api) {
             };
         }
 
-        const signMatch = command.match(AETHERMOOR_INVESTIGATE_SIGN_COMMAND);
-        if (signMatch) {
-            return {
-                kind: 'investigate_sign',
-                signId: signMatch[1],
-                label: 'Pause & Investigate sign'
-            };
-        }
 
         if (AETHERMOOR_EXPLORE_COMMAND.test(command)) {
             return {
@@ -4501,9 +4489,11 @@ function inventorySlotDiff(gear, item, compareSlot) {
             })]
             : [...matrices]
                 .sort((first, second) =>
-                    Number(second.rawStat || 0) - Number(first.rawStat || 0) ||
-                    String(first.rarity).localeCompare(String(second.rarity))
+                    (AETHER_MATRIX_CATALOG[second.rarity]?.rank || 0) -
+                        (AETHER_MATRIX_CATALOG[first.rarity]?.rank || 0) ||
+                    Number(second.rawStat || 0) - Number(first.rawStat || 0)
                 )
+
                 .map(stack => {
                     const rarityColor =
                         LOOT_RARITY_INFO[String(stack.rarity).toLowerCase()]?.color ||
@@ -6928,75 +6918,6 @@ function gearItemSummary(item) {
         host.appendChild(section);
     }
 
-    /*
-     * Investigation is an immediate local interaction, like opening
-     * an instance chest. The saved sign owns the event identity.
-     * Narration follows independently on the next GM reply.
-     */
-    async function investigateTrailSignNow(host, state, button) {
-        const sign = state.trailSign;
-        if (!sign || button.disabled) return;
-
-        const metadata = getContext().chatMetadata;
-        button.disabled = true;
-
-        try {
-            const queued = aethermoorQueuedMove?.metadata === metadata
-                ? aethermoorQueuedMove
-                : null;
-
-            if (queued && queued.parsed?.kind !== 'investigate_sign') {
-                toastr.warning(
-                    'Cancel your queued movement before investigating.',
-                    'Aethermoor'
-                );
-                return;
-            }
-
-            const output = await runStoredMechanic({
-                cases: [{
-                    name: 'investigate_trail_sign_now',
-                    kind: 'investigate_sign',
-                    stepId: `investigate-${sign.id}`,
-                    signId: sign.id
-                }]
-            });
-
-            assert(
-                output?.ok === true &&
-                output.results?.[0]?.ok === true,
-                output?.results?.[0]?.error ||
-                    'Trail sign investigation failed'
-            );
-
-            if (getContext().chatMetadata !== metadata) return;
-
-            if (queued && aethermoorQueuedMove === queued) {
-                clearAethermoorQueuedMove();
-            }
-
-            const result = output.results[0].result;
-
-            if (result.created) {
-                toastr.info(
-                    result.event === 'wild_encounter'
-                        ? 'Investigation resolved. Encounter spotted.'
-                        : 'Investigation resolved. Queued for your next GM reply.',
-                    'Aethermoor'
-                );
-            }
-
-            await renderWorldTab(host);
-        } catch (error) {
-            reportAethermoorError(
-                error,
-                'Trail sign investigation failed'
-            );
-        } finally {
-            button.disabled = false;
-        }
-    }
-
     async function renderWorldTab(host) {
         let snapshot;
 
@@ -7414,7 +7335,6 @@ function gearItemSummary(item) {
 
                 labelEl.style.pointerEvents = 'none';
 
-                const hasTrailSignHere = isCurrent && Boolean(state.trailSign);
                 const displayLabel = regionNodeDisplayLabel(state, regionMap, node.id);
 
                 const borderInfo = isBorder && node.onwardOptionId
@@ -7451,7 +7371,6 @@ function gearItemSummary(item) {
                     ] : []),
                     ...(terrain ? [`Terrain: ${terrain.label}`] : []),
                     node.explored ? 'Explored' : 'Unexplored (fog)',
-                    ...(hasTrailSignHere ? [`Trail Sign Spotted: ${state.trailSign.sign}`] : []),
                     ...(instance ? [`Site: ${instance.label} (${instance.status})`] : []),
                     ...(quest ? [`Quest: ${quest.title}`] : []),
                     ...(rumor ? [`Rumor${rumor.status === 'investigated' ? ' (investigated)' : ''}: ${rumor.claim}`] : []),
@@ -7474,17 +7393,10 @@ function gearItemSummary(item) {
                             : ''
                 ].filter(Boolean);
 
-                if (hasTrailSignHere) {
-                    group.appendChild(svgEl('circle', {
-                        cx, cy, r: 14.5, fill: 'none',
-                        stroke: '#ffd166', 'stroke-width': 2, 'stroke-dasharray': '3 2'
-                    }));
-                }
-
                 group.append(
                     svgEl('circle', {
                         class: 'aethermoor-map-node-main', cx, cy, r: isCurrent ? 11 : 9.5,
-                        fill, stroke: hasTrailSignHere ? '#ffd166' : stroke,
+                        fill, stroke,
                         'stroke-width': isCurrent || isQueued ? 2.5 : 1.5,
                         'stroke-dasharray': !node.explored && !isQueued ? '3 2' : null
                     }),
@@ -7589,21 +7501,6 @@ function gearItemSummary(item) {
                 })
             ));
 
-            if (state.trailSign && !movementBlocked) {
-                const signBanner = makeAethermoorSection(
-                    'TRAIL SIGN SPOTTED HERE',
-                    `Sign: ${state.trailSign.sign}.\nMoving to another node leaves this sign behind.`,
-                    'world'
-                );
-                const invBtn = makeAethermoorAction(
-                    `Pause & Investigate · ${state.trailSign.sign}`,
-                    'trail-sign',
-                    () => investigateTrailSignNow(host, state, invBtn)
-                );
-                signBanner.appendChild(invBtn);
-                mapSection.appendChild(signBanner);
-
-            }
             const quickActions = el('div', { className: 'aethermoor-action-row' });
 
             if (
@@ -7856,18 +7753,6 @@ function gearItemSummary(item) {
                 journeyRow.appendChild(turnBackButton);
             }
 
-            if (state.trailSign && !movementBlocked) {
-                const investigateButton = makeAethermoorAction(
-                    `Pause & Investigate · ${state.trailSign.sign}`,
-                    'trail-sign',
-                    () => investigateTrailSignNow(
-                        host, state, investigateButton
-                    )
-                );
-                investigateButton.title = `Investigate: ${state.trailSign.sign}`;
-                journeyRow.appendChild(investigateButton);
-            }
-
             section.appendChild(journeyRow);
             host.appendChild(section);
         }
@@ -7879,13 +7764,11 @@ function gearItemSummary(item) {
             : null;
 
         if (!journey && !regionMap?.nodes) {
-            const exploreSection = makeAethermoorSection(
-                'EXPLORE',
-                state.trailSign
-                    ? `Roadside sign nearby: ${state.trailSign.sign}.`
-                    : 'Travel without choosing a destination.',
-                'world'
-            );
+        const exploreSection = makeAethermoorSection(
+            'EXPLORE',
+            'Travel without choosing a destination.',
+            'world'
+        );
 
             const exploreRow = el('div', { className: 'aethermoor-action-row' });
             const exploreButton = makeAethermoorAction(
@@ -7898,18 +7781,6 @@ function gearItemSummary(item) {
 
             exploreButton.disabled = movementBlocked;
             exploreRow.appendChild(exploreButton);
-
-            if (state.trailSign && !movementBlocked) {
-                const investigateButton = makeAethermoorAction(
-                    `Pause & Investigate · ${state.trailSign.sign}`,
-                    'trail-sign',
-                    () => investigateTrailSignNow(
-                        host, state, investigateButton
-                    )
-                );
-                investigateButton.title = `Investigate: ${state.trailSign.sign}`;
-                exploreRow.appendChild(investigateButton);
-            }
 
             exploreSection.appendChild(exploreRow);
             host.appendChild(exploreSection);

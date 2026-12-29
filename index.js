@@ -50,7 +50,6 @@ import {
     nextXp,
     mobStats,
     gearBonus,
-    gearAllocation,
     normalizeMatrixInventory,
     normalizeEquipmentIdentities,
     isCrewEquipment,
@@ -70,7 +69,9 @@ import {
     lukTrinketMultiplier,
     equippedTrinket,
     trinketBudget,
-    rollTrinketFromState,
+    rollTreasureFromState,
+    createAetherMatrix,
+    addAetherMatrix,
     SHADOW_UNLOCK_LEVEL,
     QTIK_AWAKENING_LEVEL,
     qtikMaxStunCharges,
@@ -101,7 +102,6 @@ import {
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
     ZONE_LOOT_MATERIALS,
-    CREW_LOOT_SLOTS,
     lootStatFromRarity,
     lootBonus,
     rollLootFromState,
@@ -257,10 +257,12 @@ import { createAethermoorUi } from './ui.js';
  *      remain at least one level above the crew. Neither floor applies
  *      retroactively to an already discovered encounter blueprint:
  *      leaving to improve gear or level before retrying is intentional.
- * - Transitional random wearable equipment and Keystone drops
- *   remain operational until Blacksmith commissioning and refitting
- *   are functional. Their retirement belongs to the coordinated
- *   treasure conversion, including reward validation and receipts.
+ * - Wearable equipment and Keystones are manufactured only at the
+ *   Blacksmith. Adventuring supplies Aether Matrices, merchandise
+ *   and curios through the unified category-first treasure tables.
+ *   Encounters spawned before the treasure conversion keep their
+ *   locked wearable rewards until resolved. Independent Keystone
+ *   drops are retired.
  * - Skill Tomes remain premium Aether-Net merchandise because
  *   learned skills persist independently of equipment progression.
  * - Regional progression is forward-only by design. Historical
@@ -348,8 +350,11 @@ import { createAethermoorUi } from './ui.js';
  *   are retired. Regional stock naming derives commission names from
  *   the shared slot list, and settlement narration describes
  *   Blacksmith services rather than a fixed catalog.
- * - Transitional wearable treasure and random Keystone acquisition
- *   remain active until dedicated crafting UI and treasure conversion.
+ * - rollTreasureFromState() owns all randomized treasure grants and
+ *   applies them to saved state immediately. Sealed Cache contracts
+ *   pay a locked Uncommon Matrix; legacy wearable salvage offers
+ *   remain payable. Matrix chance privileges redistribute existing
+ *   table weight and never add extra rolls.
  * - Fictional civilian possessions are independent of combat gear
  *   and do not occupy equipment slots or grant combat attributes.
  *
@@ -4013,25 +4018,42 @@ function validate(state) {
         assert(encounter.foes.every(foe => declaredRoles.includes(foe.role)), 'Declared encounter contains an unsupported role');
         assert(encounter.rewards?.kind === 'declared', 'Declared encounter reward metadata is required');
 
-        const expectedGear = encounter.foes.filter(foe => foe.role === 'elite' || foe.role === 'boss');
-        assert(Array.isArray(encounter.rewards.guaranteedGear), 'Declared guaranteedGear must be an array');
-        assert(encounter.rewards.guaranteedGear.length === expectedGear.length, 'Declared guaranteedGear does not match elite/boss roster');
+        /*
+         * Encounters spawned before the treasure conversion retain
+         * their locked wearable rewards and still pay them on victory.
+         */
+        if (Array.isArray(encounter.rewards.guaranteedGear)) {
+            const expectedGear = encounter.foes.filter(foe => foe.role === 'elite' || foe.role === 'boss');
+            assert(encounter.rewards.guaranteedGear.length === expectedGear.length, 'Declared guaranteedGear does not match elite/boss roster');
 
-        for (const foe of expectedGear) {
-            const gear = encounter.rewards.guaranteedGear.find(entry => entry.foeId === foe.id);
-            assert(gear, `Missing guaranteed gear for ${foe.id}`);
-            const expectedRawStat = lootStatFromRarity(
-                encounter.zone,
-                foe.role === 'elite' ? 'uncommon' : 'epic',
-                zoneEquipmentLevel(state, encounter.zone)
-            );
+            for (const foe of expectedGear) {
+                const gear = encounter.rewards.guaranteedGear.find(entry => entry.foeId === foe.id);
+                assert(gear, `Missing guaranteed gear for ${foe.id}`);
+                const expectedRawStat = lootStatFromRarity(
+                    encounter.zone,
+                    foe.role === 'elite' ? 'uncommon' : 'epic',
+                    zoneEquipmentLevel(state, encounter.zone)
+                );
+
+                assert(
+                    gear.rawStat === expectedRawStat,
+                    `${foe.id} guaranteed gear stat is invalid`
+                );
+
+                assert(gear.pawnSilver === 2 * gear.rawStat, `${foe.id} guaranteed gear pawn value is invalid`);
+            }
+        } else {
+            const treasureSource = encounter.rewards.treasureSource ?? null;
+            const expectedSource = encounter.foes.some(foe => foe.role === 'boss')
+                ? 'boss'
+                : encounter.foes.some(foe => foe.role === 'elite')
+                    ? 'elite'
+                    : null;
 
             assert(
-                gear.rawStat === expectedRawStat,
-                `${foe.id} guaranteed gear stat is invalid`
+                treasureSource === expectedSource,
+                'Declared treasure source does not match its roster'
             );
-
-            assert(gear.pawnSilver === 2 * gear.rawStat, `${foe.id} guaranteed gear pawn value is invalid`);
         }
     }
 
@@ -4056,18 +4078,34 @@ function validate(state) {
         int(encounter.rewards.baseKillXp, `${encounter.type} baseKillXp`);
 
         const gear = encounter.rewards.guaranteedGear;
-        assert(gear && Number.isInteger(gear.rawStat) && Number.isInteger(gear.pawnSilver), `${encounter.type} guaranteed gear metadata is required`);
-        const expectedRawStat = lootStatFromRarity(
-            encounter.zone,
-            encounter.type === 'elite' ? 'uncommon' : 'epic',
-            zoneEquipmentLevel(state, encounter.zone)
-        );
 
-        assert(
-            gear.rawStat === expectedRawStat,
-            `${encounter.type} guaranteed gear stat does not match zone`
-        );
-        assert(gear.pawnSilver === 2 * gear.rawStat, `${encounter.type} guaranteed gear pawn value does not match raw stat`);
+        if (gear) {
+            // Legacy locked wearable reward from a pre-conversion spawn.
+            assert(
+                Number.isInteger(gear.rawStat) &&
+                Number.isInteger(gear.pawnSilver),
+                `${encounter.type} guaranteed gear metadata is required`
+            );
+            const expectedRawStat = lootStatFromRarity(
+                encounter.zone,
+                encounter.type === 'elite' ? 'uncommon' : 'epic',
+                zoneEquipmentLevel(state, encounter.zone)
+            );
+
+            assert(
+                gear.rawStat === expectedRawStat,
+                `${encounter.type} guaranteed gear stat does not match zone`
+            );
+            assert(
+                gear.pawnSilver === 2 * gear.rawStat,
+                `${encounter.type} guaranteed gear pawn value does not match raw stat`
+            );
+        } else {
+            assert(
+                encounter.rewards.treasureSource === encounter.type,
+                `${encounter.type} treasure source does not match its type`
+            );
+        }
     }
 
     return d;
@@ -4736,47 +4774,69 @@ function resolveClearedPackDrop(state) {
         'This pack already has a drop roll'
     );
 
-    const value = roll(state, 10);
-    encounter.packDropRoll = value;
-
     /*
-     * Ordinary packs no longer generate unsolicited contracts.
-     * The former breadcrumb roll returns ordinary salvage instead;
-     * do not double equipment income or generate a delayed offer after
-     * the crew has already moved beyond the combat scene.
-     *
-     * 1–8, 10: automatic salvage only (90%).
-     * 9: additional wild equipment (10%).
+     * Ordinary pack treasure is category-first: mostly nothing beyond
+     * automatic silver salvage, with occasional merchandise or an
+     * Uncommon Matrix. The roll locks on the encounter for replay
+     * protection; the grant itself applies to saved state immediately.
      */
-    if (value !== 9) {
-        return { roll: value, result: 'auto_salvage_only' };
-    }
-
-    encounter.lootSeed = {
-        source: 'pack_drop',
-        roll: value,
-        result: 'wild_equipment_drop',
-        claimed: true
-    };
-
-    const generated = rollLootFromState(
+    const receipt = rollTreasureFromState(
         state,
-        'wild',
-        encounter.zone
+        'pack',
+        {
+            zone: encounter.zone,
+            sourceId: `${encounter.id}:pack-drop`
+        }
     );
-    const item = {
-        ...generated.item,
-        acquiredFrom: 'pack_drop',
-        acquiredAtEncounter: encounter.id,
-        bound: false
-    };
-    state.inventory.bagReserves.push(item);
+
+    encounter.packDropRoll = receipt.roll;
 
     return {
-        roll: value,
-        result: 'wild_equipment_drop',
-        item
+        ...receipt,
+        result: receipt.category === 'nothing'
+            ? 'auto_salvage_only'
+            : `treasure_${receipt.category}`
     };
+}
+
+/*
+ * Convert a treasure receipt into displayable loot entries for victory
+ * receipts and narration. The grants themselves are already applied to
+ * saved state by rollTreasureFromState().
+ */
+function treasureLootEntries(receipt) {
+    if (!receipt) return [];
+
+    const entries = [];
+
+    if (receipt.item) entries.push(receipt.item);
+
+    if (receipt.matrix) {
+        const rarityInfo = LOOT_RARITY_INFO[receipt.matrix.rarity];
+
+        entries.push({
+            kind: 'matrix',
+            name: matrixDisplayName(receipt.matrix, true),
+            rarity: rarityInfo.label,
+            rarityColor: rarityInfo.color,
+            matrix: clone(receipt.matrix)
+        });
+    }
+
+    if (receipt.curio) entries.push(clone(receipt.curio));
+
+    if (receipt.silver) {
+        entries.push({ kind: 'silver', silver: receipt.silver });
+    }
+
+    if (receipt.consumable) {
+        entries.push({
+            kind: 'consumable',
+            ...clone(receipt.consumable)
+        });
+    }
+
+    return entries;
 }
 
 function finalizeEncounterRewards(state, slainIds) {
@@ -4794,24 +4854,58 @@ function finalizeEncounterRewards(state, slainIds) {
     );
 
     if (live(state).length > 0) {
-        return { xp: 0, silver: 0, resolved: false, encounterCleared: false, loot: [], trophies: [] };
+        return {
+            xp: 0,
+            silver: 0,
+            resolved: false,
+            encounterCleared: false,
+            loot: [],
+            treasure: null,
+            trophies: []
+        };
     }
 
-    assert(encounter.rewards.resolved !== true, 'Encounter rewards have already been resolved');
+    assert(
+        encounter.rewards.resolved !== true,
+        'Encounter rewards have already been resolved'
+    );
 
     let xp = 0;
     let silver = 0;
     const loot = [];
+    let treasure = null;
 
-    if (encounter.type === 'normal_pack' || encounter.type === 'declared') {
-        xp = encounter.foes.reduce((total, foe) => total + xpForKill(crew.level, foe), 0);
-        silver = encounter.foes.reduce((total, foe) => total + silverForKill(foe), 0);
+    const rewards = encounter.rewards;
+    const treasureSourceId = `${encounter.id}:treasure`;
 
-        if (encounter.type === 'declared') {
+    if (
+        encounter.type === 'normal_pack' ||
+        encounter.type === 'declared'
+    ) {
+        xp = encounter.foes.reduce(
+            (total, foe) => total + xpForKill(crew.level, foe),
+            0
+        );
+        silver = encounter.foes.reduce(
+            (total, foe) => total + silverForKill(foe),
+            0
+        );
+
+        if (
+            encounter.type === 'declared' &&
+            Array.isArray(rewards.guaranteedGear)
+        ) {
+            // Legacy pre-conversion spawn: pay each locked wearable
+            // reward exactly once. Independent Keystone rolls are retired.
             for (const foe of encounter.foes) {
                 if (foe.role !== 'elite' && foe.role !== 'boss') continue;
-                const guaranteedGear = encounter.rewards.guaranteedGear.find(entry => entry.foeId === foe.id);
-                assert(guaranteedGear, `Missing guaranteed gear for ${foe.id}`);
+                const guaranteedGear = rewards.guaranteedGear.find(
+                    entry => entry.foeId === foe.id
+                );
+                assert(
+                    guaranteedGear,
+                    `Missing guaranteed gear for ${foe.id}`
+                );
 
                 const generated = rollLootFromState(state, foe.role);
                 assert(
@@ -4830,78 +4924,84 @@ function finalizeEncounterRewards(state, slainIds) {
                 };
                 state.inventory.bagReserves.push(item);
                 loot.push(item);
-
-                const dropsTrinket =
-                    foe.role === 'boss' ||
-                    (Boolean(encounter.instanceId) && roll(state, 4) === 1);
-
-                if (dropsTrinket) {
-                    const trinket = rollTrinketFromState(
-                        state,
-                        encounter.zone,
-                        foe.role === 'boss' ? 'epic' : 'uncommon',
-                        foe.role === 'boss' ? 'boss' : 'instance_elite',
-                        encounter.id,
-                        { skipIfNoUpgrade: true }
-                    );
-                    if (trinket) {
-                        state.inventory.bagReserves.push(trinket);
-                        loot.push(trinket);
-                    }
-                }
             }
+        } else if (
+            encounter.type === 'declared' &&
+            rewards.treasureSource
+        ) {
+            treasure = rollTreasureFromState(
+                state,
+                rewards.treasureSource,
+                {
+                    zone: encounter.zone,
+                    sourceId: treasureSourceId
+                }
+            );
+            loot.push(...treasureLootEntries(treasure));
         }
-    } else if (encounter.type === 'elite' || encounter.type === 'boss') {
+    } else if (
+        encounter.type === 'elite' ||
+        encounter.type === 'boss'
+    ) {
         const foe = encounter.foes[0];
-        assert(new Set(slainIds).has(foe.id), 'Elite/Boss clear requires its slain foe');
+        assert(
+            new Set(slainIds).has(foe.id),
+            'Elite/Boss clear requires its slain foe'
+        );
 
         xp = xpForKill(crew.level, foe);
         silver = silverForKill(foe);
 
-        const guaranteedGear = encounter.rewards.guaranteedGear;
-        assert(guaranteedGear && Number.isInteger(guaranteedGear.rawStat), 'Elite/Boss guaranteed gear is missing');
+        const guaranteedGear = rewards.guaranteedGear;
 
-        const generated = rollLootFromState(state, encounter.type);
-        const item = {
-            ...generated.item,
-            acquiredFrom: encounter.type,
-            acquiredAtEncounter: encounter.id,
-            bound: false
-        };
-        assert(
-            encounter.type === 'elite'
-                ? item.rawStat >= guaranteedGear.rawStat
-                : item.rawStat === guaranteedGear.rawStat,
-            'Generated Elite/Boss gear stat does not match locked reward'
-        );
-
-        state.inventory.bagReserves.push(item);
-        loot.push(item);
-
-        const dropsTrinket =
-            encounter.type === 'boss' ||
-            (Boolean(encounter.instanceId) && roll(state, 4) === 1);
-
-        if (dropsTrinket) {
-            const trinket = rollTrinketFromState(
-                state,
-                encounter.zone,
-                encounter.type === 'boss' ? 'epic' : 'uncommon',
-                encounter.type === 'boss' ? 'boss' : 'instance_elite',
-                encounter.id,
-                { skipIfNoUpgrade: true }
+        if (guaranteedGear) {
+            // Legacy pre-conversion spawn with a locked wearable reward.
+            assert(
+                Number.isInteger(guaranteedGear.rawStat) &&
+                Number.isInteger(guaranteedGear.pawnSilver),
+                'Elite/Boss guaranteed gear is missing'
             );
-            if (trinket) {
-                state.inventory.bagReserves.push(trinket);
-                loot.push(trinket);
-            }
+
+            const generated = rollLootFromState(state, encounter.type);
+            const item = {
+                ...generated.item,
+                acquiredFrom: encounter.type,
+                acquiredAtEncounter: encounter.id,
+                bound: false
+            };
+            assert(
+                encounter.type === 'elite'
+                    ? item.rawStat >= guaranteedGear.rawStat
+                    : item.rawStat === guaranteedGear.rawStat,
+                'Generated Elite/Boss gear stat does not match locked reward'
+            );
+
+            state.inventory.bagReserves.push(item);
+            loot.push(item);
+        } else {
+            assert(
+                rewards.treasureSource === encounter.type,
+                'Elite/Boss treasure source does not match its type'
+            );
+
+            treasure = rollTreasureFromState(
+                state,
+                encounter.type,
+                {
+                    zone: encounter.zone,
+                    sourceId: treasureSourceId
+                }
+            );
+            loot.push(...treasureLootEntries(treasure));
         }
     } else {
-        throw new Error(`Unsupported encounter reward type: ${encounter.type}`);
+        throw new Error(
+            `Unsupported encounter reward type: ${encounter.type}`
+        );
     }
 
     const packDrop = resolveClearedPackDrop(state);
-    if (packDrop?.item) loot.push(packDrop.item);
+    loot.push(...treasureLootEntries(packDrop));
 
     encounter.status = 'cleared';
     encounter.rewards.resolved = true;
@@ -4923,7 +5023,16 @@ function finalizeEncounterRewards(state, slainIds) {
         }
     }
 
-    return { xp, silver, resolved: true, encounterCleared: true, loot, packDrop, trophies: [] };
+    return {
+        xp,
+        silver,
+        resolved: true,
+        encounterCleared: true,
+        loot,
+        treasure,
+        packDrop,
+        trophies: []
+    };
 }
 
 function applyConsumableItem(state, item, recipient) {
@@ -5175,23 +5284,29 @@ function materializeBossReinforcements(state) {
 
     /*
      * A standalone boss encounter becomes a declared roster once
-     * reinforcements arrive. Preserve its already-locked boss gear.
+     * reinforcements arrive. Preserve its already-locked reward:
+     * legacy wearable gear or the new Boss treasure source.
      */
     if (encounter.type === 'boss') {
         const oldGear =
             encounter.rewards.guaranteedGear;
 
         encounter.type = 'declared';
-        encounter.rewards = {
-            kind: 'declared',
-            resolved: false,
-            guaranteedGear: [{
-                foeId: encounter.foes[0].id,
-                source: 'boss',
-                rawStat: oldGear.rawStat,
-                pawnSilver: oldGear.pawnSilver
-            }]
-        };
+
+        if (oldGear) {
+            encounter.rewards = {
+                kind: 'declared',
+                resolved: false,
+                guaranteedGear: [{
+                    foeId: encounter.foes[0].id,
+                    source: 'boss',
+                    rawStat: oldGear.rawStat,
+                    pawnSilver: oldGear.pawnSilver
+                }]
+            };
+        } else {
+            encounter.rewards.kind = 'declared';
+        }
     }
 
     const added = [];
@@ -7286,7 +7401,7 @@ function resolveTurn({ state, actions, rolls }) {
                         : [])
             ],
             weaselsDestroyed, momentum, kills,
-            rewards: { xp: 0, silver: 0, applied: false, resolved: false, loot: [], packDrop: null, trophies: [] },
+            rewards: { xp: 0, silver: 0, applied: false, resolved: false, loot: [], treasure: null, packDrop: null, trophies: [] },
             levelUps: [], questGate: null, packCleared: false, death,
             state: s, derived: derived(s.crew)
         };
@@ -7360,6 +7475,7 @@ function resolveTurn({ state, actions, rolls }) {
             applied: encounterRewards.resolved,
             resolved: encounterRewards.resolved,
             loot: encounterRewards.loot,
+            treasure: encounterRewards.treasure || null,
             packDrop: encounterRewards.packDrop || null,
             trophies: encounterRewards.trophies
         },
@@ -7432,6 +7548,7 @@ function resolveTurn({ state, actions, rolls }) {
             xp: encounterRewards.xp,
             silver: encounterRewards.silver,
             loot: clone(encounterRewards.loot),
+            treasure: clone(encounterRewards.treasure || null),
             packDrop: encounterRewards.packDrop ? clone(encounterRewards.packDrop) : null,
             questGate: questGate ? clone(questGate) : null,
             levelUps: clone(levelUps),
@@ -7771,12 +7888,11 @@ function spawnEncounter(test) {
     }
 
     /*
-     * Combat difficulty determines enemy levels.
-     * Regional equipment progression determines reward power.
-     * Harder encounters must not automatically inflate gear.
+     * Combat difficulty determines enemy levels. Treasure Matrices
+     * snapshot their power from the regional equipment reference at
+     * grant time, so harder encounters never inflate gear directly.
      */
     const baseLevel = zoneBaseLevel(state, test.zone);
-    const equipmentLevel = zoneEquipmentLevel(state, test.zone);
     const crewLevel = Number(state.crew?.level || 1);
 
     if (kind === 'elite_escort') {
@@ -7841,28 +7957,11 @@ function spawnEncounter(test) {
         const rewards = {
             kind: 'declared',
             resolved: false,
-
-            guaranteedGear: foes
-                .filter(foe =>
-                    foe.role === 'elite' ||
-                    foe.role === 'boss'
-                )
-                .map(foe => {
-                    const rawStat = lootStatFromRarity(
-                        test.zone,
-                        foe.role === 'elite'
-                            ? 'uncommon'
-                            : 'epic',
-                        equipmentLevel
-                    );
-
-                    return {
-                        foeId: foe.id,
-                        source: foe.role,
-                        rawStat,
-                        pawnSilver: 2 * rawStat
-                    };
-                })
+            treasureSource: foes.some(foe => foe.role === 'boss')
+                ? 'boss'
+                : foes.some(foe => foe.role === 'elite')
+                    ? 'elite'
+                    : null
         };
 
         spawned = {
@@ -7921,22 +8020,10 @@ function spawnEncounter(test) {
             reinforcementsCalled: kind === 'boss' ? false : undefined
         };
 
-        const rawStat = lootStatFromRarity(
-            test.zone,
-            kind === 'elite' ? 'uncommon' : 'epic',
-            equipmentLevel
-        );
-
         const encounterRewards = {
             kind,
             baseKillXp: mobStats(level, kind).xpBase,
-            xpOnKillDependsOnCrewLevel: true,
-            guaranteedGear: {
-                rarity: kind === 'elite' ? 'uncommon' : 'epic',
-                rawStat,
-                pawnSilver: 2 * rawStat,
-                slotPending: true
-            },
+            treasureSource: kind,
             resolved: false
         };
 
@@ -9363,21 +9450,19 @@ function resolveInstanceChestOpen(test) {
     let loot;
 
     /*
-     * Boss vault chest pays guaranteed Uncommon gear + a real silver haul
-     * directly (skipping rollChestLoot so no phantom item or unnamed curio
-     * gets overwritten underneath it).
+     * The Boss vault pays a guaranteed Rare Matrix plus the existing
+     * silver haul. Independent Keystone drops from chests are retired;
+     * Keystones are commissioned from Matrices at the Blacksmith.
      */
     if (room.id === 'boss_chamber') {
-        state.inventory ||= {};
-        state.inventory.bagReserves ||= [];
-        const generated = rollLootFromState(state, 'rare', instance.zone);
-        const gear = {
-            ...generated.item,
-            acquiredFrom: 'boss_chest',
-            acquiredAtStep: room.chest.id,
-            bound: false
-        };
-        state.inventory.bagReserves.push(gear);
+        loot = rollTreasureFromState(
+            state,
+            'boss_chest',
+            {
+                zone: instance.zone,
+                sourceId: room.chest.id
+            }
+        );
 
         const econTier = zoneEconomicTier(
             state,
@@ -9389,11 +9474,7 @@ function resolveInstanceChestOpen(test) {
         state.crew.purse =
             int(state.crew.purse, 'crew purse') + haul;
 
-        loot = {
-            kind: 'gear',
-            item: gear,
-            bossHaul: { silver: haul }
-        };
+        loot.bossHaul = { silver: haul };
     } else {
         loot = rollChestLoot(
             state,
@@ -9401,21 +9482,6 @@ function resolveInstanceChestOpen(test) {
             room.chest.id,
             'instance_chest'
         );
-    }
-
-    if (roll(state, 4) === 1) {
-        const trinket = rollTrinketFromState(
-            state,
-            instance.zone,
-            'uncommon',
-            'instance_chest',
-            room.chest.id,
-            { skipIfNoUpgrade: true }
-        );
-        if (trinket) {
-            state.inventory.bagReserves.push(trinket);
-            loot.trinket = trinket;
-        }
     }
 
     room.chest.opened = true;
@@ -9829,140 +9895,68 @@ function completeSelectedQuestArrivalGate(state, outcome, questId) {
  * state so no GM-to-extension tag is required.
  */
 function rollChestLoot(state, zone, sourceId, source = 'hidden_cache') {
-    assert(ZONES[zone], `Unknown chest loot zone: ${zone}`);
+    const table = source === 'instance_chest'
+        ? 'instance_chest'
+        : 'hidden_cache';
 
-    state.inventory ||= {};
-    state.inventory.consumables ||= [];
-    state.inventory.bagReserves ||= [];
-    state.inventory.curios ||= [];
+    const privileges = achievementPrivileges(state.crew);
 
-    const econTier = zoneEconomicTier(state, zone);
-    const lootRoll = roll(state, 10);
+    const matrixBonusPoints = table === 'instance_chest'
+        ? privileges.chestMatrixPoints
+        : privileges.cacheMatrixPoints;
 
-    // Instance vaults always pay real delve treasure (no single-potion duds).
-    if (source === 'instance_chest') {
-        if (lootRoll <= 3) {
-            const value = (roll(state, 6) + 9) * econTier;
-            const curio = {
-                id: `curio-${sourceId}`,
-                name: 'Unidentified Rare Curio',
-                rarity: 'Rare',
-                zone,
-                value,
-                sourceId
-            };
-            state.inventory.curios.push(curio);
-            return { roll: lootRoll, kind: 'rare_curio', curio };
-        }
-
-        if (lootRoll <= 5) {
-            const silver = (roll(state, 6) + 5) * econTier;
-            state.crew.purse = int(state.crew.purse, 'crew purse') + silver;
-            return { roll: lootRoll, kind: 'silver', silver };
-        }
-
-        const table = lootRoll >= 9 ? 'elite' : 'wild';
-        const generated = rollLootFromState(state, table, zone);
-        const item = {
-            ...generated.item,
-            acquiredFrom: source,
-            acquiredAtStep: sourceId,
-            bound: false
-        };
-        state.inventory.bagReserves.push(item);
-        return { roll: lootRoll, kind: 'gear', item };
-    }
-
-    if (lootRoll <= 6) {
-        const rare = lootRoll >= 5;
-        const name = rare
-            ? 'Unidentified Rare Curio'
-            : 'Unidentified Curio';
-        const value = rare
-            ? (roll(state, 6) + 9) * econTier
-            : (roll(state, 5) + 3) * econTier;
-
-        const curio = {
-            id: `curio-${sourceId}`,
-            name,
-            rarity: rare ? 'Rare' : 'Common',
+    const receipt = rollTreasureFromState(
+        state,
+        table,
+        {
             zone,
-            value,
-            sourceId
-        };
-
-        state.inventory.curios.push(curio);
-
-        return {
-            roll: lootRoll,
-            kind: rare ? 'rare_curio' : 'curio',
-            curio
-        };
-    }
-
-    if (lootRoll <= 8) {
-        const stock = herbalistStock(zone);
-        const picked = stock[roll(state, stock.length) - 1];
-        const displayName = cosmeticStockName(
-            state,
-            potionCosmeticStockKey(picked.id),
-            picked.name
-        );
-
-        let entry = state.inventory.consumables.find(
-            item => item.id === picked.id
-        );
-
-        if (!entry) {
-            entry = {
-                id: picked.id,
-                name: displayName,
-                type: picked.type,
-                quantity: 0,
-                recipient: null
-            };
-            state.inventory.consumables.push(entry);
+            sourceId,
+            matrixBonusPoints
         }
+    );
 
-        entry.quantity += 1;
+    /*
+     * Transitional presentation compatibility: keep the historical
+     * `kind` vocabulary where the meaning is unchanged. New categories
+     * (matrices, merchandise) use explicit kinds for the Pass 3C
+     * narration update.
+     */
+    const outcome = { ...receipt };
 
-        return {
-            roll: lootRoll,
-            kind: 'consumable',
-            item: {
-                id: picked.id,
-                name: entry.name || displayName,
-                type: picked.type,
-                heal: picked.heal || 0
-            }
-        };
+    switch (receipt.category) {
+        case 'curio_common':
+            outcome.kind = 'curio';
+            break;
+
+        case 'curio_rare':
+            outcome.kind = 'rare_curio';
+            break;
+
+        case 'silver':
+            outcome.kind = 'silver';
+            break;
+
+        case 'consumable':
+            outcome.kind = 'consumable';
+            outcome.item = clone(receipt.consumable);
+            break;
+
+        case 'matrix_uncommon':
+        case 'matrix_rare':
+        case 'matrix_epic':
+            outcome.kind = 'matrix';
+            break;
+
+        case 'off_class':
+        case 'skill_tome':
+            outcome.kind = 'merchandise';
+            break;
+
+        default:
+            outcome.kind = receipt.category;
     }
-    if (lootRoll === 9) {
-        const silver = (roll(state, 4) + 2) * econTier;
-        state.crew.purse = int(state.crew.purse, 'crew purse') + silver;
 
-        return {
-            roll: lootRoll,
-            kind: 'silver',
-            silver
-        };
-    }
-
-    const generated = rollLootFromState(state, 'wild', zone);
-    const item = {
-        ...generated.item,
-        acquiredFrom: source,
-        acquiredAtStep: sourceId,
-        bound: false
-    };
-
-    state.inventory.bagReserves.push(item);
-
-    return {
-        roll: lootRoll,
-        kind: 'gear',
-        item
-    };
+    return outcome;
 }
 
 function resolveCurioAction(test) {
@@ -11071,13 +11065,6 @@ function canonicalMixedPackXp(zone, crewLevel) {
     return bruteXp + 2 * specialistXp;
 }
 
-/*
- * Quest salvage guarantees crew-compatible equipment. Share the
- * ordinary wearable pool with combat and chest rewards so new gear
- * categories cannot silently disappear from one acquisition path.
- * Existing quest rewards are saved objects and are never rerolled.
- */
-const QUEST_SALVAGE_SLOTS = CREW_LOOT_SLOTS;
 const QUEST_OFFER_RANKS_BY_REPUTATION = {
     Unknown: ['F', 'E'],
     'Slightly Known': ['F', 'E', 'D'],
@@ -11110,87 +11097,19 @@ function normalizeQuestRepTier(value) {
     };
 }
 
-
-function makeQuestSalvage(state, zone, slotRoll, row) {
-    int(slotRoll, 'salvageSlotRoll', 1);
-
-    assert(
-        slotRoll <= QUEST_SALVAGE_SLOTS.length,
-        `salvageSlotRoll must be 1-${QUEST_SALVAGE_SLOTS.length}`
-    );
-
-    const slot =
-        QUEST_SALVAGE_SLOTS[slotRoll - 1];
-
-    const rarityInfo =
-        LOOT_RARITY_INFO[row.salvageRarity];
-
-    const material =
-        ZONE_LOOT_MATERIALS[zone];
-
-    const slotNames = {
-        weapon: 'Focus',
-        gloves: 'Bracers',
-        chest: 'Chest',
-        trousers: 'Trousers',
-        ring1: 'Ring',
-        neck: 'Necklace',
-        headgear: 'Headgear',
-        boots: 'Boots',
-        amulet: 'Amulet',
-        wristCuffs: 'Wrist Cuffs'
-    };
-
-    const variantName = slot.variant === 'luck'
-        ? ' Finesse'
-        : slot.variant
-            ? ` ${slot.variant[0].toUpperCase()}${slot.variant.slice(1)}`
-            : '';
-
-    const stat =
-        row.salvageStat;
-
-    const fallbackName =
-        `${material}${variantName} ${slotNames[slot.slot]}`;
-
-    const qualityRoll = 1 + worldHash(
-        `${state.world.seed}:salvage:${zone}:${slotRoll}:${state.rngState}`
-    ) % 4;
-    const allocation = gearAllocation(
-        slot.owner,
-        slot.slot,
-        stat,
-        qualityRoll
-    );
-
+/*
+ * Quest salvage is a crafting material, not manufactured equipment.
+ * The Sealed Cache archetype pays one Uncommon Matrix whose power
+ * snapshots to the issuing region's equipment reference at offer time.
+ * Saved quest rewards are locked objects and are never rerolled.
+ */
+function makeQuestSalvage(state, zone) {
     return {
-        name: cosmeticStockName(
-            state,
-            gearCosmeticStockKey(slot.owner, slot.slot, null),
-            fallbackName,
-            zone
-        ),
-        owner: slot.owner,
-        slot: slot.slot,
-        variant: null,
-        rarity: rarityInfo.label,
-        rarityColor: rarityInfo.color,
-        rawStat: stat,
-        allocation,
-        qualityRoll,
-        sellValue: 2 * stat,
-        bound: true,
-        classRestricted: false,
-        tradeStreamEligible: false,
-        bonus: lootBonus(
-            slot.owner,
-            slot.slot,
-            null,
-            stat,
-            qualityRoll
-        )
+        kind: 'matrix',
+        matrix: createAetherMatrix(state, 'uncommon', zone)
     };
 }
+
 /*
  * Rank-linked threat rule: F/E quests use a normal pack; D/C roll between
  * a normal pack and an Elite; B quests use an Elite.
@@ -12254,30 +12173,13 @@ function resolveQuestSeed(test) {
         silverUnit * (isSiteContract ? 3 : 2);
 
     const repSteps = isSiteContract ? 2 : 1;
-
-    // Only Sealed Pre-Calamity Cache pays a gear piece directly; site contracts drop
-    // gear off their Elite, and local contracts pay clean XP + silver + Rep.
+    // Only the Sealed Pre-Calamity Cache pays a material directly; site
+    // contracts salvage matrices from their Elite, and local contracts
+    // pay clean XP + silver + Rep.
     let salvage = null;
 
     if (archetype.id === 'sealed_cache') {
-        const salvageSlotRoll = roll(
-            state,
-            QUEST_SALVAGE_SLOTS.length
-        );
-
-        salvage = makeQuestSalvage(
-            state,
-            zone,
-            salvageSlotRoll,
-            {
-                salvageRarity: 'uncommon',
-                salvageStat: lootStatFromRarity(
-                    zone,
-                    'uncommon',
-                    zoneEquipmentLevel(state, zone)
-                )
-            }
-        );
+        salvage = makeQuestSalvage(state, zone);
     }
 
     const questGatesData = clone(structureV2.gates);
@@ -13679,15 +13581,35 @@ function resolveQuestAction(test) {
     result.rewards.repSteps = payout.repSteps;
 
     if (salvage && typeof salvage === 'object') {
-        const acquiredSalvage = {
-            ...salvage,
-            acquiredFrom: 'quest',
-            acquiredAtQuest: quest.id,
-            bound: true,
-            tradeStreamEligible: false
-        };
-        state.inventory.bagReserves.push(acquiredSalvage);
-        result.rewards.loot.push(acquiredSalvage);
+        if (salvage.kind === 'matrix' && salvage.matrix) {
+            const granted = addAetherMatrix(
+                state.inventory,
+                salvage.matrix
+            );
+
+            const rarityInfo = LOOT_RARITY_INFO[granted.rarity];
+
+            result.rewards.loot.push({
+                kind: 'matrix',
+                name: matrixDisplayName(granted, true),
+                rarity: rarityInfo.label,
+                rarityColor: rarityInfo.color,
+                matrix: granted,
+                acquiredFrom: 'quest',
+                acquiredAtQuest: quest.id
+            });
+        } else {
+            // Legacy wearable salvage from a pre-conversion offer.
+            const acquiredSalvage = {
+                ...salvage,
+                acquiredFrom: 'quest',
+                acquiredAtQuest: quest.id,
+                bound: true,
+                tradeStreamEligible: false
+            };
+            state.inventory.bagReserves.push(acquiredSalvage);
+            result.rewards.loot.push(acquiredSalvage);
+        }
     }
 
     const town = test.town || quest.town;

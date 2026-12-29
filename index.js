@@ -4267,6 +4267,8 @@ function evaluateAethermoorAchievements(
         kills_100: stats.kills >= 100,
         kills_250: stats.kills >= 250,
         elite_1: stats.elites >= 1,
+        elite_5: stats.elites >= 5,
+        elite_10: stats.elites >= 10,
         boss_5: stats.bosses >= 5,
         boss_10: stats.bosses >= 10,
         sovereign_down: stats.bosses >= 1,
@@ -10636,7 +10638,107 @@ function resolveTravelStep(test) {
             state.places[created.entranceId].visited = true;
         }
         outcome.hiddenInstance = { id: created.id, entranceId: created.entranceId, label: created.label, atEntrance };
+    } else if (event === 'point_of_interest') {
+        const percent = roll(state, 4) + 1;
+        const baseXp = Math.max(
+            1,
+            Math.round(nextXp(state.crew.level) * percent / 100)
+        );
+        const xpQuote = achievementXpQuote(
+            state.crew,
+            baseXp,
+            'landmark'
+        );
+        const levelUps = applyXp(state.crew, xpQuote.totalXp);
+        outcome.discovery = {
+            xp: xpQuote.totalXp,
+            baseXp: xpQuote.baseXp,
+            bonusPct: xpQuote.bonusPct,
+            percent,
+            levelUps
+        };
+    } else if (event === 'wild_encounter') {
+        assert(
+            !state.encounter || ['cleared', 'fled', 'dead'].includes(state.encounter.status),
+            'Cannot discover a new encounter while another is unresolved'
+        );
+        const spawned = spawnEncounter({
+            state,
+            zone: state.zone,
+            encounterType: 'wild',
+            siteAffinity: test.siteAffinity || 'ordinary',
+            encounterId: `travel-${test.stepId}`
+        });
+        state.rngState = spawned.state.rngState;
+        state.encounter = spawned.encounter;
+        outcome.encounterId = state.encounter.id;
+        outcome.encounter = clone(state.encounter);
+        if (journey) {
+            journey.status = 'paused';
+            outcome.movement.interrupted = true;
+        }
+    } else if (event === 'social_opportunity') {
+        const socialId = `travel-traveler-${test.stepId}`;
+        const social = resolveSocialSeed({ state, socialId });
+        state = social.state;
+        journey = state.currentJourney;
+        outcome.social = clone(social.seed);
 
+        const picked =
+            social.seed.actorType !== 'immortal' && roll(state, 4) <= 3
+                ? pickZoneRumor(state, 'overland')
+                : null;
+        if (picked) {
+            const { template, delivery } = picked;
+            const leadId = `rumor-${test.stepId}`;
+            const { placeId, placeLabel } = createRumorLeadTarget(state, template, test.stepId);
+
+            state.leads[leadId] = {
+                id: leadId,
+                kind: 'rumor',
+                templateId: template.id,
+                delivery,
+                claim: template.claim,
+                sourceId: socialId,
+                targetType: 'place',
+                targetId: placeId,
+                status: 'known'
+            };
+
+            ensureWorldRecords(state);
+            recordCrewKnowledge(state, {
+                id: `knowledge-testimony-${leadId}`,
+                kind: 'testimony',
+                knowledgeType: 'testimony',
+                certainty: 'unverified_claim',
+                summary: template.claim,
+                source: { id: socialId, type: 'traveler' },
+                learnedAtLocationId: state.currentLocationId,
+                learnedAtZone: state.zone
+            });
+            outcome.rumor = {
+                id: leadId,
+                claim: template.claim,
+                targetId: placeId,
+                targetLabel: placeLabel,
+                delivery
+            };
+        }
+    }
+
+    if (journey) {
+        if (journey.status !== 'paused') {
+            journey.completedSegments += 1;
+            state.currentPosition =
+                positionAfterSegments(
+                    journeyLegs(journey),
+                    journey.completedSegments
+                ) || state.currentPosition;
+            outcome.movement.journeySegmentConsumed = true;
+        }
+        outcome.movement.completedSegments = journey.completedSegments;
+        outcome.movement.totalSegments = journey.totalSegments;
+        outcome.journey = clone(journey);
     }
 
     const activeMsq = state.world?.zones?.[state.zone]?.msq;
@@ -18342,6 +18444,20 @@ function resolveNarrativeEncounterRequest(test) {
         'Narrative encounter requests are unavailable inside instances'
     );
 
+    const sameSlotSwipe = Boolean(
+        Number.isInteger(test.replySlot) &&
+        state.encounter?.status === 'spotted' &&
+        state.encounter.turn === 0 &&
+        state.encounter.narrativeReplySlot === test.replySlot
+    );
+
+    if (sameSlotSwipe) {
+        if (state.encounter.narrativeRequestId) {
+            delete state.narrativeEncounterRequests[state.encounter.narrativeRequestId];
+        }
+        state.encounter = null;
+    }
+
     assert(
         !['active', 'spotted'].includes(state.encounter?.status),
         'Resolve or avoid the current encounter first'
@@ -18374,6 +18490,12 @@ function resolveNarrativeEncounterRequest(test) {
 
     encounter.narrativeRequestId = test.socialId;
     encounter.narrativeRequestType = test.encounterType;
+    if (Number.isInteger(test.replySlot)) {
+        encounter.narrativeReplySlot = test.replySlot;
+    }
+    if (Number.isInteger(test.swipeId)) {
+        encounter.narrativeSwipeId = test.swipeId;
+    }
 
     const request = {
         id: test.socialId,
@@ -20215,6 +20337,29 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
             Boolean(narrationPacket) ||
             (batch && oneCase?.kind === 'avoid' && caseResult.created);
 
+        const replacedSwipeEncounterId =
+            batch &&
+            oneCase?.kind === 'encounter_request' &&
+            previousEncounter?.id &&
+            nextEncounter?.id &&
+            previousEncounter.id !== nextEncounter.id &&
+            Number.isInteger(previousEncounter.narrativeReplySlot) &&
+            previousEncounter.narrativeReplySlot === nextEncounter.narrativeReplySlot
+                ? previousEncounter.id
+                : null;
+
+        if (replacedSwipeEncounterId) {
+            for (let index = handoffQueue.length - 1; index >= 0; index--) {
+                const entry = handoffQueue[index];
+                if (
+                    entry.subtype === 'encounter_spotted' &&
+                    entry.encounterId === replacedSwipeEncounterId
+                ) {
+                    handoffQueue.splice(index, 1);
+                }
+            }
+        }
+
         if (resolvesSpottedEncounter && nextState.encounter?.id) {
             for (let index = handoffQueue.length - 1; index >= 0; index--) {
                 const entry = handoffQueue[index];
@@ -20488,6 +20633,16 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
             preservedLastTurnHandoff &&
             Array.isArray(preservedLastTurnHandoff.entries)
         ) {
+            if (replacedSwipeEncounterId) {
+                preservedLastTurnHandoff.entries =
+                    preservedLastTurnHandoff.entries.filter(
+                        entry => !(
+                            entry.subtype === 'encounter_spotted' &&
+                            entry.encounterId === replacedSwipeEncounterId
+                        )
+                    );
+            }
+
             if (resolvesSpottedEncounter && nextState.encounter?.id) {
                 preservedLastTurnHandoff.entries =
                     preservedLastTurnHandoff.entries.filter(
@@ -21070,6 +21225,7 @@ function composeAethermoorMemo(entries, state = null) {
     }
 
     const REFERENCE_LABELS = {
+        quest_journal_context: '- Accepted Contracts',
         gm_proposal_context: '- GM TOOLS (optional)',
         economy_reference: '- Civilian Silver Standard',
         onward_roads_context: '- Roads Out of the Region',
@@ -21281,7 +21437,28 @@ async function commitRetainedAethermoorReply(owner) {
         let state = clone(previous.state);
         const expenses = [];
         const rejected = [];
-        let retainedEncounter = null;
+        let prunedGhostEncounterId = null;
+
+        // Reconcile an unengaged GM-requested encounter against the retained reply.
+        // Engaged, cleared, avoided or fled encounters are already player decisions.
+        if (
+            state.encounter?.status === 'spotted' &&
+            state.encounter.turn === 0 &&
+            state.encounter.narrativeReplySlot === pending.replySlot
+        ) {
+            const retainedRequest = authorized
+                ? extractAethermoorQuestEvents(source.entry.mes)
+                    .find(event => event.event === 'request_encounter')
+                : null;
+
+            if (!retainedRequest) {
+                prunedGhostEncounterId = state.encounter.id;
+                if (state.encounter.narrativeRequestId) {
+                    delete state.narrativeEncounterRequests?.[state.encounter.narrativeRequestId];
+                }
+                state.encounter = null;
+            }
+        }
 
         // An undecided proposal belongs to the retained reply.
         // Already accepted or declined proposals are player decisions
@@ -21344,30 +21521,6 @@ async function commitRetainedAethermoorReply(owner) {
 
             for (const event of events) {
                 switch (event.event) {
-
-                    case 'request_encounter': {
-                        if (
-                            retainedEncounter ||
-                            state.zone !== pending.zone ||
-                            state.currentLocationId !== pending.locationId ||
-                            state.currentJourney ||
-                            state.activeInstanceId ||
-                            hasLiveEncounter(state)
-                        ) break;
-
-                        const result = applyBackground({
-                            kind: 'encounter_request',
-                            action: 'request',
-                            socialId: `work-${replySlot}-${worldHash(text).toString(36)}`,
-                            encounterType: event.encounterType
-                        });
-
-                        if (result?.created && result.encounter) {
-                            retainedEncounter = result.encounter;
-                        }
-                        break;
-                    }
-
                     case 'expense': {
                         expenseIndex++;
                         const result = applyBackground({
@@ -21466,19 +21619,24 @@ async function commitRetainedAethermoorReply(owner) {
             state
         };
 
-        if (retainedEncounter) {
-            next.handoffQueue = migrateAethermoorHandoffs(previous);
-            appendAethermoorHandoff(
-                next.handoffQueue,
-                {
-                    type: 'discovery',
-                    subtype: 'encounter_spotted',
-                    stepTitle: 'ENCOUNTER SPOTTED',
-                    encounterId: retainedEncounter.id,
-                    packet: discoveryNarrationPacket(retainedEncounter, state)
-                },
-                next.revision
+        if (prunedGhostEncounterId) {
+            next.handoffQueue = migrateAethermoorHandoffs(previous).filter(
+                entry => !(
+                    entry.subtype === 'encounter_spotted' &&
+                    entry.encounterId === prunedGhostEncounterId
+                )
             );
+            if (Array.isArray(next.lastTurnHandoff?.entries)) {
+                next.lastTurnHandoff = {
+                    ...clone(next.lastTurnHandoff),
+                    entries: next.lastTurnHandoff.entries.filter(
+                        entry => !(
+                            entry.subtype === 'encounter_spotted' &&
+                            entry.encounterId === prunedGhostEncounterId
+                        )
+                    )
+                };
+            }
         }
 
         metadata[AETHERMOOR_METADATA_KEY] = next;
@@ -21993,8 +22151,7 @@ async function processAethermoorAssistantEvents(data) {
     // Background changes are committed from the retained reply
     // before the next ordinary generation, never from a discarded swipe.
     const deferredKinds = new Set([
-        'expense', 'supplies', 'cast', 'subplot', 'spine_log',
-        'request_encounter'
+        'expense', 'supplies', 'cast', 'subplot', 'spine_log'
     ]);
 
     // Worldbuilding belongs to the generation that requested it.
@@ -22048,9 +22205,11 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'encounter_request',
                         action: 'request',
                         socialId: messageId,
-                        encounterType: event.encounterType
+                        encounterType: event.encounterType,
+                        ...slotArg,
+                        swipeId: replyMeta.swipeId
                     }]
-                });
+                }, owner);
 
                 if (result?.results?.[0]?.result?.created === true) {
                     const label = event.encounterType === 'elite'
@@ -23000,9 +23159,26 @@ globalThis.aethermoorMechanicsInterceptor =
                 : null;
 
         if (contextState && activeSwipeReplySlot !== null) {
+            if (
+                contextState.encounter?.status === 'spotted' &&
+                contextState.encounter.turn === 0 &&
+                contextState.encounter.narrativeReplySlot === activeSwipeReplySlot
+            ) {
+                const discardedId = contextState.encounter.id;
+                contextState.encounter = null;
+                for (let i = entries.length - 1; i >= 0; i--) {
+                    if (
+                        entries[i].subtype === 'encounter_spotted' &&
+                        entries[i].encounterId === discardedId
+                    ) {
+                        entries.splice(i, 1);
+                    }
+                }
+            }
             if (contextState.gmQuestProposals?.pending?.replySlot === activeSwipeReplySlot) {
                 contextState.gmQuestProposals.pending = null;
             }
+
             const curZoneRec = contextState.world?.zones?.[contextState.zone];
 
             // A swipe of the original worldbuilding reply receives the

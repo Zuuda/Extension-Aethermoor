@@ -254,6 +254,10 @@ export function contractCompleteCardHtml({ title, rank = null, contractType = nu
         ? `<div style="margin-top:4px;"><b style="color:#e5a93c;">Salvage Awarded:</b> <b style="color:${salvageDisplay.color};">${escapeSystemLogHtml(salvageDisplay.label)}</b>${Number.isInteger(salvage?.sellValue) ? ` <span style="color:#9caab8;">(Pawn: ${salvage.sellValue}s)</span>` : ''}</div>`
         : '';
 
+    const xpBonusHtml = Number(rewards?.xpBonus?.bonusXp) > 0
+        ? ` <span style="color:#9caab8;">(incl. +${rewards.xpBonus.bonusXp} XP System privilege)</span>`
+        : '';
+
     const badge = isMsq
         ? (contractType === 'msq_climax' ? 'Climax' : 'Main Story')
         : contractType === 'site'
@@ -273,7 +277,7 @@ export function contractCompleteCardHtml({ title, rank = null, contractType = nu
             ? `<b style="color:${isMsq ? '#c084fc' : '#4ade80'};">${escapeSystemLogHtml(badge)}</b>`
             : '',
         bodyHtml:
-            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(title)}</b> — <b style="color:#4ade80;">+${rewards.xp} XP</b> | <b style="color:#ffd166;">+${rewards.silver}s</b> | <b style="color:#38bdf8;">+${rewards.repSteps} Rep</b></div>` +
+            `<div><b style="color:#ffffff;">${escapeSystemLogHtml(title)}</b> — <b style="color:#4ade80;">+${rewards.xp} XP</b>${xpBonusHtml} | <b style="color:#ffd166;">+${rewards.silver}s</b> | <b style="color:#38bdf8;">+${rewards.repSteps} Rep</b></div>` +
             salvageHtml,
         buttons: ['close']
     });
@@ -3182,9 +3186,13 @@ export function combatNarrationPacket(result, actions) {
         .map(foe => foeName(foe.id));
 
     if (result.rewards?.applied) {
+        const xpBonus = Number(result.rewards.xpBonus?.bonusXp || 0);
         lines.push(
-            `- **Result:** Encounter cleared (+${result.rewards.xp} XP, +${result.rewards.silver}s).`
+            `- **Result:** Encounter cleared (+${result.rewards.xp} XP` +
+            (xpBonus > 0 ? ` incl. +${xpBonus} System privilege` : '') +
+            `, +${result.rewards.silver}s).`
         );
+
         if ((result.rewards.loot || []).length > 0) {
             lines.push(
                 'Display this exact System loot HTML card verbatim (visible to Q’tik and Tansy, not ordinary NPCs):',
@@ -3337,9 +3345,12 @@ export function combatRecapParts(receipt, state = null) {
         );
     }
 
+    const receiptXpBonus = Number(receipt.xpBonus?.bonusXp || 0);
     const aftermathLines = [
         'Present the victory and System cards below right here before moving on. All rewards are already applied to saved state; do not invent extra loot or a separate search.',
-        `- **Result:** Victory (+${receipt.xp} XP, +${receipt.silver}s).`
+        `- **Result:** Victory (+${receipt.xp} XP` +
+        (receiptXpBonus > 0 ? ` incl. +${receiptXpBonus} System privilege` : '') +
+        `, +${receipt.silver}s).`
     ];
 
     if (receipt.postFightHp) {

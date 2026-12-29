@@ -3949,7 +3949,7 @@ export function stockNamingRequestPacket(state, targetZone, missingNamingEntries
                     ? [`Regional Folk / Populace: ${blueprint.populace.label} — ${blueprint.populace.guidance}`]
                     : []),
 
-        'Copy every key EXACTLY as written (including any ":standard", ":vitality", ":luck", or ":bulwark" ending) and replace only the placeholder values:',
+        'Copy every key EXACTLY as written (including any ":standard" ending) and replace only the placeholder values:',
         ...namingLines,
         `<AETHERMOOR:STOCK_NAMES zone=${targetZone}>${JSON.stringify(
             Object.fromEntries(

@@ -13287,6 +13287,12 @@ function resolveQuestAction(test) {
         : null;
     result.rewards.silver = payout.silver;
     result.rewards.repSteps = payout.repSteps;
+    quest.completedPayout = {
+        xp: result.rewards.xp,
+        xpBonus: result.rewards.xpBonus,
+        silver: result.rewards.silver,
+        repSteps: result.rewards.repSteps
+    };
 
     if (salvage && typeof salvage === 'object') {
         assert(

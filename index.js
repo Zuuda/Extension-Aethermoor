@@ -17072,7 +17072,6 @@ function resolveStockNames(test) {
         targetZone === state.zone &&
         !state.currentJourney &&
         !state.activeInstanceId &&
-        !hasLiveEncounter(state) &&
         Boolean(state.world?.zones?.[targetZone]?.regionMap?.entryNodeId);
 
     assert(
@@ -22261,7 +22260,7 @@ async function processAethermoorAssistantEvents(data) {
                             ? { proposalStepId: proposalId }
                             : {})
                     }]
-                });
+                }, owner);
                 if (result?.results?.[0]?.result?.created !== false) {
                     globalThis.toastr?.info(
                         `GM proposed a quest: ${event.title} — awaiting your decision (World tab).`,
@@ -22278,7 +22277,7 @@ async function processAethermoorAssistantEvents(data) {
                         text: event.text,
                         ...slotArg
                     }]
-                });
+                }, owner);
             } else if (event.event === 'cast') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22289,7 +22288,7 @@ async function processAethermoorAssistantEvents(data) {
                         text: event.text,
                         ...slotArg
                     }]
-                });
+                }, owner);
 
             } else if (event.event === 'spine_log') {
                 result = await runStoredMechanic({
@@ -22299,7 +22298,7 @@ async function processAethermoorAssistantEvents(data) {
                         log: event.log,
                         ...slotArg
                     }]
-                });
+                }, owner);
             } else if (event.event === 'supplies') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22307,7 +22306,7 @@ async function processAethermoorAssistantEvents(data) {
                         kind: 'supplies',
                         supplies: event.supplies
                     }]
-                });
+                }, owner);
             } else if (event.event === 'curio_name') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22318,7 +22317,7 @@ async function processAethermoorAssistantEvents(data) {
                         name: event.name,
                         ...slotArg
                     }]
-                });
+                }, owner);
             } else if (event.event === 'quest_label') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22328,7 +22327,7 @@ async function processAethermoorAssistantEvents(data) {
                         label: event.label,
                         ...slotArg
                     }]
-                });
+                }, owner);
             } else if (event.event === 'foe_names') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22338,7 +22337,7 @@ async function processAethermoorAssistantEvents(data) {
                         names: event.names,
                         ...slotArg
                     }]
-                });
+                }, owner);
             } else if (event.event === 'instance_theme') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22349,7 +22348,7 @@ async function processAethermoorAssistantEvents(data) {
                         names: event.names,
                         ...slotArg
                     }]
-                });
+                }, owner);
             } else if (event.event === 'stock_names') {
                 result = await runStoredMechanic({
                     cases: [{
@@ -22359,7 +22358,7 @@ async function processAethermoorAssistantEvents(data) {
                         zone: event.zone,
                         names: event.names
                     }]
-                });
+                }, owner);
             } else if (event.event === 'regional_identity') {
                 // Like the regional spine, save descriptive worldbuilding
                 // immediately. The player may remove their directions
@@ -22396,7 +22395,7 @@ async function processAethermoorAssistantEvents(data) {
                         spine: event.spine,
                         ...slotArg
                     }]
-                });
+                }, owner);
 
             } else if (event.event === 'delivered') {
                 result = await runStoredMechanic({
@@ -22407,7 +22406,7 @@ async function processAethermoorAssistantEvents(data) {
                         deferCompletion: true,
                         ...(replyMeta ? { replyMeta } : {})
                     }]
-                });
+                }, owner);
             } else {
 
                 result = await runStoredMechanic({
@@ -22419,7 +22418,7 @@ async function processAethermoorAssistantEvents(data) {
                         deferCompletion: true,
                         ...(replyMeta ? { replyMeta } : {})
                     }]
-                });
+                }, owner);
             }
 
             assert(

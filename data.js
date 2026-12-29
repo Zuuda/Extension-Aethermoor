@@ -693,6 +693,24 @@ export const AETHER_MATRIX_CATALOG = {
 export const EQUIPMENT_IDENTITY_VERSION = 1;
 
 /*
+ * Blacksmith economic rules.
+ *
+ * Equipment reclamation and Matrix reclamation are distinct:
+ * an integrated Matrix cannot be removed intact and resold.
+ *
+ * Refitting credits the previous equipment's ordinary reclamation
+ * value against the new commission, subject to a minimum labor
+ * charge. Excess credit is lost rather than paid out as silver.
+ *
+ * Percentage values use whole percentages.
+ */
+export const BLACKSMITH_RULES = {
+    equipmentResalePerStat: 2,
+    minimumRefitLaborPct: 20,
+    minimumLaborSilver: 1
+};
+
+/*
  * BLACKSMITH EQUIPMENT FINISHES
  *
  * Finishes select existing gearAllocation() outcomes. They do not

@@ -993,8 +993,9 @@ export function gearBonus(owner, slot, item) {
  * Random crits were removed to eliminate feast-or-famine RNG. Their budget
  * lives in 4 build-defining Keystone Trinkets (2 for Tansy `neck`, 2 for
  * Q'tik `amulet`), keeping their full modular slot stats (HP/LUK or HP/DEF):
- *   - Tansy: Executioner's Fang (Hammer Ex1 burst) vs. Umbral Ward
- *     (sacrifices 1 loose weasel to absorb damage aimed at Tansy — never heals).
+ *   - Tansy: Magpie's Fang (deterministic post-victory silver salvage) vs.
+ *     Umbral Ward (sacrifices 1 loose weasel to absorb damage aimed at
+ *     Tansy — never heals).
  *   - Q'tik: Thorns Ward (DEF-scaled frontline reflect) vs. Permafrost Seal
  *     (+1 Ice Patch charge; Ice Patch suppresses enemy roll-6 spikes on Ex2–3).
  *
@@ -1003,8 +1004,12 @@ export function gearBonus(owner, slot, item) {
  *   lukMultiplier  = 1 + LUK / (LUK + 10 + 2 * level)
  *   power          = round(baseBudget * lukMultiplier)
  *
+ * Magpie's Fang pays ceil(power / 4) salvage silver once per victorious
+ * encounter and requires Tansy standing when the last foe falls.
+ *
  * Reference check (Zone 2, Lv 6, Uncommon stat 5, LUK 13):
- *   10 * (1 + 13 / 35) = 13.7 (~14 dmg strike or ~14 Veil absorb/turn).
+ *   10 * (1 + 13 / 35) = 13.7 (~14 Veil absorb/turn, or ~4 salvage silver
+ *   per victory through Magpie's Fang).
  */
 
 export function lukTrinketMultiplier(luk, level) {

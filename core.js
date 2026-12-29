@@ -737,6 +737,13 @@ export function normalizeEquipmentIdentities(state) {
     return false;
 }
 
+/**
+ * Note on Low-Stat Finishes:
+ * Reinforced (primary < 3) and Superior (primary 3-4) are currently intended to
+ * allow "free" or "low-value" trade-offs. While Superior may grant minimal
+ * primary stat gain (rounding flat) for a 50% price hike, this is a calculated
+ * player choice based on the UI preview. Logic is preserved as-is per design.
+ */
 export function gearAllocation(
     owner,
     slot,

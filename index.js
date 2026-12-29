@@ -154,6 +154,7 @@ import {
     crewLocationStatusLine,
     currentEncounterContextPacket,
     settlementShopBriefingPacket,
+    blacksmithTransactionNarrationPacket,
     civilianExpensePacket,
     npcIntroductionPacket,
     instanceIdentityPacket,
@@ -343,10 +344,10 @@ import { createAethermoorUi } from './ui.js';
  * - synchronizeEquipmentStats() adjusts current health proportionally
  *   once per complete equipment exchange, avoiding intermediate
  *   rounding. Crafting never heals a fallen protagonist.
- * - Common stock and the historical purchasing interface currently
- *   remain as compatibility adapters for stock naming, settlement
- *   narration and the old UI. Legacy purchases use genuine modern
- *   commissions rather than an independent manufacturing path.
+ * - The historical Common stock catalog and legacy purchasing adapter
+ *   are retired. Regional stock naming derives commission names from
+ *   the shared slot list, and settlement narration describes
+ *   Blacksmith services rather than a fixed catalog.
  * - Transitional wearable treasure and random Keystone acquisition
  *   remain active until dedicated crafting UI and treasure conversion.
  * - Fictional civilian possessions are independent of combat gear
@@ -4331,8 +4332,9 @@ function evaluateAethermoorAchievements(
     }
     if (
         oneCase?.kind === 'vendor' &&
-        ['buy', 'commit'].includes(oneCase.action)
+        oneCase.action === 'commit'
     ) {
+
         /*
          * Reclamation credit is not income. Only actual proceeds
          * from equipment and Matrix sales count as shop earnings.
@@ -4379,7 +4381,7 @@ function evaluateAethermoorAchievements(
     if (
         (
             oneCase?.kind === 'vendor' &&
-            ['buy', 'commit'].includes(oneCase.action) &&
+            oneCase.action === 'commit' &&
             (caseResult?.receipt?.work?.length || 0) > 0 &&
             shopDiscount.smithPct > 0
         ) ||
@@ -14200,8 +14202,8 @@ function resolveTradeAction(test) {
  * A Keystone commission additionally supplies abilityId.
  * A refit always preserves its existing ability.
  *
- * The temporary legacy buy adapter supports the old Common shop
- * interface until the dedicated Blacksmith UI replaces it.
+ * The legacy Common stock purchasing route has been retired; every
+ * manufactured item flows through these work orders.
  */
 
 /*
@@ -14421,91 +14423,6 @@ function refitBlacksmithEquipment(
     );
 
     return item;
-}
-
-/*
- * Translate legacy Common stock selections into genuine modern
- * commissions. The old shop interface does not manufacture items
- * itself or bypass the new economy.
- *
- * Remove this adapter after the old purchasing UI is retired.
- */
-function legacyBlacksmithWorkOrders(state, basket) {
-    const purchases = basket.buy || [];
-
-    assert(
-        Array.isArray(purchases),
-        'Invalid legacy Blacksmith purchases'
-    );
-
-    if (purchases.length === 0) {
-        return [];
-    }
-
-    const stock = resolveVendorAction({
-        action: 'stock',
-        zone: state.zone,
-        state
-    });
-
-    const selected = new Set();
-
-    return purchases.map(choice => {
-        assert(
-            choice &&
-            Number.isInteger(choice.number),
-            'Invalid legacy Blacksmith selection'
-        );
-
-        const entry = stock.catalog.find(
-            row => row.number === choice.number
-        );
-
-        assert(
-            entry,
-            `Unknown shop row ${choice.number}`
-        );
-
-        assert(
-            choice.variant == null ||
-            choice.variant === '',
-            'Legacy Blacksmith purchases support Standard equipment only'
-        );
-
-        const key = `${entry.owner}:${entry.slot}`;
-
-        assert(
-            !selected.has(key),
-            `Select only one Common replacement for ${key}`
-        );
-
-        selected.add(key);
-
-        const sellingWorn = (basket.sell || []).some(
-            sale =>
-                sale?.location === 'worn' &&
-                sale.owner === entry.owner &&
-                sale.slot === entry.slot
-        );
-
-        assert(
-            entry.upgradeable || sellingWorn,
-            `${entry.owner} ${entry.slot} already meets the vendor floor`
-        );
-
-        return {
-            service: 'commission',
-            owner: entry.owner,
-            slot: entry.slot,
-
-            material: {
-                rarity: 'common'
-            },
-
-            finishId: 'standard',
-            delivery: 'bag'
-        };
-    });
 }
 
 /*
@@ -14765,28 +14682,16 @@ function planBlacksmithExchange(test) {
         );
     }
 
-    const requestedWork = basket.work ?? [];
+    const workOrders = basket.work ?? [];
     const requestedSales = basket.sell ?? [];
     const requestedMatrices = basket.sellMatrices ?? [];
-    const legacyPurchases = basket.buy ?? [];
 
     assert(
-        Array.isArray(requestedWork) &&
+        Array.isArray(workOrders) &&
         Array.isArray(requestedSales) &&
-        Array.isArray(requestedMatrices) &&
-        Array.isArray(legacyPurchases),
+        Array.isArray(requestedMatrices),
         'Invalid Blacksmith basket'
     );
-
-    assert(
-        requestedWork.length === 0 ||
-        legacyPurchases.length === 0,
-        'Do not mix legacy purchases and modern work orders'
-    );
-
-    const workOrders = requestedWork.length > 0
-        ? requestedWork
-        : legacyBlacksmithWorkOrders(state, basket);
 
     assert(
         workOrders.length +
@@ -15525,13 +15430,10 @@ function blacksmithServiceOptions(state) {
 }
 
 function resolveVendorAction(test) {
-
     /*
-     * Native Blacksmith operations.
+     * Blacksmith operations.
      *
-     * Stock remains available independently of a physical visit
-     * because regional stock naming and preparation also read it.
-     *
+     * Service discovery reads live inventory and earned privileges.
      * Quotations and transactions require the actual Blacksmith.
      */
     if (
@@ -15549,210 +15451,9 @@ function resolveVendorAction(test) {
         return blacksmithServiceOptions(test.state);
     }
 
-    assert(
-        Number.isInteger(test.zone) &&
-        ZONES[test.zone],
-        `Unknown zone: ${test.zone}`
-    );
-
-    const zone = test.zone;
-    const zoneInfo = ZONES[zone];
-
-    /*
-     * Transitional Common stock catalog used by regional naming,
-     * existing settlement narration and the previous shop UI.
-     *
-     * It shares the actual commission economy. No independent
-     * purchase price or alternative manufacturing path exists.
-     */
-    const stat = zoneGearBase(
-        zone,
-        test.state
-            ? zoneEquipmentLevel(test.state, zone)
-            : null
-    );
-
-    const zoneSettlement =
-        test.state?.world?.zones?.[zone]
-            ? savedPrimarySettlement(test.state, zone)
-            : null;
-
-    const discount = settlementRepDiscount(
-        test.state,
-        zoneSettlement
-    );
-
-    const pricing = blacksmithLaborQuote({
-        crew: test.state?.crew,
-        rarity: 'common',
-        rawStat: stat,
-        finishId: 'standard',
-        reputationPct: discount.smithPct
-    });
-
-    const basePrice = pricing.baseLabor;
-    const price = pricing.commissionCost;
-    const pawnValue = pricing.resultingResaleValue;
-
-    const definitions = [
-        { owner: 'tansy', slot: 'weapon', variants: [null] },
-        { owner: 'tansy', slot: 'gloves', variants: [null] },
-        { owner: 'tansy', slot: 'chest', variants: [null] },
-        { owner: 'tansy', slot: 'trousers', variants: [null] },
-        { owner: 'tansy', slot: 'headgear', variants: [null] },
-        { owner: 'tansy', slot: 'boots', variants: [null] },
-        { owner: 'tansy', slot: 'ring1', variants: [null] },
-        { owner: 'tansy', slot: 'ring2', variants: [null] },
-        { owner: 'qtik', slot: 'ring1', variants: [null] },
-        { owner: 'qtik', slot: 'ring2', variants: [null] },
-        { owner: 'qtik', slot: 'wristCuffs', variants: [null] }
-    ];
-
-    const slotNames = {
-        weapon: 'Focus', gloves: 'Bracers', chest: 'Chest', trousers: 'Trousers',
-        headgear: 'Headgear', boots: 'Boots', neck: 'Necklace',
-        ring1: 'Ring 1', ring2: 'Ring 2', amulet: 'Amulet', wristCuffs: 'Wrist Cuffs'
-    };
-    const variantTitle = () => null;
-
-    if (test.action === 'stock') {
-        const state = test.state || {};
-        const gear = state.crew?.gear || {};
-
-        const catalog = definitions.map((definition, index) => {
-            const equippedStat = Number(gear[definition.owner]?.[definition.slot]?.stat || 0);
-            const upgradeable = equippedStat < stat;
-
-            return {
-                number: index + 1,
-                owner: definition.owner,
-                slot: definition.slot,
-                slotName: slotNames[definition.slot],
-                equippedStat,
-                stat,
-                price,
-                pawnValue,
-                upgradeable,
-                skip: !upgradeable,
-                variants: definition.variants.map(variant => {
-                    const fallback = [
-                        definition.owner === 'qtik' ? "Q'tik" : 'Tansy',
-                        ZONE_LOOT_MATERIALS[zone],
-                        variantTitle(variant),
-                        slotNames[definition.slot]
-                    ].filter(Boolean).join(' ');
-
-                    return {
-                        variant,
-                        label: variantTitle(variant),
-                        displayName: cosmeticStockName(
-                            state,
-                            gearCosmeticStockKey(definition.owner, definition.slot, variant),
-                            fallback,
-                            zone
-                        ),
-                bonus: lootBonus(
-                    definition.owner,
-                    definition.slot,
-                    null,
-                    stat,
-                    2
-                ),
-                allocation: gearAllocation(
-                    definition.owner,
-                    definition.slot,
-                    stat,
-                    2
-                )
-
-                    };
-                })
-            };
-        });
-
-        return {
-            ok: true,
-            action: 'stock',
-
-            zone,
-            zoneName: test.state
-                ? zoneDisplayName(test.state, zone)
-                : zoneInfo.name,
-
-            stat,
-            basePrice,
-            discountPct: pricing.discountPct,
-            reputationDiscountPct: discount.smithPct,
-            achievementDiscountPct: pricing.achievementDiscountPct,
-            herbalistDiscountPct: discount.herbalistPct,
-            price,
-            pawnValue,
-            upgradeableSlots: catalog.filter(entry => entry.upgradeable).map(entry => entry.number),
-            skipSlots: catalog
-                .filter(entry => entry.skip)
-                .map(({ number, owner, slot, equippedStat }) => ({ number, owner, slot, equippedStat })),
-            catalog
-        };
-    }
-
-    assert(
-        test.action === 'buy',
+    throw new Error(
         `Unsupported vendor action: ${test.action}`
     );
-
-    assert(
-        test.state &&
-        test.state.zone === zone,
-        'Vendor purchase requires the current saved region'
-    );
-
-    const definitionIndex = definitions.findIndex(
-        entry =>
-            entry.owner === test.owner &&
-            entry.slot === test.slot
-    );
-
-    assert(
-        definitionIndex >= 0,
-        `Invalid ${test.owner} vendor slot: ${test.slot}`
-    );
-
-    /*
-     * Compatibility entry point for older Common purchase callers.
-     * Translate into the authoritative commissioning transaction.
-     * No independent equipment creation or silver mutation.
-     */
-    const committed = resolveVendorTradeCommit({
-        ...test,
-        action: 'commit',
-
-        basket: {
-            buy: [{
-                number: definitionIndex + 1,
-                variant: test.variant ?? null
-            }],
-
-            sell: [],
-            sellMatrices: [],
-            allowKeystoneSales: false
-        }
-    });
-
-    const item = committed.receipt.bought[0];
-
-    assert(
-        item,
-        'Common commission produced no equipment'
-    );
-
-    return {
-        ...committed,
-        action: 'buy',
-
-        item,
-        purseBefore: committed.receipt.purseBefore,
-        purseAfter: committed.receipt.purseAfter
-    };
 }
 
 function resolveCurrencyAction(test) {
@@ -17614,6 +17315,25 @@ function resolveMsqAction(test) {
     };
 }
 
+/*
+ * Cosmetic naming entries for ordinary Blacksmith commissions.
+ * Keystone commissions keep their ability names rather than regional
+ * names, so no per-zone Keystone naming entries are requested.
+ */
+const BLACKSMITH_COMMISSION_SLOTS = [
+    { owner: 'tansy', slot: 'weapon', label: 'Focus' },
+    { owner: 'tansy', slot: 'gloves', label: 'Bracers' },
+    { owner: 'tansy', slot: 'chest', label: 'Chest' },
+    { owner: 'tansy', slot: 'trousers', label: 'Trousers' },
+    { owner: 'tansy', slot: 'headgear', label: 'Headgear' },
+    { owner: 'tansy', slot: 'boots', label: 'Boots' },
+    { owner: 'tansy', slot: 'ring1', label: 'Ring 1' },
+    { owner: 'tansy', slot: 'ring2', label: 'Ring 2' },
+    { owner: 'qtik', slot: 'ring1', label: 'Ring 1' },
+    { owner: 'qtik', slot: 'ring2', label: 'Ring 2' },
+    { owner: 'qtik', slot: 'wristCuffs', label: 'Wrist Cuffs' }
+];
+
 function stockNamingEntries(state, targetZone = state.zone) {
     const worldEntries = [];
     const zoneRecord = state.world?.zones?.[targetZone];
@@ -17685,20 +17405,12 @@ function stockNamingEntries(state, targetZone = state.zone) {
         });
     }
 
-    const gear = resolveVendorAction({
-        action: 'stock',
-        zone: targetZone,
-        state
-    }).catalog.flatMap(entry =>
-        entry.variants.map(option => ({
-            key:
-                `gear:${entry.owner}:${entry.slot}:` +
-                `${option.variant || 'standard'}`,
-            description:
-                `${entry.owner === 'qtik' ? "Q'tik" : 'Tansy'} ` +
-                `${entry.slotName}, ${option.label || 'standard'}`
-        }))
-    );
+    const gear = BLACKSMITH_COMMISSION_SLOTS.map(entry => ({
+        key: `gear:${entry.owner}:${entry.slot}:standard`,
+        description:
+            `${entry.owner === 'qtik' ? "Q'tik" : 'Tansy'} ` +
+            entry.label
+    }));
 
     const potions = herbalistStock(targetZone)
         .filter(item => item.type === 'potion')
@@ -20496,7 +20208,7 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
             oneCase.kind === 'gear' ||
             oneCase.kind === 'trade' ||
             (oneCase.kind === 'vendor' &&
-                ['buy', 'commit'].includes(oneCase.action))
+                oneCase.action === 'commit')
         );
 
         if (inventoryOperation) {
@@ -20946,7 +20658,15 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                   caseResult.settlements.length > 0
                     ? tradeSettleNarrationPacket(caseResult)
 
-                : questDeliveryPacket
+                : batch &&
+                  oneCase?.kind === 'vendor' &&
+                  oneCase.action === 'commit' &&
+                  caseResult.created
+                    ? blacksmithTransactionNarrationPacket(
+                        caseResult.receipt
+                      )
+
+                    : questDeliveryPacket
                         ? questDeliveryPacket
 
                     : questActionPacket
@@ -21054,10 +20774,13 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                                             ? 'SHADOW IMPRINTS BOUND'
                                             : batch && oneCase?.kind === 'consumable'
                                                 ? 'CONSUMABLE USED'
-                                                : batch && oneCase?.kind === 'inn'
-                                                    ? 'INN ROOM PAID'
-                                                    : batch && oneCase?.kind === 'trade'
-                                                        ? 'AETHER-NET SETTLEMENT'
+                                            : batch && oneCase?.kind === 'inn'
+                                                ? 'INN ROOM PAID'
+                                                : batch && oneCase?.kind === 'trade'
+                                                    ? 'AETHER-NET SETTLEMENT'
+                                                    : batch && oneCase?.kind === 'vendor' &&
+                                                      oneCase.action === 'commit'
+                                                        ? 'BLACKSMITH TRANSACTION'
                                                         : questDeliveryPacket
                                                             ? 'QUEST COMPLETED (DELIVERY)'
                                                             : questActionPacket
@@ -24166,27 +23889,28 @@ globalThis.aethermoorMechanicsInterceptor =
                         packet: settlementShopBriefingPacket(
                             contextState,
                             settlement,
-                            resolveVendorAction({
-                                action: 'stock',
-                                zone: contextState.zone,
-                                state: contextState
-                            })
+                            {
+                                herbalistDiscountPct:
+                                    settlementRepDiscount(
+                                        contextState,
+                                        settlement
+                                    ).herbalistPct
+                            }
                         )
                     });
-
                 } else if (
                     currentSpineEstablished &&
                     (contextState.inventory?.curios || []).length > 0 &&
                     !curioAlreadyBriefed
                 ) {
-
                     entries.push({
                         id: 'curio-briefing-visit',
                         type: 'shop_briefing',
                         packet:
                             'PRIVATE CURIO BUYER RULE — do not recite.\n' +
-                            'The Blacksmith, Herbalist, and Innkeeper do NOT buy curios or trinkets; if offered one, they decline and wave it off.\n' +
+                            'The Blacksmith, Herbalist, and Innkeeper do NOT buy curios; if offered one, they decline and wave it off.\n' +
                             'Only a pawnbroker, scrap-dealer, or niche collector will buy curios.\n' +
+                            'Equipment and Aether Matrix reclamation is a separate Blacksmith service completed through the System interface.\n' +
                             'Record this rule in a 1-line <template> note so it stays active during this visit.'
                     });
                 }

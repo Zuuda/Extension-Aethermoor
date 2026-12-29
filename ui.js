@@ -1235,7 +1235,7 @@ export function createAethermoorUi(api) {
                     color: '#9caab8',
                     marginTop: '10px'
                 },
-                text: 'Permanent bonuses applied.'
+                text: 'Stat bonuses, permanent privileges and one-time supplies are already applied to saved state.'
             }),
             el('div', {
                 className: 'aethermoor-contract-popup-actions',
@@ -5777,6 +5777,39 @@ function gearItemSummary(item) {
         }
 
         inspectionHost.insertAdjacentElement('afterend', abilityDrawer);
+
+        /*
+         * Consolidated permanent System privileges (Pass 4D). Derived
+         * from earned achievement IDs on every render; never persisted.
+         */
+        const privilegeRows = achievementPrivilegeRows(crew);
+        if (privilegeRows.length > 0) {
+            abilityDrawer.insertAdjacentElement(
+                'afterend',
+                el('details', {
+                    className: 'aethermoor-knowledge',
+                    style: { borderLeftColor: '#ffd166' }
+                },
+                    el('summary', {
+                        className: 'aethermoor-ui-heading',
+                        text: `SYSTEM PRIVILEGES · ${privilegeRows.length}`
+                    }),
+                    ...privilegeRows.map(row => el('div', { className: 'aethermoor-inventory-item' },
+                        el('div', { className: 'aethermoor-inventory-item-main' },
+                            el('div', { className: 'aethermoor-inventory-gain', text: row.text }),
+                            el('div', {
+                                className: 'aethermoor-vendor-detail',
+                                text: Number.isInteger(row.cap)
+                                    ? `${row.label} · cumulative cap ${row.cap}` +
+                                        (row.unit === 'percent' ? '%' : row.unit === 'percentage_points' ? ' points' : '')
+                                    : 'Permanent Blacksmith finish'
+                            })
+                        )
+                    ))
+                )
+            );
+        }
+
         body.append(topSection, bagSection);
 
         if (inPlace) {
@@ -6085,6 +6118,17 @@ function gearItemSummary(item) {
                 .filter(Boolean)
         ).size;
 
+        const maxRefitZones = [
+            ...allWorn,
+            ...(state.inventory?.bagReserves || [])
+        ].reduce(
+            (max, item) => Math.max(
+                max,
+                Array.isArray(item?.refitZones) ? item.refitZones.length : 0
+            ),
+            0
+        );
+
         const pairs = {
             kills_10: [stats.kills || 0, 10],
             kills_50: [stats.kills || 0, 50],
@@ -6141,7 +6185,17 @@ function gearItemSummary(item) {
             trade_silver_500: [stats.tradeSilver || 0, 500],
             trade_silver_1000: [stats.tradeSilver || 0, 1000],
             shadow_choir: [shadowDeckRoles, 4],
-            trinket_reliquary: [(stats.equippedTrinketIds || []).length, 4]
+            trinket_reliquary: [(stats.equippedTrinketIds || []).length, 4],
+
+            // Pass 4B chain extensions and crafting/geography milestones.
+            kills_250: [stats.kills || 0, 250],
+            elite_10: [stats.elites || 0, 10],
+            boss_10: [stats.bosses || 0, 10],
+            zone_15: [stats.maxZoneReached || state.zone || 1, 15],
+            rank_b: [completedSiteContracts, 6],
+            cartographer_10: [clearedRegionMaps, 10],
+            refit_far_traveled: [maxRefitZones, 3],
+            commission_three_towns: [(stats.commissionSettlementIds || []).length, 3]
         };
 
         const levelMatch = /^level_(\d+)$/.exec(ach.id);
@@ -6156,8 +6210,9 @@ function gearItemSummary(item) {
 
     function achievementsChatTableHtml(state) {
         const unlockedSet = new Set(Array.isArray(state.crew?.achievements) ? state.crew.achievements : []);
-        const chaseable = nextChaseableAchievements(unlockedSet);
-        const totals = achievementBonuses(state.crew);
+    const chaseable = nextChaseableAchievements(unlockedSet);
+    const totals = achievementBonuses(state.crew);
+    const privilegeRows = achievementPrivilegeRows(state.crew);
 
         const rows = chaseable.map(ach => {
             const progress = achievementProgressText(state, ach);
@@ -6184,6 +6239,14 @@ function gearItemSummary(item) {
                 `<span style="color:#9caab8; white-space:nowrap;">Unlocked: <b style="color:#ffffff;">${unlockedSet.size}/${AETHERMOOR_ACHIEVEMENTS.length}</b></span>` +
             `</div>` +
             `<div style="color:#9caab8;"><b>Active Bonuses:</b> <span style="color:#4ade80;">${escapeSystemLogHtml(formatAchievementBonus(totals))}</span></div>` +
+            (privilegeRows.length > 0
+                ? `<div style="color:#9caab8;"><b>Permanent Privileges:</b> ` +
+                    privilegeRows.map(row =>
+                        `<span style="color:#4ade80;">${escapeSystemLogHtml(row.text)}</span>`
+                    ).join(' · ') +
+                    `</div>`
+                : '') +
+
             tableHtml +
         `</div>`;
     }
@@ -6191,6 +6254,51 @@ function gearItemSummary(item) {
     async function copyAethermoorAchievementsTable(state) {
         await copyTextToClipboard(achievementsChatTableHtml(state), 'Could not copy achievements table');
         toastr.info('Unearned achievements HTML table copied for chat.', 'Aethermoor');
+    }
+
+    function earnedAchievementsChatTableHtml(state) {
+        const unlockedSet = new Set(Array.isArray(state.crew?.achievements) ? state.crew.achievements : []);
+        const earned = AETHERMOOR_ACHIEVEMENTS.filter(ach => unlockedSet.has(ach.id));
+        const totals = achievementBonuses(state.crew);
+        const privilegeRows = achievementPrivilegeRows(state.crew);
+
+        const rows = earned.map(ach =>
+            `<tr>` +
+                `<td style="padding:4px 6px; border-top:1px solid #1f2730; color:#ffd166; font-weight:700; white-space:nowrap;">${escapeSystemLogHtml(ach.title)}</td>` +
+                `<td style="padding:4px 6px; border-top:1px solid #1f2730; color:#9caab8;">${escapeSystemLogHtml(ach.requirement)}</td>` +
+                `<td style="padding:4px 6px; border-top:1px solid #1f2730; color:#4ade80; white-space:nowrap;">${escapeSystemLogHtml(formatAchievementBonus(ach.bonus))}</td>` +
+            `</tr>`
+        ).join('');
+
+        const tableHtml = earned.length > 0
+            ? `<table style="width:100%; border-collapse:collapse; margin-top:6px; font-size:11px;">` +
+                `<thead><tr>` +
+                    `<th style="text-align:left; padding:3px 6px; color:#ffd166; border-bottom:1px solid #2b3542;">Achievement</th>` +
+                    `<th style="text-align:left; padding:3px 6px; color:#ffd166; border-bottom:1px solid #2b3542;">Requirement</th>` +
+                    `<th style="text-align:left; padding:3px 6px; color:#ffd166; border-bottom:1px solid #2b3542;">Reward</th>` +
+                `</tr></thead><tbody>${rows}</tbody></table>`
+            : `<div style="margin-top:6px; color:#9caab8;">No achievements unlocked yet.</div>`;
+
+        return `<div style="background:#12161c; border:1px solid #2b3542; border-left:3px solid #ffd166; border-radius:2px; padding:8px 10px; font-family:'Segoe UI', Tahoma, sans-serif; font-size:11px; color:#d0d7de; line-height:1.4; max-width:560px;">` +
+            `<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px; border-bottom:1px solid #1f2730; padding-bottom:4px; margin-bottom:4px;">` +
+                `<b style="color:#ffd166; text-transform:uppercase; letter-spacing:0.6px;">System Log // Earned Achievements</b>` +
+                `<span style="color:#9caab8; white-space:nowrap;">Unlocked: <b style="color:#ffffff;">${earned.length}/${AETHERMOOR_ACHIEVEMENTS.length}</b></span>` +
+            `</div>` +
+            `<div style="color:#9caab8;"><b>Active Bonuses:</b> <span style="color:#4ade80;">${escapeSystemLogHtml(formatAchievementBonus(totals))}</span></div>` +
+            (privilegeRows.length > 0
+                ? `<div style="color:#9caab8;"><b>Permanent Privileges:</b> ` +
+                    privilegeRows.map(row =>
+                        `<span style="color:#4ade80;">${escapeSystemLogHtml(row.text)}</span>`
+                    ).join(' · ') +
+                    `</div>`
+                : '') +
+            tableHtml +
+        `</div>`;
+    }
+
+    async function copyAethermoorEarnedAchievementsTable(state) {
+        await copyTextToClipboard(earnedAchievementsChatTableHtml(state), 'Could not copy earned achievements table');
+        toastr.info('Earned achievements HTML table copied for chat.', 'Aethermoor');
     }
 
     async function renderAchievementsTab(host) {
@@ -6204,8 +6312,38 @@ function gearItemSummary(item) {
         const earned = AETHERMOOR_ACHIEVEMENTS.filter(ach => unlockedSet.has(ach.id));
         const unearned = nextChaseableAchievements(unlockedSet);
         const totals = achievementBonuses(state.crew);
+        const privilegeRows = achievementPrivilegeRows(state.crew);
 
-        const copyBtn = makeAethermoorAction('Copy Table for Chat', 'quest', () => {
+        const privilegesDrawer = el('details', {
+            className: 'aethermoor-knowledge',
+            style: { borderLeftColor: '#4ade80' },
+            open: privilegeRows.length > 0
+        },
+            el('summary', {
+                className: 'aethermoor-ui-heading',
+                text: `PERMANENT SYSTEM PRIVILEGES · ${privilegeRows.length}`
+            }),
+            ...(privilegeRows.length === 0
+                ? [el('div', {
+                    className: 'aethermoor-ui-text',
+                    style: { marginTop: '6px' },
+                    text: 'No permanent privileges earned yet. Achievements grant lasting System benefits beyond flat combat stats.'
+                })]
+                : privilegeRows.map(row => el('div', { className: 'aethermoor-inventory-item' },
+                    el('div', { className: 'aethermoor-inventory-item-main' },
+                        el('div', { className: 'aethermoor-inventory-gain', text: row.text }),
+                        el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            text: Number.isInteger(row.cap)
+                                ? `${row.label} · cumulative cap ${row.cap}` +
+                                    (row.unit === 'percent' ? '%' : row.unit === 'percentage_points' ? ' points' : '')
+                                : 'Permanent Blacksmith finish'
+                        })
+                    )
+                )))
+        );
+
+        const copyBtn = makeAethermoorAction('Copy Unearned Table for Chat', 'quest', () => {
             void copyAethermoorAchievementsTable(state).catch(error => {
                 toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
             });
@@ -6234,12 +6372,21 @@ function gearItemSummary(item) {
                 })
         );
 
+        const copyEarnedBtn = makeAethermoorAction('Copy Earned Table for Chat', 'quest', () => {
+            void copyAethermoorEarnedAchievementsTable(state).catch(error => {
+                toastr.error(error instanceof Error ? error.message : String(error), 'Aethermoor');
+            });
+        });
+        copyEarnedBtn.style.marginTop = '8px';
+        copyEarnedBtn.title = 'Copies a styled HTML table of earned achievements and permanent System privileges for chat.';
+
         const earnedDrawer = el('details', {
             className: 'aethermoor-knowledge',
             style: { borderLeftColor: '#ffd166' },
             open: false
         },
             el('summary', { className: 'aethermoor-ui-heading', text: `EARNED · ${earned.length}` }),
+            ...(earned.length > 0 ? [copyEarnedBtn] : []),
             earned.length === 0
                 ? el('div', { className: 'aethermoor-ui-text', style: { marginTop: '6px' }, text: 'No achievements unlocked yet.' })
                 : earned.map(ach =>
@@ -6254,17 +6401,19 @@ function gearItemSummary(item) {
                 )
         );
 
-
         host.append(
             makeAethermoorSection(
                 `ACHIEVEMENTS · ${earned.length}/${AETHERMOOR_ACHIEVEMENTS.length}`,
-                `Active Bonuses: ${formatAchievementBonus(totals)}`,
+                `Active Bonuses: ${formatAchievementBonus(totals)}\n` +
+                `Permanent System Privileges: ${privilegeRows.length}`,
                 'quest'
             ),
+            privilegesDrawer,
             unearnedDrawer,
             earnedDrawer
         );
     }
+
 
     function appendVictoryReceipt(host, receipt) {
         const lootLabel = entry => {

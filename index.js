@@ -8586,6 +8586,24 @@ function resolveFoeNames(test) {
     return { ok: true, created: true, action: 'foe_names', state };
 }
 
+function sanitizeNarrativeField(value, maxLen) {
+    const cleaned = String(value ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+
+    if (cleaned.length <= maxLen) return cleaned;
+
+    const cut = cleaned.slice(0, maxLen);
+    const lastSpace = cut.lastIndexOf(' ');
+    return (
+        lastSpace >= Math.floor(maxLen * 0.6)
+            ? cut.slice(0, lastSpace)
+            : cut
+    ).trim();
+}
+
 function resolveInstanceTheme(test) {
     assert(
         test.state && typeof test.state === 'object',
@@ -8638,26 +8656,29 @@ function resolveInstanceTheme(test) {
     );
 
     const themeLimits = {
-        name: 80,
-        kind: 80,
-        atmosphere: 240
+        name: 100,
+        kind: 180,
+        atmosphere: 400
     };
 
+    const cleaned = {};
     for (const key of ['name', 'kind', 'atmosphere']) {
         assert(
-            typeof names[key] === 'string' &&
-            names[key].trim().length >= 3 &&
-            names[key].trim().length <= themeLimits[key] &&
-            !/[<>\r\n]/.test(names[key]),
+            typeof names[key] === 'string',
+            `Invalid instance ${key}`
+        );
+        cleaned[key] = sanitizeNarrativeField(names[key], themeLimits[key]);
+        assert(
+            cleaned[key].length >= 3,
             `Invalid instance ${key}`
         );
     }
 
     // Room names are intentionally unused (fog-of-war + lean JSON); ignore any legacy rooms key.
 
-    const nextName = names.name.trim();
-    const nextKind = names.kind.trim();
-    const nextAtmosphere = names.atmosphere.trim();
+    const nextName = cleaned.name;
+    const nextKind = cleaned.kind;
+    const nextAtmosphere = cleaned.atmosphere;
 
     if (
         sameSlotSwipe &&
@@ -15843,15 +15864,15 @@ function resolveRegionalIdentity(test) {
         const value = input[key];
 
         assert(
-            typeof value === 'string' && !/[<>]/.test(value),
+            typeof value === 'string',
             `Invalid regional identity field: ${key}`
         );
 
-        const cleaned = value.replace(/\s+/g, ' ').trim();
+        const cleaned = sanitizeNarrativeField(value, 500);
 
         assert(
-            cleaned.length >= 10 && cleaned.length <= 300,
-            `Regional identity ${key} must be 10–300 characters`
+            cleaned.length >= 10,
+            `Regional identity ${key} must be at least 10 characters`
         );
 
         identity[key] = cleaned;
@@ -15940,17 +15961,20 @@ function resolveZoneSpine(test) {
     );
 
     const textLimits = {
-        publicTension: [10, 600],
-        hiddenTruth: [10, 600],
-        bossConcept: [5, 350]
+        publicTension: [10, 800],
+        hiddenTruth: [10, 800],
+        bossConcept: [5, 450]
     };
 
+    const cleanedSpine = {};
     for (const [key, [minLen, maxLen]] of Object.entries(textLimits)) {
         assert(
-            typeof input[key] === 'string' &&
-            input[key].trim().length >= minLen &&
-            input[key].trim().length <= maxLen &&
-            !/[<>\r\n]/.test(input[key]),
+            typeof input[key] === 'string',
+            `Invalid zone spine field: ${key}`
+        );
+        cleanedSpine[key] = sanitizeNarrativeField(input[key], maxLen);
+        assert(
+            cleanedSpine[key].length >= minLen,
             `Invalid zone spine field: ${key}`
         );
     }
@@ -15962,8 +15986,8 @@ function resolveZoneSpine(test) {
             : [];
 
     const keyFactions = rawFactions
-        .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
-        .filter(entry => entry.length >= 2 && entry.length <= 80 && !/[<>\r\n]/.test(entry))
+        .map(entry => (typeof entry === 'string' ? sanitizeNarrativeField(entry, 100) : ''))
+        .filter(entry => entry.length >= 2)
         .slice(0, 4);
 
     assert(
@@ -15976,9 +16000,9 @@ function resolveZoneSpine(test) {
         worldSelectionHash(`${state.world.seed}:arc-length:${targetZone}`) % 2
     );
 
-    const nextPublicTension = input.publicTension.trim();
-    const nextHiddenTruth = input.hiddenTruth.trim();
-    const nextBossConcept = input.bossConcept.trim();
+    const nextPublicTension = cleanedSpine.publicTension;
+    const nextHiddenTruth = cleanedSpine.hiddenTruth;
+    const nextBossConcept = cleanedSpine.bossConcept;
 
     if (
         sameSlotSwipe &&

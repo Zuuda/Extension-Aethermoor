@@ -598,6 +598,9 @@ export function createAethermoorUi(api) {
 .aethermoor-trade-option:hover, .aethermoor-trade-option:focus-visible { border-color:#4da6ff; }
 .aethermoor-trade-option[aria-pressed="true"] { border-color:#4ade80; box-shadow:0 0 0 1px #4ade80,0 0 12px rgba(74,222,128,0.16); }
 .aethermoor-trade-option:disabled { opacity:0.45; cursor:not-allowed; }
+.aethermoor-smith-preview { display:grid; gap:4px; margin:8px 0; padding:8px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #4da6ff; border-radius:2px; font-size:11px; line-height:1.45; }
+.aethermoor-smith-preview[data-keystone="true"] { background:#171323; border-color:#4c3278; border-left-color:#c084fc; }
+.aethermoor-smith-keystone { display:grid; gap:3px; margin-top:4px; padding-top:5px; border-top:1px solid #35294c; font:11px/1.45 'Segoe UI',Tahoma,sans-serif; overflow-wrap:anywhere; }
 .aethermoor-trade-ledger { position:sticky; bottom:-12px; margin:12px -12px -12px; padding:12px; color:#ffd166; background:#101419; border-top:1px solid #2b3542; box-shadow:0 -8px 20px rgba(0,0,0,0.45); }
 .aethermoor-knowledge { padding:10px; background:#12161c; border:1px solid #2b3542; border-left:3px solid #4da6ff; }
 .aethermoor-knowledge > summary, .aethermoor-knowledge-group > summary { cursor:pointer; padding:4px 0; }
@@ -3212,11 +3215,191 @@ export function createAethermoorUi(api) {
             }
         });
 
+        const commissionPreview = el('div', { className: 'aethermoor-smith-preview' });
+        const refitPreview = el('div', { className: 'aethermoor-smith-preview' });
+
+        function renderWorkPreview(host, order, fallback = null) {
+            host.replaceChildren();
+            delete host.dataset.keystone;
+
+            if (!order) {
+                if (fallback) {
+                    host.append(...fallback());
+                } else {
+                    host.appendChild(el('div', {
+                        className: 'aethermoor-vendor-detail',
+                        text: 'Select equipment and material to preview.'
+                    }));
+                }
+                return;
+            }
+
+            let line = null;
+            let errorText = null;
+            try {
+                const res = resolveVendorAction({
+                    action: 'quote',
+                    state,
+                    basket: {
+                        settlementId: services.settlementId,
+                        work: [order],
+                        sell: [],
+                        sellMatrices: [],
+                        allowKeystoneSales: false
+                    }
+                });
+                line = res.quote?.work?.[0] || null;
+            } catch (error) {
+                errorText = error instanceof Error ? error.message : String(error);
+            }
+
+            if (!line) {
+                host.appendChild(el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { color: '#ffd166' },
+                    text: errorText || 'Preview unavailable.'
+                }));
+                return;
+            }
+
+            if (line.isKeystone) host.dataset.keystone = 'true';
+
+            const ownerLabel = line.owner === 'qtik' ? "Q'tik" : 'Tansy';
+            host.append(
+                el('div', {
+                    className: 'aethermoor-vendor-name',
+                    style: { color: line.rarityColor },
+                    text: `${line.name} · ${line.rarity} S${line.rawStat} · ${line.finishLabel}`
+                }),
+                el('div', {
+                    className: 'aethermoor-inventory-gain',
+                    text: `${ownerLabel} · ${GEAR_SLOT_LABELS[line.slot] || line.slot} · ${gearAllocationText({ allocation: line.allocation })}`
+                }),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    text: `vs current: ${formatAllocationChange(line.allocationChange)}`
+                }),
+                makeBlacksmithKeystoneDetails(state.crew, line),
+                el('div', {
+                    className: 'aethermoor-vendor-detail',
+                    style: { color: '#ffd166', marginTop: '2px' },
+                    text: blacksmithPricingSummary(line.pricing)
+                })
+            );
+        }
+
+        function refreshCommissionAbilityLabels() {
+            if (!isKeystoneSlot(commission.owner, commission.slot)) return;
+            const abilities = recipientFor(commission.owner).abilities;
+            const material = materialForKey(commission.materialKey);
+            const stat = material
+                ? material.rawStat
+                : lootStatFromRarity('uncommon', services.equipmentLevel);
+            const sampleFinish = availableEquipmentFinishes(
+                state.crew,
+                commission.owner,
+                commission.slot,
+                stat
+            )[0];
+            if (!sampleFinish) return;
+
+            for (const option of abilitySelect.options) {
+                const def = abilities.find(entry => entry.id === option.value);
+                if (!def) continue;
+                const candidate = {
+                    owner: commission.owner,
+                    slot: commission.slot,
+                    stat,
+                    rawStat: stat,
+                    allocation: sampleFinish.allocation,
+                    trinket: def
+                };
+                const projected = projectKeystoneStats(
+                    state.crew,
+                    commission.owner,
+                    commission.slot,
+                    candidate
+                );
+                const shortText = keystoneShortEffect(candidate, projected, state.crew.level);
+                option.textContent = `${def.name} (${shortText}${material ? '' : ` at S${stat}`})`;
+                option.title = keystoneEffectText(candidate, projected, state.crew.level);
+            }
+        }
+
+        function refreshCommissionPreview() {
+            const material = materialForKey(commission.materialKey);
+            const keystone = isKeystoneSlot(commission.owner, commission.slot);
+
+            if (material && (!keystone || commission.abilityId)) {
+                renderWorkPreview(commissionPreview, {
+                    service: 'commission',
+                    owner: commission.owner,
+                    slot: commission.slot,
+                    material: materialOrderFor(material),
+                    finishId: commission.finishId,
+                    delivery: commission.delivery,
+                    ...(keystone ? { abilityId: commission.abilityId } : {})
+                });
+                return;
+            }
+
+            if (keystone) {
+                const sampleStat = lootStatFromRarity('uncommon', services.equipmentLevel);
+                const sampleFinish = availableEquipmentFinishes(
+                    state.crew,
+                    commission.owner,
+                    commission.slot,
+                    sampleStat
+                )[0];
+                const abilityDef = recipientFor(commission.owner).abilities.find(
+                    entry => entry.id === commission.abilityId
+                );
+
+                renderWorkPreview(commissionPreview, null, () => {
+                    commissionPreview.dataset.keystone = 'true';
+                    const nodes = [
+                        el('div', {
+                            className: 'aethermoor-vendor-detail',
+                            style: { color: '#ffd166' },
+                            text: 'Requires an Uncommon or better Aether Matrix (none owned).'
+                        })
+                    ];
+                    if (sampleFinish && abilityDef) {
+                        nodes.push(
+                            el('div', {
+                                className: 'aethermoor-vendor-detail',
+                                text: `Reference preview (local Uncommon S${sampleStat} Matrix):`
+                            }),
+                            el('div', {
+                                className: 'aethermoor-inventory-gain',
+                                text: gearAllocationText({ allocation: sampleFinish.allocation })
+                            }),
+                            makeBlacksmithKeystoneDetails(state.crew, {
+                                service: 'commission',
+                                owner: commission.owner,
+                                slot: commission.slot,
+                                isKeystone: true,
+                                trinket: abilityDef,
+                                rawStat: sampleStat,
+                                allocation: sampleFinish.allocation,
+                                delivery: commission.delivery
+                            })
+                        );
+                    }
+                    return nodes;
+                });
+                return;
+            }
+
+            renderWorkPreview(commissionPreview, null);
+        }
+
         const abilitySelect = el('select', {
             className: 'text_pole',
             ariaLabel: 'Keystone ability',
             onChange: () => {
                 commission.abilityId = abilitySelect.value || null;
+                refreshCommissionPreview();
             }
         });
 
@@ -3225,6 +3408,7 @@ export function createAethermoorUi(api) {
             ariaLabel: 'Commission finish',
             onChange: () => {
                 commission.finishId = finishSelect.value;
+                refreshCommissionPreview();
             }
         });
 
@@ -3233,6 +3417,7 @@ export function createAethermoorUi(api) {
             ariaLabel: 'Commission delivery',
             onChange: () => {
                 commission.delivery = deliverySelect.value;
+                refreshCommissionPreview();
             }
         },
             el('option', {
@@ -3270,7 +3455,7 @@ export function createAethermoorUi(api) {
                 abilitySelect.replaceChildren(...abilities.map(def =>
                     el('option', {
                         value: def.id,
-                        text: `${def.name} — ${def.summary}`
+                        text: def.name
                     })
                 ));
                 if (!abilities.some(def => def.id === commission.abilityId)) {
@@ -3348,6 +3533,9 @@ export function createAethermoorUi(api) {
             if (finishes.length > 0) {
                 finishSelect.value = commission.finishId;
             }
+
+            refreshCommissionAbilityLabels();
+            refreshCommissionPreview();
         }
 
         const commissionSection = el('section', { className: 'aethermoor-trade-column' },
@@ -3359,6 +3547,7 @@ export function createAethermoorUi(api) {
             abilitySelect,
             finishSelect,
             deliverySelect,
+            commissionPreview,
             makeAethermoorAction('Add Commission to Order', 'quest', () => {
                 const material = materialForKey(commission.materialKey);
 
@@ -3412,6 +3601,30 @@ export function createAethermoorUi(api) {
             return Number(entry?.item?.stat ?? entry?.item?.rawStat ?? 0);
         }
 
+        function refreshRefitPreview() {
+            const entry = refitEntry();
+            const material = materialForKey(refit.materialKey);
+
+            if (!entry || !material) {
+                renderWorkPreview(refitPreview, null, () => [
+                    el('div', {
+                        className: 'aethermoor-vendor-detail',
+                        text: entry
+                            ? 'No eligible Aether Matrix owned to refit this item.'
+                            : 'No refittable equipment owned.'
+                    })
+                ]);
+                return;
+            }
+
+            renderWorkPreview(refitPreview, {
+                service: 'refit',
+                equipmentId: entry.equipmentId,
+                material: materialOrderFor(material),
+                finishId: refit.finishId
+            });
+        }
+
         const refitSelect = el('select', {
             className: 'text_pole',
             ariaLabel: 'Equipment to refit',
@@ -3435,6 +3648,7 @@ export function createAethermoorUi(api) {
             ariaLabel: 'Refit finish',
             onChange: () => {
                 refit.finishId = refitFinishSelect.value;
+                refreshRefitPreview();
             }
         });
 
@@ -3527,6 +3741,8 @@ export function createAethermoorUi(api) {
             if (finishes.length > 0) {
                 refitFinishSelect.value = refit.finishId;
             }
+
+            refreshRefitPreview();
         }
 
         const refitSection = el('section', { className: 'aethermoor-trade-column' },
@@ -3535,6 +3751,7 @@ export function createAethermoorUi(api) {
             refitSelect,
             refitMaterialSelect,
             refitFinishSelect,
+            refitPreview,
             makeAethermoorAction('Add Refit to Order', 'quest', () => {
                 const entry = refitEntry();
                 const material = materialForKey(refit.materialKey);
@@ -3614,6 +3831,14 @@ export function createAethermoorUi(api) {
                 : 'Bag';
             const stat = refitItemStat(entry);
 
+            let tooltip = '';
+            if (isKeystone && entry.item?.trinket?.id) {
+                const effStats = entry.location === 'worn'
+                    ? derived(state.crew)
+                    : projectKeystoneStats(state.crew, entry.owner, entry.slot, entry.item);
+                tooltip = `★ ${entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level)}`;
+            }
+
             const button = el('button', {
                 type: 'button',
                 className: 'aethermoor-trade-option',
@@ -3656,13 +3881,14 @@ export function createAethermoorUi(api) {
                     text: [
                         slotLabel,
                         stat > 0 ? `S${stat}` : null,
+                        isKeystone && entry.item.trinket?.name ? `★ ${entry.item.trinket.name}` : null,
                         isKeystone ? 'Protected' : null
                     ].filter(Boolean).join(' · ')
                 })
             );
 
             sellSection.appendChild(button);
-            saleButtons.push({ button, key, isKeystone });
+            saleButtons.push({ button, key, isKeystone, tooltip });
         }
 
         for (const entry of services.equipment) addSaleRow(entry);
@@ -3815,6 +4041,9 @@ export function createAethermoorUi(api) {
                         })
                         : null,
                     line
+                        ? makeBlacksmithKeystoneDetails(state.crew, line)
+                        : null,
+                    line
                         ? el('div', {
                             className: 'aethermoor-vendor-detail',
                             text: blacksmithPricingSummary(line.pricing)
@@ -3923,7 +4152,7 @@ export function createAethermoorUi(api) {
         }
 
         function refreshControls() {
-            for (const { button, key, isKeystone } of saleButtons) {
+            for (const { button, key, isKeystone, tooltip } of saleButtons) {
                 const keystoneBlocked = isKeystone && !keystoneSalesAllowed;
                 button.setAttribute(
                     'aria-pressed',
@@ -3931,8 +4160,8 @@ export function createAethermoorUi(api) {
                 );
                 button.disabled = keystoneBlocked;
                 button.title = keystoneBlocked
-                    ? 'Protected Keystone Trinket. Enable Keystone sales above to select it.'
-                    : '';
+                    ? `${tooltip ? `${tooltip}\n\n` : ''}Protected Keystone Trinket. Enable Keystone sales above to select it.`
+                    : (tooltip || '');
             }
 
             for (const control of matrixControls) {
@@ -4719,35 +4948,158 @@ function gearItemSummary(item) {
         return Math.max(1, Math.ceil(Number(power || 0) / 4));
     }
 
+    function keystoneShortEffect(item, stats, level) {
+        if (!item?.trinket?.id) return '';
+        const power = trinketBudget(item, stats.luk, level);
+        switch (item.trinket.id) {
+            case 'magpie_fang':
+                return `+${magpieSalvageFromPower(power)}s/victory · salvage only`;
+            case 'umbral_ward':
+                return `absorbs ${power} Veil/turn · 1 weasel`;
+            case 'thorns_ward': {
+                const reflected = Math.max(2, Math.round(
+                    gearItemStat(item) * 1.5 + stats.def * 0.5
+                ));
+                return `reflects ${reflected} dmg/turn`;
+            }
+            case 'permafrost_seal':
+                return '2 Ice Patches/fight · anti-spike';
+            default:
+                return item.trinket.summary || '';
+        }
+    }
+
     function keystoneEffectText(item, stats, level) {
         if (!item?.trinket?.id) return 'No Keystone ability';
         const power = trinketBudget(item, stats.luk, level);
         switch (item.trinket.id) {
             case 'magpie_fang':
-                return `Victory: weasels salvage +${magpieSalvageFromPower(power)}s (Tansy standing at victory).`;
+                return `Victory salvage: +${magpieSalvageFromPower(power)}s per cleared fight (FIN-scaled; Tansy must be standing at victory; no in-combat ability).`;
             case 'umbral_ward':
-                return `Absorbs up to ${power} Veil damage per turn for 1 loose weasel.`;
+                return `1/turn: sacrifices 1 loose Shadow-Weasel to absorb up to ${power} incoming Veil damage (FIN-scaled).`;
             case 'thorns_ward': {
                 const reflected = Math.max(2, Math.round(
                     gearItemStat(item) * 1.5 + stats.def * 0.5
                 ));
-                return `Reflects ${reflected} damage on the first frontline hit per turn at normal DEF.`;
+                return `1/turn: reflects ${reflected} damage on the first frontline hit at normal DEF (scales with item stat & effective DEF).`;
             }
             case 'permafrost_seal':
-                return '2 Ice Patches per fight. Suppresses enemy spikes on exchanges 2–3 of Ice Patch.';
+                return '2 Ice Patch charges per fight (+1); Ice Patch suppresses enemy roll-6 spikes on Exchanges 2–3.';
             default:
                 return item.trinket.summary || 'Keystone ability';
         }
     }
 
+    function projectKeystoneStats(crew, owner, slot, item) {
+        const candidateCrew = clone(crew);
+        candidateCrew.gear[owner][slot] = {
+            ...item,
+            owner,
+            slot,
+            stat: gearItemStat(item)
+        };
+        return derived(candidateCrew);
+    }
+
+    function makeBlacksmithKeystoneDetails(crew, line) {
+        if (!line?.isKeystone || !line?.trinket?.id) return null;
+
+        const candidate = {
+            owner: line.owner,
+            slot: line.slot,
+            stat: line.rawStat,
+            rawStat: line.rawStat,
+            allocation: line.allocation,
+            trinket: line.trinket
+        };
+
+        const currentStats = derived(crew);
+        const projected = projectKeystoneStats(crew, line.owner, line.slot, candidate);
+        const rows = [];
+
+        const detailLine = (prefix, text, color) => el('div', { style: { color } },
+            prefix ? el('b', { text: `${prefix} ` }) : null,
+            text
+        );
+
+        if (line.service === 'refit' && line.original?.trinket?.id) {
+            const inBag = line.delivery === 'bag';
+            const beforeStats = inBag
+                ? projectKeystoneStats(crew, line.owner, line.slot, line.original)
+                : currentStats;
+            rows.push(
+                detailLine(
+                    inBag ? 'Before (if equipped):' : 'Current:',
+                    `${line.original.trinket.name} — ${keystoneEffectText(line.original, beforeStats, crew.level)}`,
+                    '#9caab8'
+                ),
+                detailLine(
+                    inBag ? 'After refit (if equipped):' : 'After refit:',
+                    `${line.trinket.name} — ${keystoneEffectText(candidate, projected, crew.level)}`,
+                    '#4ade80'
+                )
+            );
+        } else {
+            const worn = equippedTrinket(crew, line.owner);
+            const toBag = line.delivery === 'bag';
+
+            if (worn && !toBag) {
+                const sameAbility = worn.trinket.id === line.trinket.id;
+                rows.push(
+                    detailLine(
+                        sameAbility ? 'Current:' : 'Lose:',
+                        `${worn.trinket.name} — ${keystoneEffectText(worn, currentStats, crew.level)}`,
+                        sameAbility ? '#9caab8' : '#f87171'
+                    ),
+                    detailLine(
+                        sameAbility ? 'New:' : 'Gain:',
+                        `${line.trinket.name} — ${keystoneEffectText(candidate, projected, crew.level)}`,
+                        '#4ade80'
+                    )
+                );
+            } else {
+                if (worn && toBag) {
+                    rows.push(detailLine(
+                        'Worn now:',
+                        `${worn.trinket.name} — ${keystoneEffectText(worn, currentStats, crew.level)}`,
+                        '#9caab8'
+                    ));
+                }
+                rows.push(detailLine(
+                    toBag ? `★ ${line.trinket.name} (if equipped):` : `★ ${line.trinket.name}:`,
+                    keystoneEffectText(candidate, projected, crew.level),
+                    '#ffd166'
+                ));
+            }
+        }
+
+        let scalingNote = null;
+        if (line.trinket.id === 'magpie_fang' || line.trinket.id === 'umbral_ward') {
+            scalingNote =
+                `Projected FIN${line.delivery === 'bag' ? ' if equipped' : ''}: ` +
+                `${projected.luk} (×${lukTrinketMultiplier(projected.luk, crew.level).toFixed(2)} scaling)`;
+        } else if (line.trinket.id === 'thorns_ward') {
+            scalingNote =
+                `Projected DEF${line.delivery === 'bag' ? ' if equipped' : ''}: ` +
+                `${projected.def} (normal stance; Bodyguard & DEF debuffs adjust live reflect)`;
+        } else if (line.trinket.id === 'permafrost_seal') {
+            scalingNote =
+                'Ability does not scale with stat — stronger Matrices boost this amulet’s +DEF & +MaxHP.';
+        }
+
+        if (scalingNote) {
+            rows.push(el('div', {
+                style: { color: '#9caab8', fontSize: '10px', marginTop: '2px' },
+                text: scalingNote
+            }));
+        }
+
+        return el('div', { className: 'aethermoor-smith-keystone' }, ...rows);
+    }
+
     function makeKeystoneComparison(crew, item, stats) {
         const worn = equippedTrinket(crew, item.owner);
-        const candidateCrew = clone(crew);
-        candidateCrew.gear[item.owner][item.slot] = {
-            ...item,
-            stat: item.rawStat
-        };
-        const projected = derived(candidateCrew);
+        const projected = projectKeystoneStats(crew, item.owner, item.slot, item);
         const sameAbility = worn?.trinket?.id === item.trinket.id;
 
         const line = (prefix, gear, values, color) => el('div', {
@@ -4999,7 +5351,7 @@ function gearItemSummary(item) {
                             `${item.rarity || 'Common'} · Stat ${stat}`,
                             `Bonuses: ${allocationText}`,
                             item.trinket?.name
-                                ? `Keystone: ${item.trinket.name} — ${item.trinket.summary}`
+                                ? `Keystone: ${item.trinket.name} — ${keystoneEffectText({ ...item, stat }, stats, level)}`
                                 : null,
                             `Pawn value: ${item.sellValue ?? stat * 2}s`
                         ].filter(Boolean).join('\n')

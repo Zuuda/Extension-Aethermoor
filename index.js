@@ -63,9 +63,9 @@ import {
     blacksmithMaterialOptions,
     blacksmithEquipmentQuote,
     availableEquipmentFinishes,
-    lukTrinketMultiplier,
     equippedTrinket,
     trinketBudget,
+    magpieSalvageProfile,
     rollTreasureFromState,
     createAetherMatrix,
     addAetherMatrix,
@@ -283,12 +283,12 @@ import { createAethermoorUi } from './ui.js';
  * - Randomized Keystone ability reforging remains retired.
  *   Blacksmith refitting preserves an existing ability.
  *   A different ability requires a separate commission.
- * - Tansy's Keystones express an economy choice: Umbral Ward preserves
- *   the Shadow-Veil; Magpie's Fang converts victories into additional
- *   salvage silver (ceil(trinketBudget / 4), once per victorious
- *   encounter, Tansy standing at victory). The retired Executioner's
- *   Fang Ex1 strike is superseded; earned trinket_collateral IDs are
- *   grandfathered under the new Magpie's Hoard salvage requirement.
+ * - Tansy's Keystones express a survival vs. spoils choice: Umbral Ward
+ *   preserves the Shadow-Veil (linear stat + FIN absorb); Magpie's Fang
+ *   accumulates a hidden post-victory salvage gauge (1× Pack, 2× Elite,
+ *   3× Boss; Tansy standing at victory) that rolls regional Uncommon or
+ *   Rare Aether Matrices at 100%, rewarding FIN specialization past the
+ *   regional baseline and feeding the Blacksmith silver sink.
  *
  * EQUIPMENT, MATERIALS AND BLACKSMITH DESIGN:
  *
@@ -3807,7 +3807,7 @@ function evaluateAethermoorAchievements(
     stats.potionsUsed = Number(stats.potionsUsed || 0);
     stats.curiosSold = Number(stats.curiosSold || 0);
     stats.mobSilver = Number(stats.mobSilver || 0);
-    stats.magpieSilver = Number(stats.magpieSilver || 0);
+    stats.magpieMatrices = Number(stats.magpieMatrices || 0);
     stats.shopSilver = Number(stats.shopSilver || 0);
     stats.tradeSilver = Number(stats.tradeSilver || 0);
     stats.fled = Number(stats.fled || 0);
@@ -3921,9 +3921,9 @@ function evaluateAethermoorAchievements(
     if (justClearedEncounter) {
         const enc = afterState.encounter;
         stats.mobSilver += Number(caseResult?.rewards?.silver || 0);
-        stats.magpieSilver += Number(
-            caseResult?.rewards?.keystoneSalvage || 0
-        );
+        if (Array.isArray(caseResult?.rewards?.keystoneSalvage)) {
+            stats.magpieMatrices += caseResult.rewards.keystoneSalvage.length;
+        }
         stats.encountersWon += 1;
 
         const hadEliteOrBoss = (enc.foes || []).some(
@@ -4388,7 +4388,7 @@ function evaluateAethermoorAchievements(
         trinket_stop_hitting: Boolean(stats.trinketReactiveKill),
         trinket_no_dent: Boolean(stats.trinketNoDent),
         trinket_flash_freeze: Boolean(stats.trinketFlashFreeze),
-        trinket_collateral: stats.magpieSilver >= 25
+        trinket_collateral: stats.magpieMatrices >= 3
     };
 
     for (const lvl of [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]) {
@@ -4655,7 +4655,7 @@ function finalizeEncounterRewards(state, slainIds) {
             xp: 0,
             xpBonus: null,
             silver: 0,
-            keystoneSalvage: 0,
+            keystoneSalvage: [],
             resolved: false,
             encounterCleared: false,
             loot: [],
@@ -4759,16 +4759,14 @@ function finalizeEncounterRewards(state, slainIds) {
         : null;
 
     /*
-     * Magpie's Fang: deterministic post-victory salvage. Pays
-     * ceil(trinketBudget / 4) once per victorious encounter, and only
-     * when Tansy is standing as the last foe falls. Defeats, escapes
-     * and unresolved rosters never pay. Salvage joins kill silver in
-     * the same purse payment and combat-income counters; the detached
-     * breakdown lets victory receipts and narration display it.
-     * Pre-victory level and LUK are used: level-ups from this victory's
-     * XP apply afterward, keeping the payout deterministic.
+     * Magpie's Fang: hidden post-victory Matrix salvage gauge stored in
+     * integer tenths (1000 === 100.0%) on crew.magpieGauge so players
+     * cannot swap-cheese near payout. Only victorious encounters with
+     * Tansy standing advance the gauge (1× Pack, 2× Elite, 3× Boss).
+     * Each 1000 crossed carries overflow and rolls Uncommon vs. Rare
+     * snapped to the encounter's regional equipmentLevel.
      */
-    let keystoneSalvage = 0;
+    const keystoneSalvage = [];
 
     const magpieItem = equippedTrinket(crew, 'tansy');
 
@@ -4776,17 +4774,47 @@ function finalizeEncounterRewards(state, slainIds) {
         magpieItem?.trinket?.id === 'magpie_fang' &&
         crew.tansy.hp > 0
     ) {
-        keystoneSalvage = Math.max(
-            1,
-            Math.ceil(
-                trinketBudget(
-                    magpieItem,
-                    derived(crew).luk,
-                    crew.level
-                ) / 4
-            )
+        const equipLv = zoneEquipmentLevel(state, encounter.zone);
+        const profile = magpieSalvageProfile(
+            magpieItem,
+            derived(crew).luk,
+            equipLv
         );
-        silver += keystoneSalvage;
+        const weight =
+            encounter.type === 'boss' ||
+            encounter.foes.some(foe => foe.role === 'boss')
+                ? 3
+                : encounter.type === 'elite' ||
+                  encounter.foes.some(foe => foe.role === 'elite')
+                    ? 2
+                    : 1;
+
+        crew.magpieGauge =
+            int(Number(crew.magpieGauge || 0), 'crew.magpieGauge') +
+            profile.packRateTenths * weight;
+
+        while (crew.magpieGauge >= 1000) {
+            crew.magpieGauge -= 1000;
+            const rareRoll = roll(state, 100);
+            const rarity = rareRoll <= profile.rareChance
+                ? 'rare'
+                : 'uncommon';
+            const matrix = addAetherMatrix(
+                state.inventory,
+                createAetherMatrix(state, rarity, encounter.zone)
+            );
+            const rarityInfo = LOOT_RARITY_INFO[matrix.rarity];
+
+            keystoneSalvage.push(clone(matrix));
+            loot.push({
+                kind: 'matrix',
+                name: matrixDisplayName(matrix, true),
+                rarity: rarityInfo.label,
+                rarityColor: rarityInfo.color,
+                matrix: clone(matrix),
+                source: 'magpie_fang'
+            });
+        }
     }
 
     const packDrop = resolveClearedPackDrop(state);
@@ -7279,7 +7307,7 @@ function resolveTurn({ state, actions, rolls }) {
             xp: encounterRewards.xp,
             xpBonus: clone(encounterRewards.xpBonus || null),
             silver: encounterRewards.silver,
-            keystoneSalvage: encounterRewards.keystoneSalvage || 0,
+            keystoneSalvage: clone(encounterRewards.keystoneSalvage || []),
             applied: encounterRewards.resolved,
             resolved: encounterRewards.resolved,
             loot: encounterRewards.loot,
@@ -7357,7 +7385,7 @@ function resolveTurn({ state, actions, rolls }) {
             xp: encounterRewards.xp,
             xpBonus: clone(encounterRewards.xpBonus || null),
             silver: encounterRewards.silver,
-            keystoneSalvage: encounterRewards.keystoneSalvage || 0,
+            keystoneSalvage: clone(encounterRewards.keystoneSalvage || []),
             loot: clone(encounterRewards.loot),
             treasure: clone(encounterRewards.treasure || null),
             packDrop: encounterRewards.packDrop ? clone(encounterRewards.packDrop) : null,

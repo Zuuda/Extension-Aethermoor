@@ -20,6 +20,7 @@ import {
     shadowSummaryText,
     assert,
     formatAchievementBonus,
+    consumableDefinition,
     herbalistStock,
     matrixDisplayName,
     cosmeticStockName,
@@ -3703,6 +3704,50 @@ export function blacksmithTransactionNarrationPacket(receipt) {
         `Purse: ${receipt.purseBefore}s → ${receipt.purseAfter}s.`,
         'Combat attributes and current health have already been updated.'
     );
+
+    return lines.join('\n');
+}
+
+/*
+ * GM handoff for a completed Herbalist transaction. All purchases,
+ * sales, and silver changes are already applied to saved state; the
+ * narrator portrays the handover using the exact bottle names without
+ * inventing tonics or charging through EXPENSE.
+ */
+export function herbalistTransactionNarrationPacket(receipt) {
+    if (!receipt || !Array.isArray(receipt.choices) || receipt.choices.length === 0) {
+        return null;
+    }
+
+    const formatEffect = id => {
+        const def = consumableDefinition(id);
+        if (!def) return null;
+        return def.type === 'potion'
+            ? `heals ${def.heal} HP`
+            : 'clears debuffs';
+    };
+
+    const lines = [
+        `HERBALIST TRANSACTION COMPLETED — ${receipt.settlementName || 'the settlement'}.`,
+        'All purchases, sales, and silver changes below are ALREADY applied to saved state. Portray the handover naturally using the exact names below; do not invent extra potions or tonics, do not quote or collect prices, and do not report this transaction through EXPENSE.'
+    ];
+
+    for (const choice of receipt.choices) {
+        const total = Number(choice.unitPrice || 0) * Number(choice.quantity || 0);
+        const effect = formatEffect(choice.id);
+        if (choice.side === 'buy') {
+            lines.push(
+                `- Bought: ${choice.name} ×${choice.quantity}` +
+                ` (${effect ? `${effect}; ` : ''}−${total}s).`
+            );
+        } else {
+            lines.push(
+                `- Sold: ${choice.name} ×${choice.quantity} (+${total}s).`
+            );
+        }
+    }
+
+    lines.push(`Purse: ${receipt.purseBefore}s → ${receipt.purseAfter}s.`);
 
     return lines.join('\n');
 }

@@ -1078,7 +1078,7 @@ export const KEYSTONE_TRINKETS = {
         {
             id: 'magpie_fang',
             name: 'Magpie’s Fang',
-            summary: 'Victory: Shadow-Weasels salvage bonus silver (FIN-scaled; Tansy standing at victory)'
+            summary: 'Victory: Shadow-Weasels accumulate hidden Aether Matrix salvage (FIN-scaled; Tansy standing at victory)'
         },
         {
             id: 'umbral_ward',
@@ -1260,7 +1260,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('trinket_stop_hitting', 'Stop Hitting Yourself', 'Defeat an Elite or Boss with Q’tik’s Thorns Ward.', 'Why swing when the enemy is happy to finish themselves off?', { def: 1 }),
     achDef('trinket_no_dent', 'Not Even a Dent', 'Negate an incoming hit on Tansy to 0 damage with Umbral Ward.', 'One shadow-weasel took the hit for mom and dissolved in a puff of smoke without a scratch on Tansy.', { tansyHp: 5, luk: 1 }),
     achDef('trinket_flash_freeze', 'Flash Freeze', 'Use both Ice Patch charges from Permafrost Seal against a Zone Boss and win.', 'Just when they found their footing, the floor froze right back under them.', { qtikHp: 5 }),
-    achDef('trinket_collateral', 'Magpie’s Hoard', 'Salvage 25 cumulative silver through Magpie’s Fang.', 'The Shadow-Weasels have started sorting battlefield salvage by shine. Somewhere, an actual magpie is filing a copyright complaint.', { atk: 1 })
+    achDef('trinket_collateral', 'Magpie’s Hoard', 'Salvage 3 Aether Matrices through Magpie’s Fang.', 'The Shadow-Weasels have started sorting battlefield salvage by shine. Somewhere, an actual magpie is filing a copyright complaint.', { atk: 1 })
 ];
 
 export const QUEST_ARCHETYPES = [

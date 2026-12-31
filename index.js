@@ -6282,10 +6282,10 @@ function resolveTurn({ state, actions, rolls }) {
                 ? 'ice_patch'
                 : !brute
                     ? 'stun'
-                    : enemyMiss
-                        ? 'miss'
-                        : actions.tansy === 'visor'
-                            ? 'visor'
+                    : actions.tansy === 'visor'
+                        ? 'visor'
+                        : enemyMiss
+                            ? 'miss'
                             : 'intercept';
 
             recordTactic(ex + 1, 'guard', {
@@ -6313,14 +6313,13 @@ function resolveTurn({ state, actions, rolls }) {
             ? Math.min(targetDefense, Math.floor((c.weasels.active + raised.slots) / 2))
             : 0;
 
-        // Visor earns its achievement by bypassing a real Guard,
-        // not by providing additional attack damage.
+        // Visor earns its achievement by bypassing an active Guard
+        // (not disabled by Stun or Ice Patch), regardless of enemy d6 roll.
         const visorBypassedGuard = Boolean(
             actions.tansy === 'visor' &&
             brute &&
-            !enemyMiss &&
             !patchActive &&
-            ['archer', 'mender', 'hexer', 'buffer'].includes(target.role)
+            SPECIALIST_ROLES.includes(target.role)
         );
 
         let damage = 0;
@@ -6513,7 +6512,7 @@ function resolveTurn({ state, actions, rolls }) {
 
         if (
             visorBypassedGuard &&
-            brute.hp > 0 &&
+            live(s).some(foe => foe.role === 'brute' && foe.id !== stunTargetId) &&
             hits.some(hit =>
                 hit.id === target.id &&
                 hit.hp === 0 &&

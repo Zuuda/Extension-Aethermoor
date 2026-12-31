@@ -594,6 +594,8 @@ export function createAethermoorUi(api) {
 .aethermoor-trade-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .aethermoor-trade-column { min-width:0; padding:10px; background:#181d23; border:1px solid #2b3542; box-shadow:inset 0 1px 8px rgba(0,0,0,0.25); }
 .aethermoor-trade-column > h3 { margin:0 0 8px; color:#ffffff; font-size:12px; }
+.aethermoor-smith-drawer > summary { cursor:pointer; color:#ffffff; font-size:12px; font-weight:700; list-style-position:outside; margin-left:14px; }
+.aethermoor-smith-drawer[open] > summary { margin-bottom:8px; }
 .aethermoor-trade-option { display:block; width:100%; margin-top:6px; padding:8px; color:#d0d7de; background:#12161c; border:1px solid #2b3542; text-align:left; white-space:pre-wrap; cursor:pointer; font:inherit; }
 .aethermoor-trade-option:hover, .aethermoor-trade-option:focus-visible { border-color:#4da6ff; }
 .aethermoor-trade-option[aria-pressed="true"] { border-color:#4ade80; box-shadow:0 0 0 1px #4ade80,0 0 12px rgba(74,222,128,0.16); }
@@ -2900,7 +2902,8 @@ export function createAethermoorUi(api) {
     }
 
     function blacksmithPricingSummary(pricing) {
-        const parts = [`Labor ${pricing.priceBeforeDiscount}s`];
+        const base = pricing.baseLabor ?? pricing.priceBeforeDiscount;
+        const parts = [`Labor ${base}s`];
 
         if (pricing.finishSurcharge > 0) {
             parts.push(`finish +${pricing.finishSurcharge}s`);
@@ -3745,8 +3748,17 @@ export function createAethermoorUi(api) {
             refreshRefitPreview();
         }
 
-        const refitSection = el('section', { className: 'aethermoor-trade-column' },
-            el('h3', { text: 'REFIT OWNED EQUIPMENT' }),
+        const refittableCount = services.equipment.filter(
+            entry => entry.refittable === true
+        ).length;
+        const refitSummary = el('summary', {
+            text: `REFIT OWNED EQUIPMENT · ${refittableCount > 0 ? `${refittableCount} available` : 'None owned'}`
+        });
+        const refitSection = el('details', {
+            className: 'aethermoor-trade-column aethermoor-smith-drawer',
+            open: false
+        },
+            refitSummary,
             el('div', { className: 'aethermoor-vendor-detail', text: 'Refitting replaces the item\'s matrix while preserving its name, identity and Keystone ability. The previous matrix is destroyed. The old gear\'s reclamation value is credited against the labor; excess credit is forfeited.' }),
             refitSelect,
             refitMaterialSelect,
@@ -3793,8 +3805,18 @@ export function createAethermoorUi(api) {
             }
         });
 
-        const sellSection = el('section', { className: 'aethermoor-trade-column' },
-            el('h3', { text: 'SELL GEAR & MATRICES' }),
+        const totalSellableItems =
+            services.equipment.length +
+            services.merchandise.length +
+            physicalMaterials.length;
+        const sellSummary = el('summary', {
+            text: `SELL GEAR & MATRICES · ${totalSellableItems} available`
+        });
+        const sellSection = el('details', {
+            className: 'aethermoor-trade-column aethermoor-smith-drawer',
+            open: false
+        },
+            sellSummary,
             el('label', {
                 style: {
                     display: 'flex',
@@ -4170,6 +4192,20 @@ export function createAethermoorUi(api) {
                 control.minus.disabled = quantity === 0;
                 control.plus.disabled = quantity >= control.max;
             }
+
+            const queuedRefits = basket.work.filter(
+                order => order.service === 'refit'
+            ).length;
+            refitSummary.textContent = queuedRefits > 0
+                ? `REFIT OWNED EQUIPMENT · ${queuedRefits} in order`
+                : `REFIT OWNED EQUIPMENT · ${refittableCount > 0 ? `${refittableCount} available` : 'None owned'}`;
+
+            const selectedMatrixUnits = [...matrixQuantities.values()]
+                .reduce((sum, qty) => sum + qty, 0);
+            const selectedSellCount = selectedSales.size + selectedMatrixUnits;
+            sellSummary.textContent = selectedSellCount > 0
+                ? `SELL GEAR & MATRICES · ${selectedSellCount} selected`
+                : `SELL GEAR & MATRICES · ${totalSellableItems} available`;
         }
 
         function refresh() {
@@ -6258,15 +6294,27 @@ function gearItemSummary(item) {
         const snapshot = await loadTabSnapshot(host, 'AETHER-NET', 'world');
         if (!snapshot) return;
         const state = snapshot.state;
+        const settlement = freeZoneSettlement(state);
+
+        host.replaceChildren();
+        markCampaignViewRendered(snapshot);
+
+        if (!settlement) {
+            host.appendChild(
+                makeAethermoorSection(
+                    'AETHER-NET UNAVAILABLE',
+                    'Reach a saved settlement and resolve travel or the nearby encounter before accessing the Aether-Net.',
+                    'world'
+                )
+            );
+            return;
+        }
+
         const inventory = state.inventory || {};
         const listings = inventory.activeTradeListings || [];
         const bag = inventory.bagReserves || [];
         const history = inventory.tradeHistory || [];
         const listingCapacity = tradeListingCapacity(state.crew);
-
-        host.replaceChildren();
-        markCampaignViewRendered(snapshot);
-
         const rarityClass = item => `aethermoor-rarity-${String(item?.rarity || 'common').toLowerCase()}`;
         const itemMetaText = item => [
             gearSlotLabel(item),
@@ -8345,8 +8393,12 @@ function gearItemSummary(item) {
             AETHERMOOR_METADATA_KEY
         ]?.state;
 
-        const shopsAvailable = Boolean(freeZoneSettlement(state));
-        if ((tab === 'shops' && !shopsAvailable) || tab === 'quests' || tab === 'instances') {
+        const settlementAvailable = Boolean(freeZoneSettlement(state));
+        if (
+            ((tab === 'shops' || tab === 'aethernet') && !settlementAvailable) ||
+            tab === 'quests' ||
+            tab === 'instances'
+        ) {
             tab = 'world';
             aethermoorActiveTab = 'world';
         }
@@ -8363,10 +8415,17 @@ function gearItemSummary(item) {
             );
 
             if (button.dataset.tab === 'shops') {
-                button.disabled = !shopsAvailable;
-                button.title = shopsAvailable
+                button.disabled = !settlementAvailable;
+                button.title = settlementAvailable
                     ? 'Open settlement shops'
                     : 'Shops are available at a free settlement';
+            }
+
+            if (button.dataset.tab === 'aethernet') {
+                button.disabled = !settlementAvailable;
+                button.title = settlementAvailable
+                    ? 'Open Aether-Net Trade-Stream'
+                    : 'Aether-Net is available at a free settlement';
             }
         }
 
@@ -8717,11 +8776,16 @@ function gearItemSummary(item) {
 
         strip.replaceChildren(...items, copy);
         strip.hidden = false;
+        const settlementAvailable = Boolean(freeZoneSettlement(state));
         const shopsTab = aethermoorPanelElement?.querySelector('.aethermoor-tab[data-tab="shops"]');
         if (shopsTab) {
-            const shopsAvailable = Boolean(freeZoneSettlement(state));
-            shopsTab.disabled = !shopsAvailable;
-            shopsTab.title = shopsAvailable ? 'Open settlement shops' : 'Shops are available at a free settlement';
+            shopsTab.disabled = !settlementAvailable;
+            shopsTab.title = settlementAvailable ? 'Open settlement shops' : 'Shops are available at a free settlement';
+        }
+        const aetherNetTab = aethermoorPanelElement?.querySelector('.aethermoor-tab[data-tab="aethernet"]');
+        if (aetherNetTab) {
+            aetherNetTab.disabled = !settlementAvailable;
+            aetherNetTab.title = settlementAvailable ? 'Open Aether-Net Trade-Stream' : 'Aether-Net is available at a free settlement';
         }
     }
 

@@ -17,13 +17,14 @@ import {
     zoneDisplayName,
     ZONE_DIFFICULTIES,
     zoneBaseLevel,
+    zoneEquipmentLevel,
     enemyTier,
     TANSY_SLOTS,
     QTIK_SLOTS,
     gearBonus,
-    lukTrinketMultiplier,
     equippedTrinket,
     trinketBudget,
+    magpieSalvageProfile,
     SHADOW_UNLOCK_LEVEL,
     QTIK_AWAKENING_LEVEL,
     qtikMaxStunCharges,
@@ -175,7 +176,7 @@ export function createAethermoorUi(api) {
                 items: clone(victoryReceipt.loot),
                 xp: Number(victoryReceipt.xp || 0),
                 silver: Number(victoryReceipt.silver || 0),
-                keystoneSalvage: Number(victoryReceipt.keystoneSalvage || 0)
+                keystoneSalvage: clone(victoryReceipt.keystoneSalvage || [])
             });
         }
 
@@ -1333,9 +1334,10 @@ export function createAethermoorUi(api) {
         loot = null,
         xp = 0,
         silver = 0,
-        keystoneSalvage = 0,
+        keystoneSalvage = [],
         fromQueue = false
     }) {
+
         addAethermoorPanelStyles();
         document.getElementById('aethermoor_loot_popup')?.remove();
 
@@ -1450,13 +1452,15 @@ export function createAethermoorUi(api) {
             rows.push(el('div', { style: { marginTop: '4px' } }, ...summaryNodes));
         }
 
-        if (Number(keystoneSalvage || 0) > 0) {
+        if (Array.isArray(keystoneSalvage) && keystoneSalvage.length > 0) {
+            const labels = keystoneSalvage
+                .map(matrix => matrixDisplayName(matrix, true))
+                .join(', ');
             rows.push(el('div', {
                 style: { marginTop: '2px', color: '#9caab8', fontSize: '10px' }
             },
-                el('span', { text: 'incl. ' }),
-                el('b', { style: { color: '#ffd166' }, text: `+${keystoneSalvage}s` }),
-                el('span', { text: " Magpie's Fang salvage" })
+                el('span', { text: "★ Magpie's Fang salvaged: " }),
+                el('b', { style: { color: '#ffd166' }, text: labels })
             ));
         }
 
@@ -3282,7 +3286,7 @@ export function createAethermoorUi(api) {
                     className: 'aethermoor-vendor-detail',
                     text: `vs current: ${formatAllocationChange(line.allocationChange)}`
                 }),
-                makeBlacksmithKeystoneDetails(state.crew, line),
+                makeBlacksmithKeystoneDetails(state.crew, line, services.equipmentLevel),
                 el('div', {
                     className: 'aethermoor-vendor-detail',
                     style: { color: '#ffd166', marginTop: '2px' },
@@ -3323,9 +3327,9 @@ export function createAethermoorUi(api) {
                     commission.slot,
                     candidate
                 );
-                const shortText = keystoneShortEffect(candidate, projected, state.crew.level);
+                const shortText = keystoneShortEffect(candidate, projected, state.crew.level, services.equipmentLevel);
                 option.textContent = `${def.name} (${shortText}${material ? '' : ` at S${stat}`})`;
-                option.title = keystoneEffectText(candidate, projected, state.crew.level);
+                option.title = keystoneEffectText(candidate, projected, state.crew.level, services.equipmentLevel);
             }
         }
 
@@ -3386,7 +3390,7 @@ export function createAethermoorUi(api) {
                                 rawStat: sampleStat,
                                 allocation: sampleFinish.allocation,
                                 delivery: commission.delivery
-                            })
+                            }, services.equipmentLevel)
                         );
                     }
                     return nodes;
@@ -3858,7 +3862,8 @@ export function createAethermoorUi(api) {
                 const effStats = entry.location === 'worn'
                     ? derived(state.crew)
                     : projectKeystoneStats(state.crew, entry.owner, entry.slot, entry.item);
-                tooltip = `★ ${entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level)}`;
+                tooltip = `★ ${                tooltip = `★ ${entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level, services.equipmentLevel)}`;
+entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level)}`;
             }
 
             const button = el('button', {
@@ -4063,7 +4068,7 @@ export function createAethermoorUi(api) {
                         })
                         : null,
                     line
-                        ? makeBlacksmithKeystoneDetails(state.crew, line)
+                        ? makeBlacksmithKeystoneDetails(state.crew, line, services.equipmentLevel)
                         : null,
                     line
                         ? el('div', {
@@ -4975,23 +4980,17 @@ function gearItemSummary(item) {
     ].filter(Boolean).join(' · ');
 }
 
-    /*
-     * Magpie's Fang salvage preview. Mirrors the authoritative payout
-     * formula in finalizeEncounterRewards(): ceil(trinket power / 4),
-     * minimum 1, once per victorious encounter while Tansy stands.
-     */
-    function magpieSalvageFromPower(power) {
-        return Math.max(1, Math.ceil(Number(power || 0) / 4));
-    }
-
-    function keystoneShortEffect(item, stats, level) {
+    function keystoneShortEffect(item, stats, level, equipmentLevel = 1) {
         if (!item?.trinket?.id) return '';
-        const power = trinketBudget(item, stats.luk, level);
         switch (item.trinket.id) {
-            case 'magpie_fang':
-                return `+${magpieSalvageFromPower(power)}s/victory · salvage only`;
-            case 'umbral_ward':
+            case 'magpie_fang': {
+                const profile = magpieSalvageProfile(item, stats.luk, equipmentLevel);
+                return `${profile.packRate.toFixed(1)}%/pack · ${profile.rareChance}% Rare`;
+            }
+            case 'umbral_ward': {
+                const power = trinketBudget(item, stats.luk);
                 return `absorbs ${power} Veil/turn · 1 weasel`;
+            }
             case 'thorns_ward': {
                 const reflected = Math.max(2, Math.round(
                     gearItemStat(item) * 1.5 + stats.def * 0.5
@@ -5005,14 +5004,17 @@ function gearItemSummary(item) {
         }
     }
 
-    function keystoneEffectText(item, stats, level) {
+    function keystoneEffectText(item, stats, level, equipmentLevel = 1) {
         if (!item?.trinket?.id) return 'No Keystone ability';
-        const power = trinketBudget(item, stats.luk, level);
         switch (item.trinket.id) {
-            case 'magpie_fang':
-                return `Victory salvage: +${magpieSalvageFromPower(power)}s per cleared fight (FIN-scaled; Tansy must be standing at victory; no in-combat ability).`;
-            case 'umbral_ward':
-                return `1/turn: sacrifices 1 loose Shadow-Weasel to absorb up to ${power} incoming Veil damage (FIN-scaled).`;
+            case 'magpie_fang': {
+                const profile = magpieSalvageProfile(item, stats.luk, equipmentLevel);
+                return `Hidden Matrix salvage: +${profile.packRate.toFixed(1)}% per Pack (2× Elite, 3× Boss) · ${profile.rareChance}% Rare / ${100 - profile.rareChance}% Uncommon on payout (FIN & stat scaled vs. regional Lv ${equipmentLevel}; Tansy standing at victory).`;
+            }
+            case 'umbral_ward': {
+                const power = trinketBudget(item, stats.luk);
+                return `1/turn: sacrifices 1 loose Shadow-Weasel to absorb up to ${power} incoming Veil damage (round(1.5× stat + 0.3× FIN)).`;
+            }
             case 'thorns_ward': {
                 const reflected = Math.max(2, Math.round(
                     gearItemStat(item) * 1.5 + stats.def * 0.5
@@ -5037,7 +5039,7 @@ function gearItemSummary(item) {
         return derived(candidateCrew);
     }
 
-    function makeBlacksmithKeystoneDetails(crew, line) {
+    function makeBlacksmithKeystoneDetails(crew, line, equipmentLevel = 1) {
         if (!line?.isKeystone || !line?.trinket?.id) return null;
 
         const candidate = {
@@ -5066,12 +5068,12 @@ function gearItemSummary(item) {
             rows.push(
                 detailLine(
                     inBag ? 'Before (if equipped):' : 'Current:',
-                    `${line.original.trinket.name} — ${keystoneEffectText(line.original, beforeStats, crew.level)}`,
+                    `${line.original.trinket.name} — ${keystoneEffectText(line.original, beforeStats, crew.level, equipmentLevel)}`,
                     '#9caab8'
                 ),
                 detailLine(
                     inBag ? 'After refit (if equipped):' : 'After refit:',
-                    `${line.trinket.name} — ${keystoneEffectText(candidate, projected, crew.level)}`,
+                    `${line.trinket.name} — ${keystoneEffectText(candidate, projected, crew.level, equipmentLevel)}`,
                     '#4ade80'
                 )
             );
@@ -5084,12 +5086,12 @@ function gearItemSummary(item) {
                 rows.push(
                     detailLine(
                         sameAbility ? 'Current:' : 'Lose:',
-                        `${worn.trinket.name} — ${keystoneEffectText(worn, currentStats, crew.level)}`,
+                        `${worn.trinket.name} — ${keystoneEffectText(worn, currentStats, crew.level, equipmentLevel)}`,
                         sameAbility ? '#9caab8' : '#f87171'
                     ),
                     detailLine(
                         sameAbility ? 'New:' : 'Gain:',
-                        `${line.trinket.name} — ${keystoneEffectText(candidate, projected, crew.level)}`,
+                        `${line.trinket.name} — ${keystoneEffectText(candidate, projected, crew.level, equipmentLevel)}`,
                         '#4ade80'
                     )
                 );
@@ -5097,23 +5099,29 @@ function gearItemSummary(item) {
                 if (worn && toBag) {
                     rows.push(detailLine(
                         'Worn now:',
-                        `${worn.trinket.name} — ${keystoneEffectText(worn, currentStats, crew.level)}`,
+                        `${worn.trinket.name} — ${keystoneEffectText(worn, currentStats, crew.level, equipmentLevel)}`,
                         '#9caab8'
                     ));
                 }
                 rows.push(detailLine(
                     toBag ? `★ ${line.trinket.name} (if equipped):` : `★ ${line.trinket.name}:`,
-                    keystoneEffectText(candidate, projected, crew.level),
+                    keystoneEffectText(candidate, projected, crew.level, equipmentLevel),
                     '#ffd166'
                 ));
             }
         }
 
         let scalingNote = null;
-        if (line.trinket.id === 'magpie_fang' || line.trinket.id === 'umbral_ward') {
+        if (line.trinket.id === 'magpie_fang') {
+            const profile = magpieSalvageProfile(candidate, projected.luk, equipmentLevel);
             scalingNote =
                 `Projected FIN${line.delivery === 'bag' ? ' if equipped' : ''}: ` +
-                `${projected.luk} (×${lukTrinketMultiplier(projected.luk, crew.level).toFixed(2)} scaling)`;
+                `${projected.luk} vs. regional baseline ${profile.baselineFin} FIN ` +
+                '(investing past baseline accelerates salvage & Rare odds)';
+        } else if (line.trinket.id === 'umbral_ward') {
+            scalingNote =
+                `Projected FIN${line.delivery === 'bag' ? ' if equipped' : ''}: ` +
+                `${projected.luk} (linear scaling: +0.30 Veil absorb per FIN)`;
         } else if (line.trinket.id === 'thorns_ward') {
             scalingNote =
                 `Projected DEF${line.delivery === 'bag' ? ' if equipped' : ''}: ` +
@@ -5133,7 +5141,7 @@ function gearItemSummary(item) {
         return el('div', { className: 'aethermoor-smith-keystone' }, ...rows);
     }
 
-    function makeKeystoneComparison(crew, item, stats) {
+    function makeKeystoneComparison(crew, item, stats, equipmentLevel = 1) {
         const worn = equippedTrinket(crew, item.owner);
         const projected = projectKeystoneStats(crew, item.owner, item.slot, item);
         const sameAbility = worn?.trinket?.id === item.trinket.id;
@@ -5144,7 +5152,7 @@ function gearItemSummary(item) {
                 font: '11px/1.45 Segoe UI, sans-serif',
                 overflowWrap: 'anywhere'
             },
-            text: `${prefix} ${gear.trinket.name}: ${keystoneEffectText(gear, values, crew.level)}`
+            text: `${prefix} ${gear.trinket.name}: ${keystoneEffectText(gear, values, crew.level, equipmentLevel)}`
         });
 
         return el('div', {
@@ -5176,9 +5184,9 @@ function gearItemSummary(item) {
         const gear = crew.gear || {};
         const bag = state.inventory?.bagReserves || [];
         const level = crew.level;
+        const equipmentLevel = zoneEquipmentLevel(state);
         const maxSlots = 3 + Math.floor(level / 2);
         const rarityClass = item => `aethermoor-rarity-${String(item?.rarity || 'common').toLowerCase()}`;
-
         let gearAtk = 0, gearLuk = 0, gearTansyHp = 0, gearDef = 0, gearQtikHp = 0;
         for (const slot of TANSY_SLOTS) {
             const b = gearBonus('tansy', slot, gear.tansy?.[slot]);
@@ -5209,10 +5217,34 @@ function gearItemSummary(item) {
                 label: 'Frontline DEF', value: String(stats.def), sub: `Bodyguard: +${bodyguardDef} DEF`, accent: '#38bdf8',
                 tooltip: `FRONTLINE DEFENSE (${stats.def})\n• Base (Lv ${level}): +${level}\n• Q'tik Bulwark Gear: +${gearDef}\n• Achievements: +${ach.def}\n\nEFFECTS:\n• Reduces enemy frontline Base Bleed: max(1, round((Lead Enemy ATK − Effective DEF) / 10))\n• Bodyguard Stance: Adds +${bodyguardDef} DEF (max(2, floor(DEF / 3))) and reduces Base Bleed by 1.`
             },
-            {
-                label: 'Crew FIN', value: String(stats.luk), sub: `Trinket: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} · Flee: +${fleeBonus}`, accent: '#ffd166',
-                tooltip: `CREW FINESSE (${stats.luk})\n• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n• Tansy Gear: +${gearLuk}\n• Achievements: +${ach.luk}\n\nEFFECTS:\n• Keystone Trinket Scaling: ×${lukTrinketMultiplier(stats.luk, level).toFixed(2)} (1 + FIN / (FIN + 10 + 2 × Lv ${level})).\n• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(FIN / 5), max +3; need 6+ to flee).`
-            },
+            (() => {
+                const wornTansy = equippedTrinket(crew, 'tansy');
+                const finSub = wornTansy?.trinket?.id === 'magpie_fang'
+                    ? (() => {
+                        const p = magpieSalvageProfile(wornTansy, stats.luk, equipmentLevel);
+                        return `Magpie: ${p.packRate.toFixed(1)}%/pack (${p.rareChance}% R) · Flee: +${fleeBonus}`;
+                    })()
+                    : wornTansy?.trinket?.id === 'umbral_ward'
+                        ? `Umbral: ${trinketBudget(wornTansy, stats.luk)} Veil · Flee: +${fleeBonus}`
+                        : `Umbral: +${Math.round(stats.luk * 0.30)} Veil · Flee: +${fleeBonus}`;
+
+                return {
+                    label: 'Crew FIN',
+                    value: String(stats.luk),
+                    sub: finSub,
+                    accent: '#ffd166',
+                    tooltip:
+                        `CREW FINESSE (${stats.luk})\n` +
+                        `• Base (floor(Lv ${level} / 2)): +${Math.floor(level / 2)}\n` +
+                        `• Tansy Gear: +${gearLuk}\n` +
+                        `• Achievements: +${ach.luk}\n\n` +
+                        'EFFECTS:\n' +
+                        `• Umbral Ward: +0.30 Veil absorb per FIN (+${Math.round(stats.luk * 0.30)} from FIN).\n` +
+                        `• Magpie’s Fang: scales hidden Matrix salvage speed & Rare odds vs. regional Lv ${equipmentLevel} baseline (faster scaling above baseline).\n` +
+                        `• Flee Roll Bonus: +${fleeBonus} to 1d6 escape rolls (floor(FIN / 5), max +3; need 6+ to flee).`
+                };
+            })(),
+
             {
                 label: "Q'tik HP", value: `${crew.qtik.hp}/${stats.qtikMaxHp}`, sub: `Regen: +${stats.regen}/exch`, accent: '#38bdf8',
                 tooltip: `Q'TIK VITALITY (${crew.qtik.hp}/${stats.qtikMaxHp} HP)\n• Base (125 + 25 × Lv ${level}): ${125 + 25 * level} HP\n• Q'tik Vitality Gear: +${gearQtikHp} HP\n• Achievements: +${ach.qtikHp} HP\n\nEFFECTS:\n• Combat Regeneration: Restores +${stats.regen} HP at the end of every exchange (round(MaxHP / 100)).\n• Out-of-Combat Recovery: Automatically restores Q'tik to full HP on your next travel or room move.`
@@ -5283,17 +5315,7 @@ function gearItemSummary(item) {
 
             let trinketTip = '';
             if (raw.trinket?.name) {
-                let dynamicDetails = raw.trinket.summary;
-                if (raw.trinket.id === 'umbral_ward' || raw.trinket.id === 'magpie_fang' || raw.trinket.id === 'thorns_ward') {
-                    const budget = trinketBudget(raw, stats.luk, level);
-                    if (raw.trinket.id === 'umbral_ward') dynamicDetails = `1/turn: sacrifices 1 loose weasel to absorb up to ${budget} damage aimed at Tansy`;
-                    if (raw.trinket.id === 'magpie_fang') dynamicDetails = `Victory: weasels salvage +${magpieSalvageFromPower(budget)}s (Tansy standing at victory)`;
-                    if (raw.trinket.id === 'thorns_ward') {
-                        const thornsDmg = Math.max(2, Math.round(stat * 1.5 + stats.def * 0.5));
-                        dynamicDetails = `1/turn: reflects ${thornsDmg} damage on first frontline hit`;
-                    }
-                }
-                trinketTip = `\nKeystone: ★ ${raw.trinket.name} — ${dynamicDetails}`;
+                trinketTip = `\nKeystone: ★ ${raw.trinket.name} — ${keystoneEffectText({ ...raw, stat }, stats, level, equipmentLevel)}`;
             }
 
             return el('div', {
@@ -5387,7 +5409,7 @@ function gearItemSummary(item) {
                             `${item.rarity || 'Common'} · Stat ${stat}`,
                             `Bonuses: ${allocationText}`,
                             item.trinket?.name
-                                ? `Keystone: ${item.trinket.name} — ${keystoneEffectText({ ...item, stat }, stats, level)}`
+                                ? `Keystone: ${item.trinket.name} — ${keystoneEffectText({ ...item, stat }, stats, level, equipmentLevel)}`
                                 : null,
                             `Pawn value: ${item.sellValue ?? stat * 2}s`
                         ].filter(Boolean).join('\n')
@@ -5761,7 +5783,7 @@ function gearItemSummary(item) {
                         })
                         : null,
                     isKeystone && equippable
-                        ? makeKeystoneComparison(crew, item, stats)
+                        ? makeKeystoneComparison(crew, item, stats, equipmentLevel)
                         : null,
                     footer
                 );
@@ -5870,11 +5892,14 @@ function gearItemSummary(item) {
                 makeGearRoster('qtik', QTIK_SLOTS)
             )
         );
-        const finesseMultiplier = lukTrinketMultiplier(stats.luk, level);
         const fleeChance = ((1 + fleeBonus) / 6 * 100).toFixed(1);
         const tansyKeystone = equippedTrinket(crew, 'tansy');
         const qtikKeystone = equippedTrinket(crew, 'qtik');
-        const tansyPower = trinketBudget(tansyKeystone, stats.luk, level);
+        const tansyPower = trinketBudget(tansyKeystone, stats.luk);
+        const magpieProfile = tansyKeystone?.trinket?.id === 'magpie_fang'
+            ? magpieSalvageProfile(tansyKeystone, stats.luk, equipmentLevel)
+            : null;
+        const regionalBaselineFin = magpieSalvageProfile(null, stats.luk, equipmentLevel).baselineFin;
         const thornsPower = qtikKeystone
             ? Math.max(2, Math.round(
                 gearItemStat(qtikKeystone) * 1.5 + stats.def * 0.5
@@ -5930,10 +5955,11 @@ function gearItemSummary(item) {
                     ['Achievements', ach.luk]
                 ],
                 effects: [
-                    `Keystone effectiveness: +${((finesseMultiplier - 1) * 100).toFixed(1)}%.`,
+                    `Umbral Ward contribution: +0.30 Veil absorb per FIN (+${Math.round(stats.luk * 0.30)} from current FIN).`,
+                    `Magpie’s Fang reference: regional Lv ${equipmentLevel} baseline is ${regionalBaselineFin} FIN (investing above baseline accelerates salvage & Rare odds).`,
                     `Escape chance: ${fleeChance}%.`,
-                    ...(tansyKeystone?.trinket.id === 'magpie_fang'
-                        ? [`Magpie's Fang: +${magpieSalvageFromPower(tansyPower)}s salvage per victorious encounter while Tansy stands.`]
+                    ...(magpieProfile
+                        ? [`Magpie’s Fang: +${magpieProfile.packRate.toFixed(1)}% hidden Matrix salvage per Pack (2× Elite, 3× Boss), ${magpieProfile.rareChance}% Rare / ${100 - magpieProfile.rareChance}% Uncommon on payout while Tansy stands.`]
                         : []),
                     ...(tansyKeystone?.trinket.id === 'umbral_ward'
                         ? [`Umbral Ward: absorbs up to ${tansyPower} damage once per turn at the cost of one loose Shadow-Weasel.`]
@@ -6159,9 +6185,9 @@ function gearItemSummary(item) {
                 let description = keystone.trinket.summary;
 
                 if (keystone.trinket.id === 'magpie_fang') {
-                    description = `Victory salvage: after each victorious encounter, Tansy's Shadow-Weasels recover +${magpieSalvageFromPower(tansyPower)}s (FIN-scaled) while Tansy stands. No in-combat effect.`;
+                    description = keystoneEffectText(keystone, stats, level, equipmentLevel);
                 } else if (keystone.trinket.id === 'umbral_ward') {
-                    description = `Once per turn, sacrifices one loose Shadow-Weasel to absorb up to ${tansyPower} incoming Veil damage.`;
+                    description = keystoneEffectText(keystone, stats, level, equipmentLevel);
                 } else if (keystone.trinket.id === 'thorns_ward') {
                     description = `Once per turn, retaliates after Q’tik takes frontline damage. Reflects ${thornsPower} damage at normal defense. Bodyguard and defensive afflictions affect its strength.`;
                 } else if (keystone.trinket.id === 'permafrost_seal') {
@@ -6672,7 +6698,7 @@ function gearItemSummary(item) {
             trade_silver_1000: [stats.tradeSilver || 0, 1000],
             shadow_choir: [shadowDeckRoles, 4],
             trinket_reliquary: [(stats.equippedTrinketIds || []).length, 4],
-            trinket_collateral: [stats.magpieSilver || 0, 25],
+            trinket_collateral: [stats.magpieMatrices || 0, 3],
 
             // Pass 4B chain extensions and crafting/geography milestones.
             kills_250: [stats.kills || 0, 250],
@@ -6925,9 +6951,14 @@ function gearItemSummary(item) {
 
         const lines = [
             `+${receipt.xp} XP · +${receipt.silver}s`,
-            ...(Number(receipt.keystoneSalvage || 0) > 0
-                ? [`Magpie's Fang salvage: +${receipt.keystoneSalvage}s (included in the silver above).`]
+            ...(Array.isArray(receipt.keystoneSalvage) && receipt.keystoneSalvage.length > 0
+                ? [
+                    `Magpie's Fang salvage: ${receipt.keystoneSalvage
+                        .map(matrix => matrixDisplayName(matrix, true))
+                        .join(', ')} (included in loot below).`
+                ]
                 : []),
+
             ...(receipt.loot || []).map(entry =>
                 `Loot: ${lootLabel(entry)}`
             ),
@@ -9381,8 +9412,11 @@ function gearItemSummary(item) {
 
         let trinketNote = '';
         if (trinketId === 'magpie_fang') {
-            trinketNote = ` · Magpie's Fang: +${magpieSalvageFromPower(trinketPower)}s on victory`;
+            const equipLv = zoneEquipmentLevel(state, encounter?.zone ?? state.zone);
+            const profile = magpieSalvageProfile(tansyTrinket, stats.luk, equipLv);
+            trinketNote = ` · Magpie's Fang: +${profile.packRate.toFixed(1)}%/pack (${profile.rareChance}% Rare)`;
         } else if (trinketId === 'umbral_ward') {
+
             trinketNote = activeWeasels > 0
                 ? ` · Umbral Ward: absorbs ${trinketPower} (1 weasel)`
                 : ' · Umbral Ward: no loose weasels';

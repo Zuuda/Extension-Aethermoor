@@ -149,6 +149,7 @@ import {
     currentEncounterContextPacket,
     settlementShopBriefingPacket,
     blacksmithTransactionNarrationPacket,
+    herbalistTransactionNarrationPacket,
     civilianExpensePacket,
     npcIntroductionPacket,
     instanceIdentityPacket,
@@ -13599,6 +13600,12 @@ function resolveTradeAction(test) {
     assert(test.state && typeof test.state === 'object', 'trade action requires state');
     const state = clone(test.state);
 
+    const settlement = freeZoneSettlement(state);
+    assert(
+        settlement,
+        'Aether-Net is available only at a free settlement'
+    );
+
     state.crew ||= {};
     state.crew.purse = Number(state.crew.purse || 0);
     state.inventory ||= {};
@@ -15569,6 +15576,7 @@ function resolveHerbalistAction(test) {
 
     const quote = {
         settlementId: settlement.id,
+        settlementName: settlement.label,
         zone: state.zone,
         choices,
         cost,
@@ -20334,6 +20342,14 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                         caseResult.receipt
                       )
 
+                : batch &&
+                  oneCase?.kind === 'herbalist' &&
+                  oneCase.action === 'commit' &&
+                  caseResult.created
+                    ? herbalistTransactionNarrationPacket(
+                        caseResult.receipt
+                      )
+
                     : questDeliveryPacket
                         ? questDeliveryPacket
 
@@ -20464,6 +20480,9 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                                                     : batch && oneCase?.kind === 'vendor' &&
                                                       oneCase.action === 'commit'
                                                         ? 'BLACKSMITH TRANSACTION'
+                                                    : batch && oneCase?.kind === 'herbalist' &&
+                                                      oneCase.action === 'commit'
+                                                        ? 'HERBALIST TRANSACTION'
                                                         : questDeliveryPacket
                                                             ? 'QUEST COMPLETED (DELIVERY)'
                                                             : questActionPacket

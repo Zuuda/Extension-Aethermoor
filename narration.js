@@ -3131,9 +3131,15 @@ export function combatNarrationPacket(result, actions) {
             `, +${result.rewards.silver}s).`
         );
 
-        if (Number(result.rewards.keystoneSalvage || 0) > 0) {
+        if (
+            Array.isArray(result.rewards.keystoneSalvage) &&
+            result.rewards.keystoneSalvage.length > 0
+        ) {
+            const labels = result.rewards.keystoneSalvage
+                .map(matrix => matrixDisplayName(matrix, true))
+                .join(', ');
             lines.push(
-                `- **Magpie's Fang salvage:** +${result.rewards.keystoneSalvage}s of the victory silver was scavenged by Tansy's Shadow-Weasels (already included in the total).`
+                `- **Magpie's Fang salvage:** Tansy's Shadow-Weasels pried loose ${labels} from the aftermath (already included in the loot card below).`
             );
         }
 
@@ -3290,7 +3296,9 @@ export function combatRecapParts(receipt, state = null) {
     }
 
     const receiptXpBonus = Number(receipt.xpBonus?.bonusXp || 0);
-    const receiptSalvage = Number(receipt.keystoneSalvage || 0);
+    const receiptSalvage = Array.isArray(receipt.keystoneSalvage)
+        ? receipt.keystoneSalvage
+        : [];
     const aftermathLines = [
         'Present the victory and System cards below right here before moving on. All rewards are already applied to saved state; do not invent extra loot or a separate search.',
         `- **Result:** Victory (+${receipt.xp} XP` +
@@ -3298,9 +3306,12 @@ export function combatRecapParts(receipt, state = null) {
         `, +${receipt.silver}s).`
     ];
 
-    if (receiptSalvage > 0) {
+    if (receiptSalvage.length > 0) {
+        const labels = receiptSalvage
+            .map(matrix => matrixDisplayName(matrix, true))
+            .join(', ');
         aftermathLines.push(
-            `- **Magpie's Fang salvage:** +${receiptSalvage}s of the victory silver was scavenged by Tansy's Shadow-Weasels (already included in the total above). Portray the weasels pocketing shiny battlefield scraps in a brief beat if it fits the scene.`
+            `- **Magpie's Fang salvage:** Tansy's Shadow-Weasels pried loose ${labels} from the fallen (already included in the loot card below). Portray the weasels presenting their shiny battlefield find in a brief beat if it fits the scene.`
         );
     }
 

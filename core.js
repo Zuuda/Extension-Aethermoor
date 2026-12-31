@@ -849,35 +849,27 @@ export function gearBonus(owner, slot, item) {
 }
 
 /*
- * KEYSTONE TRINKET & LUK SCALING MATH
+ * KEYSTONE TRINKET & FINESSE (LUK) SCALING MATH
  *
  * Random crits were removed to eliminate feast-or-famine RNG. Their budget
  * lives in 4 build-defining Keystone Trinkets (2 for Tansy `neck`, 2 for
- * Q'tik `amulet`), keeping their full modular slot stats (HP/LUK or HP/DEF):
- *   - Tansy: Magpie's Fang (deterministic post-victory silver salvage) vs.
- *     Umbral Ward (sacrifices 1 loose weasel to absorb damage aimed at
+ * Q'tik `amulet`), keeping their full modular slot stats (HP/FIN or HP/DEF):
+ *   - Tansy: Magpie's Fang (hidden post-victory Aether Matrix salvage gauge)
+ *     vs. Umbral Ward (sacrifices 1 loose weasel to absorb damage aimed at
  *     Tansy — never heals).
  *   - Q'tik: Thorns Ward (DEF-scaled frontline reflect) vs. Permafrost Seal
  *     (+1 Ice Patch charge; Ice Patch suppresses enemy roll-6 spikes on Ex2–3).
  *
- * Tansy Trinket Power Formula (same across all Tansy buttons — no Vitals bias):
- *   baseBudget     = trinketStat * 2
- *   lukMultiplier  = 1 + LUK / (LUK + 10 + 2 * level)
- *   power          = round(baseBudget * lukMultiplier)
+ * Umbral Ward scales linearly with trinket stat and Finesse, matching
+ * Thorns Ward's linear DEF scaling with no level-up decay or plateau:
+ *   absorb = round(trinketStat * 1.5 + FIN * 0.30)
  *
- * Magpie's Fang pays ceil(power / 4) salvage silver once per victorious
- * encounter and requires Tansy standing when the last foe falls.
- *
- * Reference check (Zone 2, Lv 6, Uncommon stat 5, LUK 13):
- *   10 * (1 + 13 / 35) = 13.7 (~14 Veil absorb/turn, or ~4 salvage silver
- *   per victory through Magpie's Fang).
+ * Magpie's Fang compares its raw stat and Tansy's Finesse against the
+ * current region's saved equipmentLevel (never crew level, so leveling up
+ * mid-region never drags salvage backwards). Pushing Finesse past the
+ * region's balanced baseline uses a steeper slope to reward FIN
+ * specialization on both salvage speed and Rare Matrix odds.
  */
-
-export function lukTrinketMultiplier(luk, level) {
-    const safeLuk = Math.max(0, Number(luk || 0));
-    const safeLevel = Math.max(1, Number(level || 1));
-    return 1 + safeLuk / (safeLuk + 10 + 2 * safeLevel);
-}
 
 export function equippedTrinket(crew, owner) {
     const slot = owner === 'tansy' ? 'neck' : 'amulet';
@@ -886,12 +878,73 @@ export function equippedTrinket(crew, owner) {
     return item?.trinket?.id && stat > 0 ? item : null;
 }
 
-export function trinketBudget(item, luk, level) {
+export function trinketBudget(item, luk) {
     const stat = Number(item?.stat ?? item?.rawStat ?? 0);
     if (!item?.trinket?.id || stat <= 0) return 0;
-    const base = stat * 2;
-    const scaled = base * lukTrinketMultiplier(luk, level);
-    return Math.max(1, Math.round(scaled));
+    const safeLuk = Math.max(0, Number(luk || 0));
+    return Math.max(1, Math.round(stat * 1.5 + safeLuk * 0.30));
+}
+
+export function magpieSalvageProfile(item, luk, equipmentLevel = 1) {
+    const stat = Number(item?.stat ?? item?.rawStat ?? 0);
+    const safeEquipLv = Math.max(1, Math.floor(Number(equipmentLevel || 1)));
+    const unc = lootStatFromRarity('uncommon', safeEquipLv);
+    const rare = lootStatFromRarity('rare', safeEquipLv);
+    const epic = lootStatFromRarity('epic', safeEquipLv);
+    const baselineFin = Math.max(
+        1,
+        Math.round(6.5 * unc + Math.floor(Math.max(1, safeEquipLv - 1) / 2))
+    );
+
+    if (item?.trinket?.id !== 'magpie_fang' || stat <= 0) {
+        return {
+            grade: 0,
+            baselineFin,
+            finRatio: 0,
+            packRateTenths: 0,
+            packRate: 0,
+            eliteRate: 0,
+            bossRate: 0,
+            rareChance: 0
+        };
+    }
+
+    let grade;
+    if (stat <= unc) {
+        grade = stat / unc;
+    } else if (stat <= rare) {
+        grade = 1 + (stat - unc) / (rare - unc);
+    } else if (stat <= epic) {
+        grade = 2 + (stat - rare) / (epic - rare);
+    } else {
+        grade = 3 + (stat - epic) / Math.max(1, epic - rare);
+    }
+
+    const safeLuk = Math.max(0, Number(luk || 0));
+    const finRatio = safeLuk / baselineFin;
+
+    const gradeRate = 4 + 4 * grade;
+    const finRate = finRatio <= 1
+        ? 10 * finRatio
+        : 10 + 14 * (finRatio - 1);
+    const packRateTenths = Math.max(10, Math.round((gradeRate + finRate) * 10));
+
+    const gradeRare = 12 * grade;
+    const finRare = finRatio <= 1
+        ? 10 * finRatio
+        : 10 + 35 * (finRatio - 1);
+    const rareChance = Math.min(100, Math.max(1, Math.round(gradeRare + finRare)));
+
+    return {
+        grade,
+        baselineFin,
+        finRatio,
+        packRateTenths,
+        packRate: packRateTenths / 10,
+        eliteRate: (packRateTenths * 2) / 10,
+        bossRate: (packRateTenths * 3) / 10,
+        rareChance
+    };
 }
 
 export function qtikMaxIcePatchCharges(crew) {

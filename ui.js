@@ -3862,7 +3862,7 @@ export function createAethermoorUi(api) {
                 const effStats = entry.location === 'worn'
                     ? derived(state.crew)
                     : projectKeystoneStats(state.crew, entry.owner, entry.slot, entry.item);
-                tooltip = `★ ${                tooltip = `★ ${entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level, services.equipmentLevel)}`;
+                tooltip = `★ ${entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level, services.equipmentLevel)}`;
 entry.item.trinket.name}: ${keystoneEffectText(entry.item, effStats, state.crew.level)}`;
             }
 

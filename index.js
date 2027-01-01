@@ -143,6 +143,7 @@ import {
     onwardRoadsContextPacket,
     settlementWorkContextPacket,
     gmProposalContextPacket,
+    extendStayNarrationPacket,
     zoneSpineBlueprint,
     zoneSpineRequestPacket,
     regionalIdentityRequestPacket,
@@ -765,23 +766,77 @@ function ensureOnwardOptions(state, zoneNumber) {
     return true;
 }
 
+function currentPhysicalRegionDepth(state) {
+    const zone = Number(state?.zone || 1);
+    const record = state?.world?.zones?.[zone];
+    if (Number.isInteger(record?.regionDepth) && record.regionDepth >= 1) {
+        return record.regionDepth;
+    }
+    const visitedDistinct = Object.values(state?.world?.zones || {}).filter(
+        z => z?.visited === true && !z.continuedFromZone
+    ).length;
+    return visitedDistinct > 0 ? visitedDistinct : zone;
+}
+
+function retireUnfinishedZoneBusiness(state, fromZone, reason) {
+    let nextState = state;
+    const journal = ensureQuestJournal(nextState);
+    const unfinished = [...journal.accepted, ...journal.offered].filter(q =>
+        (q.msq?.zone ?? q.seed?.zone) === fromZone &&
+        ['offered', 'in_progress'].includes(q.status)
+    );
+
+    for (const quest of unfinished) {
+        if (quest.isMsq && quest.status === 'offered') {
+            quest.status = 'abandoned';
+            quest.abandonedAtGate = quest.currentGate?.step || 1;
+            saveQuestToJournal(nextState, quest);
+            if (nextState.activeQuest?.id === quest.id) nextState.activeQuest = null;
+        } else {
+            const action = quest.status === 'offered'
+                ? 'decline' : quest.isMsq ? 'fail' : 'cancel';
+            nextState = resolveQuestAction({
+                state: nextState,
+                questId: quest.id,
+                action,
+                reason
+            }).state;
+        }
+    }
+
+    const oldZone = savedZoneRecord(nextState, fromZone);
+    if (oldZone.msq?.status === 'active') {
+        oldZone.msq.status = 'abandoned';
+        oldZone.msq.activeQuestId = null;
+    }
+    for (const lead of Object.values(nextState.leads || {})) {
+        if (lead.status === 'known' &&
+            nextState.places?.[lead.targetId]?.zone === fromZone) {
+            lead.status = 'retired';
+        }
+    }
+
+    return nextState;
+}
+
 function resolveWorldAction(test) {
     assert(
         test.state && typeof test.state === 'object',
         'World action requires saved state'
     );
     assert(
-        ['select_onward', 'swerve_onward', 'set_difficulty'].includes(test.action),
+        ['select_onward', 'swerve_onward', 'set_difficulty', 'extend_stay'].includes(test.action),
         `Unsupported world action: ${test.action}`
     );
 
-    const state = clone(test.state);
+    let state = clone(test.state);
     ensureWorldRecords(state);
 
     assert(
         !state.currentJourney &&
+        !state.activeInstanceId &&
         !['active', 'spotted'].includes(state.encounter?.status),
-        'Finish travel and resolve any encounter before changing onward roads'
+        'Finish travel, leave any site, and resolve any encounter first'
     );
 
     const currentZone = state.world.zones[state.zone];
@@ -791,6 +846,185 @@ function resolveWorldAction(test) {
         nextZone?.visited !== true,
         'The onward region has already been visited'
     );
+
+    if (test.action === 'extend_stay') {
+        const currentSettlement = freeZoneSettlement(state);
+        assert(
+            currentSettlement,
+            'Return to the settlement before extending your stay'
+        );
+        assert(
+            !Array.isArray(state.pendingQuestCompletions) ||
+            state.pendingQuestCompletions.length === 0,
+            'Confirm pending quest completions before extending your stay'
+        );
+        assert(
+            currentZone?.spine?.established === true,
+            'Wait for this region’s story spine to be established before extending your stay'
+        );
+
+        const fromZone = state.zone;
+        const toZone = fromZone + 1;
+        assert(
+            ZONES[toZone],
+            'Cannot extend stay beyond the supported campaign zone limit'
+        );
+
+        state = retireUnfinishedZoneBusiness(
+            state,
+            fromZone,
+            'Began a new act in the same region.'
+        );
+
+        const fromZoneRecord = savedZoneRecord(state, fromZone);
+        const stayAct = (Number(fromZoneRecord.stayAct) || 1) + 1;
+        const originRegionZone = fromZoneRecord.originRegionZone || fromZone;
+        const regionDepth = currentPhysicalRegionDepth(state);
+        const nextSettlementId = `settlement-z${toZone}-primary`;
+        const nextLocationId = `outpost-z${toZone}`;
+
+        const priorActs = [
+            ...(Array.isArray(fromZoneRecord.priorActs)
+                ? clone(fromZoneRecord.priorActs)
+                : []),
+            {
+                act: Number(fromZoneRecord.stayAct) || 1,
+                zone: fromZone,
+                msqStatus: fromZoneRecord.msq?.status || 'none',
+                publicTension: fromZoneRecord.spine?.publicTension || null,
+                hiddenTruth: fromZoneRecord.spine?.hiddenTruth || null,
+                bossConcept: fromZoneRecord.spine?.bossConcept || null,
+                keyFactions: Array.isArray(fromZoneRecord.spine?.keyFactions)
+                    ? [...fromZoneRecord.spine.keyFactions]
+                    : [],
+                spineLogs: Array.isArray(fromZoneRecord.spineLogs)
+                    ? fromZoneRecord.spineLogs.map(entry => entry.text).filter(Boolean)
+                    : []
+            }
+        ];
+
+        const carriedOnwardOptions =
+            Array.isArray(fromZoneRecord.onwardOptions) &&
+            fromZoneRecord.onwardOptions.length === 3
+                ? fromZoneRecord.onwardOptions.map((opt, idx) => ({
+                    ...clone(opt),
+                    id: `onward-z${toZone}-${idx + 1}`
+                }))
+                : null;
+
+        state.world.zones[toZone] = {
+            id: `zone-${toZone}`,
+            number: toZone,
+            name: fromZoneRecord.name,
+            levelRange: [5 * toZone - 4, 5 * toZone],
+            primarySettlementId: nextSettlementId,
+            nameSource: fromZoneRecord.nameSource || 'established',
+            visited: false,
+            regionStart: fromZoneRecord.regionStart ?? fromZone,
+            regionDepth,
+            originRegionZone,
+            continuedFromZone: fromZone,
+            stayAct,
+            priorActs,
+            geography: clone(fromZoneRecord.geography),
+            flavor: {
+                ...clone(fromZoneRecord.flavor),
+                splinterVariant: false
+            },
+            ...(fromZoneRecord.regionalIdentity
+                ? { regionalIdentity: clone(fromZoneRecord.regionalIdentity) }
+                : {}),
+            ...(carriedOnwardOptions
+                ? { onwardOptions: carriedOnwardOptions, chosenOnwardId: null }
+                : {})
+        };
+
+        state.world.settlements[nextSettlementId] = {
+            id: nextSettlementId,
+            zone: toZone,
+            locationId: nextLocationId,
+            label: currentSettlement.label,
+            primary: true,
+            nameEstablished: currentSettlement.nameEstablished === true,
+            reputationKey: currentSettlement.reputationKey,
+            canonicalSettlementId:
+                currentSettlement.canonicalSettlementId || currentSettlement.id,
+            ...(currentSettlement.cast
+                ? { cast: clone(currentSettlement.cast) }
+                : {})
+        };
+
+        state.cosmeticStockNames ||= {};
+        const prevCosmetics = state.cosmeticStockNames[fromZone] || {};
+        const carriedCosmetics = {};
+        for (const [key, value] of Object.entries(prevCosmetics)) {
+            if (
+                typeof value === 'string' &&
+                !key.startsWith('world:') &&
+                !key.startsWith('onward:')
+            ) {
+                carriedCosmetics[key] = value;
+            }
+        }
+        state.cosmeticStockNames[toZone] = carriedCosmetics;
+
+        if (state.shopBriefedZones?.[fromZone]) {
+            state.shopBriefedZones[toZone] = true;
+        }
+        if (state.gmQuestProposals?.pending?.zone === fromZone) {
+            state.gmQuestProposals.pending = null;
+        }
+        if (state.gmQuestProposals?.suppressedZones?.[fromZone] === true) {
+            state.gmQuestProposals.suppressedZones[toZone] = true;
+        }
+
+        const nextZoneRecord = establishRegionalArrival(
+            state,
+            fromZone,
+            toZone,
+            { sameRegionContinuation: true }
+        );
+
+        state.places ||= {};
+        state.places[nextLocationId] = {
+            id: nextLocationId,
+            label: currentSettlement.label,
+            zone: toZone,
+            settlementId: nextSettlementId,
+            kind: 'settlement',
+            visited: true
+        };
+
+        state.zone = toZone;
+        state.currentJourney = null;
+        state.activeInstanceId = null;
+        state.currentLocationId = nextLocationId;
+        state.currentPosition = { nodeId: nextLocationId };
+        delete state.curioBriefedForVisit;
+        if (
+            state.encounter &&
+            ['cleared', 'fled', 'dead'].includes(state.encounter.status)
+        ) {
+            state.encounter = null;
+        }
+
+        ensureWorldRecords(state);
+
+        return {
+            ok: true,
+            created: true,
+            action: 'extend_stay',
+            fromZone,
+            toZone,
+            stayAct,
+            regionName: zoneDisplayName(state, toZone),
+            settlementName: currentSettlement.label,
+            difficulty: nextZoneRecord.difficulty,
+            baseLevel: nextZoneRecord.baseLevel,
+            equipmentLevel: nextZoneRecord.equipmentLevel,
+            state
+        };
+    }
 
     if (test.action === 'set_difficulty') {
         const diff = ZONE_DIFFICULTIES[test.difficulty];
@@ -878,17 +1112,19 @@ function resolveWorldAction(test) {
 /*
  * Establish the progression of a newly visited region exactly once.
  *
- * Both physical border crossings and historical saved journeys use
- * this transaction. Preparing an onward destination must never count
- * as arrival, consume flavor history or establish progression.
+ * Both physical border crossings, same-region continuations, and
+ * historical saved journeys use this transaction. Preparing an onward
+ * destination must never count as arrival, consume flavor history or
+ * establish progression.
  *
- * Future first-arrival privileges, such as starting reputation,
- * belong here rather than in settlement record creation.
+ * Starting reputation privileges apply only on physical first arrival
+ * at a new region, never on a same-region continuation.
  */
 function establishRegionalArrival(
     state,
     fromZone,
-    destinationZone
+    destinationZone,
+    { sameRegionContinuation = false } = {}
 ) {
     const world = state.world;
     const previous = world?.zones?.[fromZone];
@@ -925,12 +1161,19 @@ function establishRegionalArrival(
         difficulty
     );
 
+    const prevDepth = Number.isInteger(previous.regionDepth)
+        ? previous.regionDepth
+        : currentPhysicalRegionDepth({ zone: fromZone, world });
+
     Object.assign(destination, snapshot);
+    destination.regionDepth = sameRegionContinuation
+        ? prevDepth
+        : prevDepth + 1;
     destination.visited = true;
 
     const flavor = destination.flavor;
 
-    if (flavor?.id && flavor.id !== 'frontier') {
+    if (!sameRegionContinuation && flavor?.id && flavor.id !== 'frontier') {
         world.flavorHistory ||= {};
 
         const prior = world.flavorHistory[flavor.id];
@@ -952,16 +1195,9 @@ function establishRegionalArrival(
         };
     }
 
-    /*
-     * Starting reputation privileges belong to actual first regional
-     * arrival, never to settlement pre-generation, road selection or
-     * migration. The region's primary settlement receives the earned
-     * steps once, through the ordinary tier-threshold arithmetic.
-     * Fresh crews begin Thornhaven Unknown; a new crew cannot have
-     * earned this privilege, and Zone 1 does not arrive through this
-     * transaction.
-     */
-    const startingSteps = startingReputationSteps(state.crew);
+    const startingSteps = sameRegionContinuation
+        ? 0
+        : startingReputationSteps(state.crew);
 
     if (startingSteps > 0) {
         const settlement =
@@ -3826,7 +4062,7 @@ function evaluateAethermoorAchievements(
     stats.commissionSettlementIds ||= [];
     stats.maxZoneReached = Math.max(
         Number(stats.maxZoneReached || 1),
-        Number(afterState.zone || 1)
+        currentPhysicalRegionDepth(afterState)
     );
 
     // Persistent encounters restore the original roster on retry.
@@ -4104,9 +4340,14 @@ function evaluateAethermoorAchievements(
             Array.isArray(receipt.work) &&
             receipt.work.some(line => line.service === 'commission')
         ) {
+            const receiptSettlement =
+                afterState.world?.settlements?.[receipt.settlementId];
+            const canonicalTownId =
+                receiptSettlement?.canonicalSettlementId ||
+                receipt.settlementId;
             stats.commissionSettlementIds ||= [];
-            if (!stats.commissionSettlementIds.includes(receipt.settlementId)) {
-                stats.commissionSettlementIds.push(receipt.settlementId);
+            if (!stats.commissionSettlementIds.includes(canonicalTownId)) {
+                stats.commissionSettlementIds.push(canonicalTownId);
             }
         }
 
@@ -9961,41 +10202,14 @@ function resolveTravelStep(test) {
         assert(state.world.zones[toZone]?.visited !== true,
             'The next region has already been visited');
 
-        const journal = ensureQuestJournal(state);
-        const unfinished = [...journal.accepted, ...journal.offered].filter(q =>
-            (q.msq?.zone ?? q.seed?.zone) === fromZone &&
-            ['offered', 'in_progress'].includes(q.status)
-        );
-
         // Forward-only departure retires leftover regional business.
         // The confirmation window explicitly warns about this.
-        for (const quest of unfinished) {
-            if (quest.isMsq && quest.status === 'offered') {
-                quest.status = 'abandoned';
-                quest.abandonedAtGate = quest.currentGate?.step || 1;
-                saveQuestToJournal(state, quest);
-                if (state.activeQuest?.id === quest.id) state.activeQuest = null;
-            } else {
-                const action = quest.status === 'offered'
-                    ? 'decline' : quest.isMsq ? 'fail' : 'cancel';
-                state = resolveQuestAction({
-                    state, questId: quest.id, action,
-                    reason: 'Departed the region permanently.'
-                }).state;
-            }
-        }
-
+        state = retireUnfinishedZoneBusiness(
+            state,
+            fromZone,
+            'Departed the region permanently.'
+        );
         const oldZone = savedZoneRecord(state, fromZone);
-        if (oldZone.msq?.status === 'active') {
-            oldZone.msq.status = 'abandoned';
-            oldZone.msq.activeQuestId = null;
-        }
-        for (const lead of Object.values(state.leads || {})) {
-            if (lead.status === 'known' &&
-                state.places?.[lead.targetId]?.zone === fromZone) {
-                lead.status = 'retired';
-            }
-        }
 
         applyOnwardOptionToNextZone(
             state,
@@ -14107,7 +14321,7 @@ function refitBlacksmithEquipment(
 
     recordEquipmentRefit(
         item,
-        state.zone
+        state.world?.zones?.[state.zone]?.originRegionZone || state.zone
     );
 
     assert(
@@ -20437,6 +20651,12 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                         caseResult.receipt
                       )
 
+                : batch &&
+                  oneCase?.kind === 'world' &&
+                  oneCase.action === 'extend_stay' &&
+                  caseResult.created
+                    ? extendStayNarrationPacket(caseResult)
+
                     : questDeliveryPacket
                         ? questDeliveryPacket
 
@@ -20570,6 +20790,9 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                                                     : batch && oneCase?.kind === 'herbalist' &&
                                                       oneCase.action === 'commit'
                                                         ? 'HERBALIST TRANSACTION'
+                                                    : batch && oneCase?.kind === 'world' &&
+                                                      oneCase.action === 'extend_stay'
+                                                        ? `EXTEND STAY (ACT ${caseResult.stayAct || 2})`
                                                         : questDeliveryPacket
                                                             ? 'QUEST COMPLETED (DELIVERY)'
                                                             : questActionPacket

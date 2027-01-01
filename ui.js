@@ -43,6 +43,7 @@ import {
     consumableDefinition,
     herbalistStock,
     consumableDisplayName,
+    supplyEntries,
     cosmeticStockName,
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
@@ -4882,36 +4883,165 @@ function inventorySlotDiff(gear, item, compareSlot) {
         ));
 
         // 5. Supplies Drawer
-        const suppliesText = typeof inventory.supplies === 'string' ? inventory.supplies : '';
-        const suppliesInput = el('textarea', {
-            rows: 2,
+        const supplies = supplyEntries(inventory);
+        const supplyNodes = supplies.length === 0
+            ? [el('div', { className: 'aethermoor-ui-text', text: 'No carried supplies recorded.' })]
+            : supplies.map(entry => {
+                const row = el('div', { className: 'aethermoor-inventory-item' });
+
+                const renderView = () => {
+                    const editBtn = el('button', {
+                        type: 'button',
+                        text: 'Edit',
+                        onClick: renderEdit
+                    });
+                    const removeBtn = el('button', {
+                        type: 'button',
+                        text: 'Remove',
+                        onClick: async () => {
+                            removeBtn.disabled = true;
+                            try {
+                                await runAethermoorPanelCase(
+                                    host,
+                                    'inventory',
+                                    {
+                                        name: `manual_supply_remove_${entry.id}`,
+                                        kind: 'supplies',
+                                        action: 'remove',
+                                        id: entry.id,
+                                        manual: true
+                                    },
+                                    `Removed supply: ${entry.id}.`
+                                );
+                            } finally {
+                                removeBtn.disabled = false;
+                            }
+                        }
+                    });
+
+                    row.className = 'aethermoor-inventory-item';
+                    row.replaceChildren(
+                        el('div', { className: 'aethermoor-inventory-item-main' },
+                            el('div', { className: 'aethermoor-vendor-name', text: entry.text }),
+                            el('div', { className: 'aethermoor-vendor-detail', text: `id: ${entry.id}` })
+                        ),
+                        el('div', { className: 'aethermoor-inventory-item-actions' }, editBtn, removeBtn)
+                    );
+                };
+
+                const renderEdit = () => {
+                    const editInput = el('input', {
+                        type: 'text',
+                        className: 'text_pole',
+                        value: entry.text,
+                        maxLength: 200
+                    });
+                    const saveBtn = el('button', {
+                        type: 'button',
+                        text: 'Save',
+                        onClick: async () => {
+                            const nextText = editInput.value.trim();
+                            if (!nextText) {
+                                toastr.warning('Supply description cannot be empty.', 'Aethermoor');
+                                return;
+                            }
+                            saveBtn.disabled = true;
+                            try {
+                                await runAethermoorPanelCase(
+                                    host,
+                                    'inventory',
+                                    {
+                                        name: `manual_supply_edit_${entry.id}`,
+                                        kind: 'supplies',
+                                        action: 'set',
+                                        id: entry.id,
+                                        text: nextText,
+                                        manual: true
+                                    },
+                                    `Updated supply: ${entry.id}.`
+                                );
+                            } finally {
+                                saveBtn.disabled = false;
+                            }
+                        }
+                    });
+                    const cancelBtn = el('button', {
+                        type: 'button',
+                        text: 'Cancel',
+                        onClick: renderView
+                    });
+
+                    editInput.addEventListener('keydown', event => {
+                        if (event.key === 'Enter') {
+                            event.preventDefault();
+                            saveBtn.click();
+                        } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            renderView();
+                        }
+                    });
+
+                    row.className = 'aethermoor-inventory-item aethermoor-inventory-item-stacked';
+                    row.replaceChildren(
+                        editInput,
+                        el('div', { className: 'aethermoor-inventory-item-actions' }, saveBtn, cancelBtn)
+                    );
+                    editInput.focus();
+                };
+
+                renderView();
+                return row;
+            });
+
+        const addSupplyInput = el('input', {
+            type: 'text',
             className: 'text_pole',
-            value: suppliesText,
-            placeholder: 'e.g. 2 bedrolls, 50ft rope, 2 canteens, 9 lbs cured meat'
+            maxLength: 200,
+            placeholder: 'Add supply (e.g. 2 oiled-canvas bedrolls)'
         });
-        const saveSuppliesButton = makeAethermoorAction('Save Supplies', 'world', async () => {
-            saveSuppliesButton.disabled = true;
+        const addSupplyBtn = makeAethermoorAction('+ Add Supply', 'world', async () => {
+            const text = addSupplyInput.value.trim();
+            if (!text) {
+                toastr.warning('Enter a supply description first.', 'Aethermoor');
+                return;
+            }
+            addSupplyBtn.disabled = true;
             try {
                 await runAethermoorPanelCase(
                     host,
                     'inventory',
-                    { name: 'manual_supplies_update', kind: 'supplies', supplies: suppliesInput.value },
-                    'Supplies saved.'
+                    {
+                        name: 'manual_supply_add',
+                        kind: 'supplies',
+                        action: 'set',
+                        text,
+                        manual: true
+                    },
+                    'Supply added.'
                 );
             } finally {
-                saveSuppliesButton.disabled = false;
+                addSupplyBtn.disabled = false;
+            }
+        });
+        addSupplyInput.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                addSupplyBtn.click();
             }
         });
 
         host.appendChild(makeInventoryDrawer(
             'supplies',
-            'SUPPLIES',
-            { empty: suppliesText.trim().length === 0 },
-            el('div', { className: 'aethermoor-ui-text', text: 'Diegetic supplies shared with the GM in every handoff.' }),
-            suppliesInput,
-            saveSuppliesButton
+            `SUPPLIES (${supplies.length})`,
+            { empty: supplies.length === 0 },
+            el('div', {
+                className: 'aethermoor-ui-text',
+                text: 'Carried supplies shared with the GM in every handoff. Each item persists until updated or removed.'
+            }),
+            ...supplyNodes,
+            addSupplyInput,
+            addSupplyBtn
         ));
-    }
 
     function gearAllocationEntries(item) {
     const allocation = item?.allocation || (

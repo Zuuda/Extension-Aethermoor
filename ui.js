@@ -3302,12 +3302,15 @@ export function createAethermoorUi(api) {
             const stat = material
                 ? material.rawStat
                 : lootStatFromRarity('uncommon', services.equipmentLevel);
-            const sampleFinish = availableEquipmentFinishes(
+            const finishes = availableEquipmentFinishes(
                 state.crew,
                 commission.owner,
                 commission.slot,
                 stat
-            )[0];
+            );
+            const sampleFinish =
+                finishes.find(entry => entry.id === commission.finishId) ||
+                finishes[0];
             if (!sampleFinish) return;
 
             for (const option of abilitySelect.options) {
@@ -3415,6 +3418,7 @@ export function createAethermoorUi(api) {
             ariaLabel: 'Commission finish',
             onChange: () => {
                 commission.finishId = finishSelect.value;
+                refreshCommissionAbilityLabels();
                 refreshCommissionPreview();
             }
         });

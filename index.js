@@ -95,6 +95,11 @@ import {
     consumableDefinition,
     herbalistStock,
     normalizeConsumableInventory,
+    normalizeSupplyId,
+    sanitizeSupplyText,
+    deriveSupplyId,
+    supplyEntries,
+    normalizeSuppliesInventory,
     cosmeticStockName,
     gearCosmeticStockKey,
     potionCosmeticStockKey,
@@ -1289,7 +1294,11 @@ function ensureEquipmentInventory(state) {
         state
     );
 
-    return materialsChanged || identitiesChanged;
+    const suppliesChanged = normalizeSuppliesInventory(
+        state.inventory
+    );
+
+    return materialsChanged || identitiesChanged || suppliesChanged;
 }
 
 const REGION_DIRECTION_VECTORS = {
@@ -15443,52 +15452,102 @@ function resolveSpineLog(test) {
 
 function resolveSuppliesAction(test) {
     assert(test.state && typeof test.state === 'object', 'Supplies action requires saved state');
-    assert(typeof test.supplies === 'string', 'Supplies update requires a string');
 
     const state = clone(test.state);
     state.inventory ||= {};
+    normalizeSuppliesInventory(state.inventory);
 
-    const cleaned = test.supplies
-        .replace(/[\r\n]+/g, ', ')
-        .replace(/[<>]/g, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim()
-        .slice(0, 600);
+    const action = test.action || 'set';
+    assert(['set', 'remove'].includes(action), `Unsupported supplies action: ${action}`);
 
-    const previous = typeof state.inventory.supplies === 'string'
-        ? state.inventory.supplies
-        : '';
+    const list = state.inventory.supplies;
 
-    // An explicit player correction takes precedence over the pending
-    // GM version, even when the player confirms the existing list.
-    const manualOverride = Boolean(
-        test.name === 'manual_supplies_update' &&
-        state.pendingBackgroundReply &&
-        state.pendingBackgroundReply.manualSupplies !== true
-    );
+    const recordManualId = id => {
+        if (test.manual !== true || !state.pendingBackgroundReply) return false;
+        state.pendingBackgroundReply.manualSupplyIds ||= [];
+        if (state.pendingBackgroundReply.manualSupplyIds.includes(id)) return false;
+        state.pendingBackgroundReply.manualSupplyIds.push(id);
+        return true;
+    };
 
-    if (manualOverride) {
-        state.pendingBackgroundReply.manualSupplies = true;
-    }
+    if (action === 'remove') {
+        const id = normalizeSupplyId(test.id);
+        assert(id.length > 0, 'Removing a supply requires an item id');
 
-    if (cleaned === previous) {
+        const index = list.findIndex(entry => entry.id === id);
+        const markedManual = recordManualId(id);
+
+        if (index < 0) {
+            return {
+                ok: true,
+                created: markedManual,
+                action: 'remove',
+                change: 'missing',
+                id,
+                state
+            };
+        }
+
+        const [removed] = list.splice(index, 1);
         return {
             ok: true,
-            created: manualOverride,
-            action: 'update',
-            supplies: previous,
+            created: true,
+            action: 'remove',
+            change: 'removed',
+            id,
+            entry: removed,
             state
         };
     }
 
+    const text = sanitizeSupplyText(test.text);
+    assert(text.length > 0, 'Supply description cannot be empty');
 
-    state.inventory.supplies = cleaned;
+    const existingIds = new Set(list.map(entry => entry.id));
+    const id = test.id != null && String(test.id).trim().length > 0
+        ? normalizeSupplyId(test.id)
+        : deriveSupplyId(text, existingIds);
+
+    assert(id.length > 0, 'Supply requires a valid id');
+
+    const markedManual = recordManualId(id);
+    const existing = list.find(entry => entry.id === id);
+
+    if (existing) {
+        if (existing.text === text) {
+            return {
+                ok: true,
+                created: markedManual,
+                action: 'set',
+                change: 'unchanged',
+                id,
+                entry: clone(existing),
+                state
+            };
+        }
+        existing.text = text;
+        return {
+            ok: true,
+            created: true,
+            action: 'set',
+            change: 'updated',
+            id,
+            entry: clone(existing),
+            state
+        };
+    }
+
+    assert(list.length < 40, 'Supplies list has reached the 40-item limit');
+    const added = { id, text };
+    list.push(added);
 
     return {
         ok: true,
         created: true,
-        action: 'update',
-        supplies: cleaned,
+        action: 'set',
+        change: 'added',
+        id,
+        entry: clone(added),
         state
     };
 }
@@ -19491,7 +19550,7 @@ function createInitialCampaignState() {
             bagReserves: [],
             activeTradeListings: [],
             curios: [],
-            supplies: ''
+            supplies: []
         },
         encounter: null,
         activeQuest: null,
@@ -21298,9 +21357,22 @@ function composeAethermoorMemo(entries, state = null) {
                 return currentEncounter ? ['', currentEncounter, ''] : [];
             })(),
             ...(hasCombat || state.encounter?.status === 'active'
-                ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than drawing blood (only 0 shatters it and downs her)."]
+                ? ["**Shadow-Veil:** Tansy's physical HP is locked at 1 and her Vitality is converted into her Shadow-Veil; while above 0, hits crack or fray the veil rather than hurting or drawing blood (only 0 shatters it and downs her)."]
                 : []),
-            `- **Supplies:** ${state.inventory?.supplies || 'None recorded.'} *(If supplies change, emit \`<plan><AETHERMOOR:SUPPLIES>updated list</AETHERMOOR:SUPPLIES></plan>\`.)*`
+            ...(() => {
+                const items = supplyEntries(state.inventory);
+                const rule =
+                    '*(Delta-only — never rewrite the full list. Inside `<plan>`, emit only what changed: ' +
+                    '`<AETHERMOOR:SUPPLY id="short-slug">description</AETHERMOOR:SUPPLY>` to add or update one item, or ' +
+                    '`<AETHERMOOR:SUPPLY id="existing-id" remove="true" />` when used up, lost, or sold.)*';
+                if (items.length === 0) {
+                    return [`- **Supplies:** None recorded. ${rule}`];
+                }
+                return [
+                    `- **Supplies:** ${rule}`,
+                    ...items.map(entry => `  - \`${entry.id}\`: ${entry.text}`)
+                ];
+            })()
         ].join('\n'));
     }
 
@@ -21516,6 +21588,8 @@ async function commitRetainedAethermoorReply(owner) {
 
         let state = clone(previous.state);
         const expenses = [];
+        const supplyChanges = [];
+        const missedSupplyRemovals = [];
         const rejected = [];
         let prunedGhostEncounterId = null;
 
@@ -21620,14 +21694,29 @@ async function commitRetainedAethermoorReply(owner) {
                         break;
                     }
 
-                    case 'supplies':
-                        if (!pending.manualSupplies) {
-                            applyBackground({
-                                kind: 'supplies',
-                                supplies: event.supplies
-                            });
+                    case 'supply': {
+                        const manualIds = Array.isArray(pending.manualSupplyIds)
+                            ? pending.manualSupplyIds
+                            : [];
+                        if (manualIds.includes(event.id)) break;
+
+                        const result = applyBackground({
+                            kind: 'supplies',
+                            action: event.action,
+                            id: event.id,
+                            ...(event.text !== undefined ? { text: event.text } : {})
+                        });
+                        if (result?.change === 'added') {
+                            supplyChanges.push(`+${result.id}`);
+                        } else if (result?.change === 'updated') {
+                            supplyChanges.push(`~${result.id}`);
+                        } else if (result?.change === 'removed') {
+                            supplyChanges.push(`−${result.id}`);
+                        } else if (result?.change === 'missing') {
+                            missedSupplyRemovals.push(result.id);
                         }
                         break;
+                    }
 
                     case 'cast':
                         if (
@@ -21735,6 +21824,20 @@ async function commitRetainedAethermoorReply(owner) {
         for (const expense of expenses) {
             globalThis.toastr?.info(
                 `Spent ${expense.amount}s: ${expense.reason}`,
+                'Aethermoor'
+            );
+        }
+
+        if (supplyChanges.length > 0) {
+            globalThis.toastr?.info(
+                `Supplies updated: ${supplyChanges.join(', ')}`,
+                'Aethermoor'
+            );
+        }
+
+        if (missedSupplyRemovals.length > 0) {
+            globalThis.toastr?.warning(
+                `Supply removal missed (not in pack): ${missedSupplyRemovals.join(', ')}`,
                 'Aethermoor'
             );
         }
@@ -22081,22 +22184,60 @@ function extractAethermoorQuestEvents(text) {
             });
         }
 
-        const suppliesPattern =
-            /<AETHERMOOR:SUPPLIES>([\s\S]*?)<\/AETHERMOOR:SUPPLIES>/g;
+        const supplyPattern =
+            /<AETHERMOOR:SUPPLY\b([^>]*?)(?:\/>|>(?:([^<]*)<\/AETHERMOOR:SUPPLY>)?)/gi;
 
-        for (const match of plan[1].matchAll(suppliesPattern)) {
+        for (const match of plan[1].matchAll(supplyPattern)) {
+            const attrs = parseTagAttrs(match[1]);
+            const id = normalizeSupplyId(attrs.id);
+            if (!id) continue;
+
+            const isRemove =
+                ['true', '1', 'yes'].includes(String(attrs.remove || '').toLowerCase()) ||
+                String(attrs.action || '').toLowerCase() === 'remove';
+
+            if (isRemove) {
+                events.push({
+                    event: 'supply',
+                    action: 'remove',
+                    id
+                });
+            } else {
+                const text = sanitizeSupplyText(match[2] ?? attrs.text ?? '');
+                if (text.length > 0) {
+                    events.push({
+                        event: 'supply',
+                        action: 'set',
+                        id,
+                        text
+                    });
+                }
+            }
+        }
+
+        const legacySuppliesPattern =
+            /<AETHERMOOR:SUPPLIES>([\s\S]*?)<\/AETHERMOOR:SUPPLIES>/gi;
+
+        for (const match of plan[1].matchAll(legacySuppliesPattern)) {
             events.push({
-                event: 'supplies',
+                event: 'legacy_supplies',
                 supplies: match[1].trim()
             });
         }
+
         const expensePattern =
-            /<AETHERMOOR:EXPENSE\b([^>]*?)\/?>/g;
+            /<AETHERMOOR:EXPENSE\b([^>]*?)\/?>/gi;
 
         for (const match of plan[1].matchAll(expensePattern)) {
             const attrs = parseTagAttrs(match[1]);
             const amountMatch = /^([1-9]\d*)s?$/i.exec((attrs.amount || '').trim());
-            if (!amountMatch || !Number.isSafeInteger(Number(amountMatch[1]))) continue;
+            if (!amountMatch || !Number.isSafeInteger(Number(amountMatch[1]))) {
+                events.push({
+                    event: 'malformed_expense',
+                    raw: match[0].slice(0, 120)
+                });
+                continue;
+            }
             const reason = (attrs.reason || '').trim().slice(0, 120);
             events.push({
                 event: 'expense',
@@ -22231,14 +22372,97 @@ async function processAethermoorAssistantEvents(data) {
     // Background changes are committed from the retained reply
     // before the next ordinary generation, never from a discarded swipe.
     const deferredKinds = new Set([
-        'expense', 'supplies', 'cast', 'subplot', 'spine_log'
+        'expense',
+        'malformed_expense',
+        'supply',
+        'legacy_supplies',
+        'cast',
+        'subplot',
+        'spine_log'
     ]);
 
     // Worldbuilding belongs to the generation that requested it.
     // Capture its authorization before asynchronous event processing.
     const identityHandoff = aethermoorInjectedHandoff;
-    const rawEvents = extractAethermoorQuestEvents(message.text)
-        .filter(event => !deferredKinds.has(event.event));
+    const allEvents = extractAethermoorQuestEvents(message.text);
+
+    // Read-only preview toast so you immediately know whether deferred
+    // charges and supply deltas were parsed cleanly for the next turn.
+    const previewState = owner.metadata?.[AETHERMOOR_METADATA_KEY]?.state;
+    const previewExpenses = allEvents.filter(event => event.event === 'expense');
+    const malformedExpenses = allEvents.filter(event => event.event === 'malformed_expense');
+    const previewSupplies = allEvents.filter(event => event.event === 'supply');
+    const legacySupplies = allEvents.filter(event => event.event === 'legacy_supplies');
+
+    const previewParts = [];
+    let previewWarning = false;
+
+    if (previewExpenses.length > 0) {
+        const total = previewExpenses.reduce((sum, entry) => sum + entry.amount, 0);
+        const purse = Number(previewState?.crew?.purse ?? 0);
+        const label = previewExpenses.length === 1
+            ? previewExpenses[0].reason.slice(0, 50) +
+              (previewExpenses[0].reason.length > 50 ? '…' : '')
+            : `${previewExpenses.length} purchases`;
+
+        if (total > purse) {
+            previewWarning = true;
+            previewParts.push(`−${total}s (${label}) [exceeds ${purse}s purse!]`);
+        } else {
+            previewParts.push(`−${total}s (${label})`);
+        }
+    }
+
+    if (previewSupplies.length > 0) {
+        const knownIds = new Set(
+            supplyEntries(previewState?.inventory).map(entry => entry.id)
+        );
+        const supplyTokens = [];
+
+        for (const entry of previewSupplies) {
+            if (entry.action === 'remove') {
+                if (knownIds.has(entry.id)) {
+                    knownIds.delete(entry.id);
+                    supplyTokens.push(`−${entry.id}`);
+                } else {
+                    previewWarning = true;
+                    supplyTokens.push(`−${entry.id} [not in pack]`);
+                }
+            } else if (knownIds.has(entry.id)) {
+                supplyTokens.push(`~${entry.id}`);
+            } else {
+                knownIds.add(entry.id);
+                supplyTokens.push(`+${entry.id}`);
+            }
+        }
+
+        if (supplyTokens.length > 0) {
+            previewParts.push(`Supplies: ${supplyTokens.join(', ')}`);
+        }
+    }
+
+    if (previewParts.length > 0) {
+        globalThis.toastr?.[previewWarning ? 'warning' : 'info'](
+            previewParts.join(' · '),
+            'Aethermoor · Next Turn'
+        );
+    }
+
+    if (malformedExpenses.length > 0) {
+        globalThis.toastr?.warning(
+            `Ignored invalid EXPENSE tag (will not charge): ${malformedExpenses[0].raw}`,
+            'Aethermoor'
+        );
+    }
+
+    if (legacySupplies.length > 0 && previewSupplies.length === 0) {
+        globalThis.toastr?.warning(
+            'GM used retired <AETHERMOOR:SUPPLIES> tag — ignored to protect your pack. Swipe or edit in Inventory.',
+            'Aethermoor'
+        );
+    }
+
+    const rawEvents = allEvents.filter(event => !deferredKinds.has(event.event));
     if (rawEvents.length === 0) return;
 
     // Process quest_label first (before burning names or handoff consumption)
@@ -23980,7 +24204,9 @@ async function consumeAethermoorHandoff(injected) {
                 worldSeed: injected.owner.worldSeed,
                 zone: stored.state.zone,
                 locationId: stored.state.currentLocationId,
-                manualSupplies: sameReply && prior.manualSupplies === true,
+                manualSupplyIds: sameReply && Array.isArray(prior.manualSupplyIds)
+                    ? clone(prior.manualSupplyIds)
+                    : [],
                 nameRows: sameReply
                     ? clone(prior.nameRows || [])
                     : injected.ids.includes('npc-introduction-context')

@@ -3909,18 +3909,73 @@ export function regionalIdentityContextPacket(state, atSettlement) {
     ].join('\n');
 }
 
+export function extendStayNarrationPacket(result) {
+    if (!result) return null;
+
+    const act = Number(result.stayAct || 2);
+    return [
+        `SAME-REGION CONTINUATION (ACT ${act}) — ${result.regionName} / ${result.settlementName}.`,
+        `The crew has chosen to linger longer in ${result.regionName} rather than moving on. They remain in ${result.settlementName} with all established locals, relationships, and local reputation intact.`,
+        'Wider stretches of the region, fresh leads, and new regional developments are now open to explore when the crew chooses to head out.',
+        'Continue naturally from the crew’s current scene in town. Do not teleport them out of town, rush them into a new crisis, or mention maps, zones, acts, or difficulty settings in prose.'
+    ].join('\n');
+}
+
 export function zoneSpineRequestPacket(state, targetZone) {
     const zoneRecord = state.world?.zones?.[targetZone];
     const flavor = zoneRecord?.flavor;
     const isCurrentZone = targetZone === state.zone;
     const blueprint = zoneSpineBlueprint(state.world, targetZone);
+    const isContinuation = Boolean(zoneRecord?.continuedFromZone);
+    const stayAct = Number(zoneRecord?.stayAct || 1);
+    const priorActs = Array.isArray(zoneRecord?.priorActs)
+        ? zoneRecord.priorActs
+        : [];
+    const identity = zoneRecord?.regionalIdentity || null;
+
+    const priorActLines = isContinuation && priorActs.length > 0
+        ? [
+            `SAME-REGION CONTINUATION (ACT ${stayAct}): The crew chose to remain in ${zoneDisplayName(state, targetZone)} rather than departing. Preserve the established settlement, its locals, friendships, and enduring regional identity.`,
+            'Build a distinct new regional disruption, fallout, or deeper mystery from what came before — do NOT replay the previous Zone Boss or repeat the same crisis verbatim.',
+            ...priorActs.map(entry => {
+                const outcome =
+                    entry.msqStatus === 'completed'
+                        ? 'resolved'
+                        : entry.msqStatus === 'failed'
+                            ? 'unresolved/failed'
+                            : 'left open';
+                const logs = Array.isArray(entry.spineLogs) && entry.spineLogs.length > 0
+                    ? ` Key events: ${entry.spineLogs.slice(-3).join(' ')}`
+                    : '';
+                return `- Prior Act ${entry.act} (${outcome}): ${entry.publicTension || 'prior regional pressure'}` +
+                    (entry.bossConcept ? ` [Prior Boss: ${entry.bossConcept}]` : '') +
+                    (entry.keyFactions?.length ? ` [Forces: ${entry.keyFactions.join(', ')}]` : '') +
+                    logs;
+            })
+        ]
+        : [];
+
+    const skipGenericPopulace = Boolean(
+        flavor?.customPitch ||
+        identity ||
+        zoneRecord?.originRegionZone === 1
+    );
 
     return [
-        isCurrentZone
-            ? `STEP: Synthesize a compact, original regional story spine for ${zoneDisplayName(state, targetZone)} (building naturally on anything already established in chat), then emit the tag below inside <plan>.`
-            : `STEP: The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its regional story spine now, then emit the tag below inside <plan>.`,
+        isContinuation
+            ? `STEP: The crew is extending their stay in ${zoneDisplayName(state, targetZone)} (Act ${stayAct}). Synthesize a fresh regional story spine that builds naturally on the aftermath of their earlier time here, then emit the tag below inside <plan>.`
+            : isCurrentZone
+                ? `STEP: Synthesize a compact, original regional story spine for ${zoneDisplayName(state, targetZone)} (building naturally on anything already established in chat), then emit the tag below inside <plan>.`
+                : `STEP: The crew is approaching a new region (${zoneRecord?.geography?.description || 'uncharted terrain'}). Pre-generate its regional story spine now, then emit the tag below inside <plan>.`,
         ...(flavor
             ? [`Regional Flavor: ${flavor.label} — ${flavor.hook}`]
+            : []),
+        ...priorActLines,
+        ...(identity
+            ? [
+                `Established inhabitants: ${identity.inhabitants}`,
+                `Way of life: ${identity.wayOfLife}`
+            ]
             : []),
         ...(flavor?.customPitch ? [
             'CUSTOM REGIONAL PREMISE: The player-selected premise above is authoritative. Preserve its inhabitants, circumstances, social character and relationship with outsiders. A settlement need not be welcoming or safe merely because it functions as a settlement.',
@@ -3929,7 +3984,7 @@ export function zoneSpineRequestPacket(state, targetZone) {
             'Mix these rolled regional seeds with the geography and flavor above as creative ingredients, not a rigid template.'
         ]),
         `- Story Locus: ${blueprint.locus.label} — ${blueprint.locus.guidance}`,
-        ...(!flavor?.customPitch ? [
+        ...(!skipGenericPopulace ? [
             `- Regional Folk / Actors: ${blueprint.populace.label} — ${blueprint.populace.guidance}`
         ] : []),
         `- Threat Driver: ${blueprint.driver.label} — ${blueprint.driver.guidance}`,
@@ -4247,9 +4302,23 @@ export function zoneSpineAmbientPacket(state, zoneRecord) {
             : null;
     const spineLogLines = (zoneRecord?.spineLogs || [])
         .map(entry => `- ${entry.text}`);
+    const priorActLines = Array.isArray(zoneRecord?.priorActs)
+        ? zoneRecord.priorActs.map(entry => {
+            const status =
+                entry.msqStatus === 'completed'
+                    ? 'resolved'
+                    : entry.msqStatus === 'failed'
+                        ? 'unresolved'
+                        : 'left open';
+            return `- Earlier here (Act ${entry.act}, ${status}): ${entry.publicTension || 'prior regional pressure'}` +
+                (entry.bossConcept ? ` (${entry.bossConcept})` : '');
+        })
+        : [];
 
     return [
+        ...(priorActLines.length > 0 ? priorActLines : []),
         ...(msqCompleted
+
             ? [
                 `${zoneDisplayName(state, state.zone)} (Aftermath): ` +
                 `The main crisis—${spine.publicTension}—was broken ` +

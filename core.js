@@ -2378,6 +2378,132 @@ export function normalizeConsumableInventory(inventory) {
     }
 }
 
+/*
+ * Carried diegetic supplies are stored as an itemized array of
+ * { id, text } records so GM updates apply per-item deltas instead
+ * of rewriting (and accidentally truncating) the whole pack.
+ */
+export function normalizeSupplyId(raw) {
+    return String(raw ?? '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40);
+}
+
+export function sanitizeSupplyText(raw) {
+    return String(raw ?? '')
+        .replace(/[\r\n]+/g, ', ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, 200);
+}
+
+export function deriveSupplyId(text, existingIds = new Set()) {
+    const words = sanitizeSupplyText(text)
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(word => word && !/^\d+$/.test(word));
+
+    const base = normalizeSupplyId(words.slice(0, 3).join('-')) || 'supply';
+    if (!existingIds.has(base)) return base;
+
+    let suffix = 2;
+    while (existingIds.has(`${base}-${suffix}`)) suffix++;
+    return `${base}-${suffix}`;
+}
+
+function parseLegacySuppliesString(raw) {
+    if (typeof raw !== 'string') return [];
+
+    const parts = raw
+        .split(/[;\r\n]+/)
+        .map(part => sanitizeSupplyText(part))
+        .filter(part => part.length > 0 && !/^none(?:\s+recorded)?\.?$/i.test(part));
+
+    const used = new Set();
+    const entries = [];
+    for (const text of parts) {
+        const id = deriveSupplyId(text, used);
+        used.add(id);
+        entries.push({ id, text });
+    }
+    return entries;
+}
+
+export function supplyEntries(inventory) {
+    const raw = inventory?.supplies;
+    if (typeof raw === 'string') {
+        return parseLegacySuppliesString(raw);
+    }
+    if (!Array.isArray(raw)) return [];
+
+    return raw
+        .filter(entry => entry && typeof entry === 'object')
+        .map(entry => ({
+            id: normalizeSupplyId(entry.id),
+            text: sanitizeSupplyText(entry.text)
+        }))
+        .filter(entry => entry.id && entry.text);
+}
+
+export function normalizeSuppliesInventory(inventory) {
+    assert(
+        inventory &&
+        typeof inventory === 'object' &&
+        !Array.isArray(inventory),
+        'Supplies inventory requires an inventory object'
+    );
+
+    if (inventory.supplies == null) {
+        inventory.supplies = [];
+        return true;
+    }
+
+    if (typeof inventory.supplies === 'string') {
+        inventory.supplies = parseLegacySuppliesString(inventory.supplies);
+        return true;
+    }
+
+    assert(
+        Array.isArray(inventory.supplies),
+        'inventory.supplies must be an array'
+    );
+
+    const byId = new Map();
+    let changed = false;
+
+    for (const entry of inventory.supplies) {
+        if (!entry || typeof entry !== 'object') {
+            changed = true;
+            continue;
+        }
+        const text = sanitizeSupplyText(entry.text);
+        if (!text) {
+            changed = true;
+            continue;
+        }
+        const id =
+            normalizeSupplyId(entry.id) ||
+            deriveSupplyId(text, new Set(byId.keys()));
+
+        if (id !== entry.id || text !== entry.text || byId.has(id)) {
+            changed = true;
+        }
+        byId.set(id, { id, text });
+    }
+
+    if (changed) {
+        inventory.supplies = [...byId.values()];
+    }
+
+    return changed;
+}
+
 export function cosmeticStockName(state, key, fallback, zone = state?.zone) {
     const name =
         state?.cosmeticStockNames?.[zone]?.[key];

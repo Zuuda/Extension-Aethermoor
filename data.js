@@ -531,14 +531,11 @@ export const REGION_GEOGRAPHY_PROFILES = {
 };
 
 /*
- * Ordinary gear profiles.
- *
- * These are not Keystone trinkets. Ordinary equipment now rolls a
- * controlled hybrid result instead of offering a repeated pure-stat
- * choice such as pure Finesse versus pure Vitality.
+ * Equipment stat profiles across all 13 crew slots (including
+ * Keystone Trinket slots `tansy.neck` and `qtik.amulet`).
  *
  * `atk`, `def`, `hp` and `luk` are output units per raw gear point
- * before the bounded quality multiplier is applied.
+ * before the bounded finish adjustment is applied.
  *
  * The profile keeps each character's role clear:
  * - Tansy remains Finesse/ATK-oriented.
@@ -573,6 +570,10 @@ export const ORDINARY_GEAR_PROFILES = {
             luk: 1,
             hp: 2
         },
+        neck: {
+            luk: 1,
+            hp: 2
+        },
         ring1: {
             luk: 1,
             hp: 2
@@ -592,12 +593,17 @@ export const ORDINARY_GEAR_PROFILES = {
             def: 2,
             hp: 5
         },
+        amulet: {
+            def: 2,
+            hp: 5
+        },
         wristCuffs: {
             def: 2,
             hp: 5
         }
     }
 };
+
 
 /*
  * A small quality spread makes same-rarity, same-slot drops worth
@@ -830,10 +836,11 @@ export const TREASURE_TABLES = {
  * Commission percentages describe the total labor multiplier,
  * not an additional surcharge to apply on top of that number.
  *
- * Keystone Trinkets always retain their standard hybrid allocation
- * and never receive alternative finishes.
+ * All crew equipment slots, including Keystone Trinkets, use the
+ * same unlocked finishes and duplicate-allocation suppression.
  */
 export const EQUIPMENT_FINISHES = {
+
     standard: {
         id: 'standard',
         label: 'Standard',

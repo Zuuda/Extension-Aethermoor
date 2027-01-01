@@ -5042,7 +5042,7 @@ function inventorySlotDiff(gear, item, compareSlot) {
             addSupplyInput,
             addSupplyBtn
         ));
-
+    }
     function gearAllocationEntries(item) {
     const allocation = item?.allocation || (
         item?.owner &&

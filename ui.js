@@ -8814,7 +8814,7 @@ function gearItemSummary(item) {
                 ));
             }
         }
-
+    }
     function renderAethermoorTab(tab) {
         const views = ensureAethermoorTabViews();
         const state = getContext().chatMetadata?.[

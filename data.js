@@ -62,30 +62,40 @@ export const REGION_PROGRESSION = {
  * gradually along `next` edges without immediately backtracking.
  */
 export const WORLD_GEOGRAPHY = {
-    valley: { label: 'river valley', next: ['marsh_edge', 'rising_hills', 'hills'] },
+    valley: { label: 'river valley', next: ['marsh_edge', 'rising_hills', 'hills', 'deep_forest'] },
     marsh_edge: { label: 'marsh outskirts', next: ['marsh', 'valley'] },
     marsh: { label: 'deep marsh', next: ['karst', 'marsh_edge'] },
-    karst: { label: 'karst caverns', next: ['hills'] },
-    hills: { label: 'open hills', next: ['rising_hills', 'valley', 'coastal_uplands'] },
-    rising_hills: { label: 'rising uplands', next: ['mountain'] },
-    mountain: { label: 'mountain slopes below the snowline', next: ['snowline'] },
-    snowline: { label: 'mountain snowline', next: ['high_mountain', 'descending_mountain'] },
-    high_mountain: { label: 'high snowy mountains', next: ['descending_mountain'] },
+    karst: { label: 'karst caverns', next: ['hills', 'subterranean', 'badlands'] },
+    hills: { label: 'open hills', next: ['rising_hills', 'valley', 'coastal_uplands', 'deep_forest', 'badlands'] },
+    rising_hills: { label: 'rising uplands', next: ['mountain', 'badlands'] },
+    mountain: { label: 'mountain slopes below the snowline', next: ['snowline', 'ashlands'] },
+    snowline: { label: 'mountain snowline', next: ['high_mountain', 'descending_mountain', 'tundra'] },
+    high_mountain: { label: 'high snowy mountains', next: ['descending_mountain', 'sky_islands', 'tundra'] },
     descending_mountain: { label: 'descending mountain valleys', next: ['coastal_uplands', 'valley'] },
     coastal_uplands: { label: 'uplands overlooking the coast', next: ['coast'] },
     coast: { label: 'coastal shores and tidal inlets', next: ['ocean', 'coastal_uplands'] },
     ocean: { label: 'ocean crossings and inhabited sea routes', next: ['floating_city', 'archipelago'] },
-    floating_city: { label: 'floating-city waters', next: ['archipelago', 'underwater'] },
-    underwater: { label: 'inhabited underwater passages', next: ['archipelago'] },
+    floating_city: { label: 'floating-city waters', next: ['archipelago', 'underwater', 'sky_islands'] },
+    underwater: { label: 'inhabited underwater passages', next: ['archipelago', 'subterranean'] },
     archipelago: { label: 'island chains', next: ['far_coast', 'ocean'] },
-    far_coast: { label: 'shores of another landmass', next: ['valley', 'hills', 'marsh_edge'] }
+    far_coast: { label: 'shores of another landmass', next: ['valley', 'hills', 'marsh_edge', 'jungle', 'desert'] },
+    desert: { label: 'arid desert and dune basins', next: ['badlands', 'hills', 'coast'] },
+    badlands: { label: 'ochre badlands and canyonlands', next: ['desert', 'rising_hills', 'karst', 'ashlands'] },
+    deep_forest: { label: 'vast ancient woodland', next: ['valley', 'hills', 'marsh_edge', 'jungle'] },
+    jungle: { label: 'tropical jungle and river basins', next: ['coast', 'marsh_edge', 'archipelago', 'deep_forest'] },
+    ashlands: { label: 'volcanic ashlands and geothermal calderas', next: ['badlands', 'mountain', 'karst'] },
+    blight_wastes: { label: 'aether-scarred wastes and dead ruins', next: ['badlands', 'hills', 'marsh_edge', 'valley'] },
+    ruined_expanse: { label: 'sprawling dead-empire urban ruins', next: ['valley', 'hills', 'coast', 'blight_wastes'] },
+    tundra: { label: 'frozen steppe and glacial tundra', next: ['snowline', 'high_mountain', 'coast'] },
+    sky_islands: { label: 'drifting sky-islands held aloft by Imperial lift-cores', next: ['high_mountain', 'floating_city', 'coastal_uplands'] },
+    subterranean: { label: 'vast inhabited underground caverns', next: ['karst', 'ashlands', 'underwater'] }
 };
 
 /*
  * Pre-Calamity Flavor Deck. Every locale bends to the same broken-empire
  * spine so special flavors feel native to Aethermoor. Unchosen Crossroads
  * options never burn cooldown; cooldown and visit counts increment only
- * on actual arrival. Manual Swerve overrides both terrain and cooldown.
+ * on actual arrival. Charted Swerves may use any card or a custom premise.
  */
 export const WORLD_FLAVORS = {
     frontier: {
@@ -100,42 +110,42 @@ export const WORLD_FLAVORS = {
         label: 'Aether Body-Arts Sect',
         hook: 'Monastic lineages preserving Pre-Calamity kinetic and aether body-arts; draws Immortals prodding the System for martial classes.',
         rumor: 'Travelers mention austere cliffside lineages training in old Imperial body-arts, packed with martial-minded Immortals.',
-        terrains: ['hills', 'rising_hills', 'mountain', 'snowline', 'high_mountain', 'floating_city', 'archipelago']
+        terrains: ['hills', 'rising_hills', 'mountain', 'snowline', 'high_mountain', 'floating_city', 'archipelago', 'sky_islands', 'deep_forest', 'badlands']
     },
     foundry_city: {
         id: 'foundry_city',
         label: 'Reverse-Engineered Foundry-City',
         hook: 'Artificer guilds built over an intact Imperial manufactory, running aether-steam engines and clockwork workshops.',
         rumor: 'Caravans talk of coal-and-aether smoke rising from guilds that actually got an old Imperial manufactory running again.',
-        terrains: ['valley', 'karst', 'hills', 'rising_hills', 'mountain', 'descending_mountain', 'coast']
+        terrains: ['valley', 'karst', 'hills', 'rising_hills', 'mountain', 'descending_mountain', 'coast', 'ashlands', 'subterranean', 'ruined_expanse']
     },
     aether_rail: {
         id: 'aether_rail',
         label: 'Aether-Rail Junction',
         hook: 'A bustling frontier boomtown built around a still-running Pre-Calamity freight line; caravans, surveyors, and train-guards.',
         rumor: 'Teamsters say an intact Imperial freight rail still hums along that stretch, drawing merchants and rail-guards.',
-        terrains: ['valley', 'marsh_edge', 'hills', 'rising_hills', 'descending_mountain', 'coastal_uplands']
+        terrains: ['valley', 'marsh_edge', 'hills', 'rising_hills', 'descending_mountain', 'coastal_uplands', 'badlands', 'desert', 'tundra', 'ruined_expanse']
     },
     proving_grounds: {
         id: 'proving_grounds',
         label: 'Imperial Proving Grounds',
         hook: 'An intact Imperial garrison-colosseum where combat-obsessed Immortals grind duels, tournaments, and prestige classes.',
         rumor: 'Immortals are heading that way in droves for an old Imperial arena where duelists test builds and hunt combat classes.',
-        terrains: ['valley', 'hills', 'rising_hills', 'descending_mountain', 'floating_city', 'far_coast']
+        terrains: ['valley', 'hills', 'rising_hills', 'descending_mountain', 'floating_city', 'far_coast', 'badlands', 'desert', 'sky_islands', 'ruined_expanse']
     },
     customs_bazaar: {
         id: 'customs_bazaar',
         label: 'Gilded Customs-Bazaar',
         hook: 'A neutral smuggling and auction metropolis built inside a colossal Imperial trade-vault; packed with brokers and guilds.',
         rumor: 'Merchants whisper about a massive free-trade vault ahead where anything salvaged from the old empire can be bought or fenced.',
-        terrains: ['valley', 'coast', 'ocean', 'floating_city', 'archipelago', 'far_coast']
+        terrains: ['valley', 'coast', 'ocean', 'floating_city', 'archipelago', 'far_coast', 'desert', 'sky_islands', 'ruined_expanse', 'subterranean']
     },
     forge_caldera: {
         id: 'forge_caldera',
         label: 'Ashen Forge-Caldera',
         hook: 'Imperial thermal heat-sinks tapped into active volcanic or deep-earth vents, now worked by stubborn smith-clans.',
         rumor: 'Miners speak of steaming geothermal vents tapped by old Imperial heat-sinks, where smith-clans hammer heavy metal.',
-        terrains: ['karst', 'rising_hills', 'mountain', 'snowline', 'high_mountain', 'descending_mountain']
+        terrains: ['karst', 'rising_hills', 'mountain', 'snowline', 'high_mountain', 'descending_mountain', 'ashlands', 'badlands', 'subterranean']
     },
     sky_arcology: {
         id: 'sky_arcology',
@@ -143,21 +153,21 @@ export const WORLD_FLAVORS = {
         hook: 'An Imperial lift-engine citadel that never dropped, now overgrown into terraced wind-gardens and glider docks.',
         rumor: 'Scouts swear an old Imperial sky-citadel still floats above that route, reachable by lift-towers or an intact Transit Arch.',
         transitBridge: 'a working Pre-Calamity lift-tower or intact Transit Arch',
-        terrains: ['mountain', 'high_mountain', 'coastal_uplands', 'coast', 'ocean', 'floating_city', 'archipelago']
+        terrains: ['mountain', 'high_mountain', 'coastal_uplands', 'coast', 'ocean', 'floating_city', 'archipelago', 'sky_islands']
     },
     harvest_conservatory: {
         id: 'harvest_conservatory',
         label: 'Aether-Harvest Conservatory',
         hook: 'Working Imperial weather-spires keeping an impossible terraced orchard and valley in eternal mild bloom.',
         rumor: 'Peddlers carry out-of-season fruit from terraced orchards kept warm year-round by humming Imperial weather-spires.',
-        terrains: ['valley', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast']
+        terrains: ['valley', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast', 'deep_forest', 'jungle', 'sky_islands', 'desert']
     },
     sunken_aqueduct: {
         id: 'sunken_aqueduct',
         label: 'Sunken Aqueduct Metropolis',
         hook: 'Half-drowned Pre-Calamity viaduct city where scavengers, merchants, and boat-guilds live on the upper arches.',
         rumor: 'Boatmen talk of a flooded Imperial viaduct city ahead where whole neighborhoods cling to the dry upper arches.',
-        terrains: ['marsh_edge', 'marsh', 'coast', 'ocean', 'archipelago', 'far_coast']
+        terrains: ['marsh_edge', 'marsh', 'coast', 'ocean', 'archipelago', 'far_coast', 'jungle', 'ruined_expanse']
     },
     glass_dome_deepway: {
         id: 'glass_dome_deepway',
@@ -165,49 +175,49 @@ export const WORLD_FLAVORS = {
         hook: 'Intact pressurized Imperial transit-domes beneath the water or deep karst, tended by locals who adapted to the dark.',
         rumor: 'Salvagers mention glowing Imperial transit-domes sealed beneath the depths, entered through an old sea-lock or Transit Arch.',
         transitBridge: 'a pressurized Pre-Calamity sea-lock or intact Transit Arch',
-        terrains: ['karst', 'coast', 'ocean', 'floating_city', 'underwater']
+        terrains: ['karst', 'coast', 'ocean', 'floating_city', 'underwater', 'subterranean', 'tundra']
     },
     bone_shipyard: {
         id: 'bone_shipyard',
         label: 'Leviathan Bone-Shipyard',
         hook: 'A rugged salvage port built around the half-dismantled hull of a colossal Pre-Calamity dreadnought or sky-barge.',
         rumor: 'Shipwrights are stripping ribs off a beached Imperial dreadnought down that way—loud, rough, and crawling with salvagers.',
-        terrains: ['marsh_edge', 'coast', 'ocean', 'archipelago', 'far_coast']
+        terrains: ['marsh_edge', 'coast', 'ocean', 'archipelago', 'far_coast', 'desert', 'ashlands', 'sky_islands']
     },
     dead_megalopolis: {
         id: 'dead_megalopolis',
         label: 'Dead-Empire Megalopolis',
         hook: 'Towering, hollow Pre-Calamity skyline where scavenger-clans camp in the lobbies and Immortals raid the upper floors.',
         rumor: 'Treasure-hunters say an intact dead-empire skyline rises beyond the next ridge, full of hollow towers and deep salvage.',
-        terrains: ['valley', 'marsh_edge', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast']
+        terrains: ['valley', 'marsh_edge', 'hills', 'descending_mountain', 'coastal_uplands', 'far_coast', 'ruined_expanse', 'blight_wastes', 'desert', 'jungle']
     },
     witnesses_enclave: {
         id: 'witnesses_enclave',
         label: "The Witnesses' Enclave",
         hook: 'Long-lived or adapted peoples who actually remember what the Calamity broke—hoarding intact archives and guarding sealed vaults.',
         rumor: 'Old-timers speak of a guarded enclave ahead held by folk who still remember the Calamity and keep the old archives locked tight.',
-        terrains: ['valley', 'marsh_edge', 'marsh', 'karst', 'high_mountain', 'underwater', 'archipelago']
+        terrains: ['valley', 'marsh_edge', 'marsh', 'karst', 'high_mountain', 'underwater', 'archipelago', 'deep_forest', 'tundra', 'sky_islands', 'subterranean', 'ruined_expanse']
     },
     mana_blight_basin: {
         id: 'mana_blight_basin',
         label: 'Quarantined Mana-Blight Basin',
         hook: 'A cracked Imperial reactor leaking mutated ecology and lucrative, dangerous anomalies; attracts weird class-hunters.',
         rumor: 'Wardens warn of a warped basin ahead where a cracked Imperial core twisted the wildlife—dangerous, weird, and lucrative.',
-        terrains: ['marsh_edge', 'marsh', 'karst', 'snowline', 'underwater', 'far_coast']
+        terrains: ['marsh_edge', 'marsh', 'karst', 'snowline', 'underwater', 'far_coast', 'blight_wastes', 'ashlands', 'jungle', 'subterranean']
     },
     flesh_sculptors_spire: {
         id: 'flesh_sculptors_spire',
         label: "Flesh-Sculptors' Spire",
         hook: 'Still-functioning Imperial medical and chimera labs run by eccentric healers, alchemists, and body-modders.',
         rumor: 'Rumors point to an old Imperial apothecary spire ahead where eccentric alchemists and body-modders trade strange tonics.',
-        terrains: ['marsh_edge', 'marsh', 'karst', 'mountain', 'coastal_uplands', 'underwater']
+        terrains: ['marsh_edge', 'marsh', 'karst', 'mountain', 'coastal_uplands', 'underwater', 'jungle', 'blight_wastes', 'subterranean', 'deep_forest']
     },
     chronos_observatory: {
         id: 'chronos_observatory',
         label: 'Chronos-Observatory Citadel',
         hook: 'An intact Imperial star-chart and weather observatory where time and light feel slightly off; a magnet for scholar Immortals.',
         rumor: 'Scholars are trekking toward a gleaming Imperial observatory ahead where the clocks run strange and old star-charts still turn.',
-        terrains: ['mountain', 'snowline', 'high_mountain', 'floating_city', 'underwater']
+        terrains: ['mountain', 'snowline', 'high_mountain', 'floating_city', 'underwater', 'sky_islands', 'desert', 'tundra', 'badlands']
     }
 };
 
@@ -448,6 +458,90 @@ export const REGION_TERRAINS = {
         glyph: '▥',
         color: '#bb9e81',
         names: ['Outer District', 'Terraced Walkway', 'Connecting Arcade', 'Elevated Thoroughfare']
+    },
+
+    desert: {
+        label: 'Arid dunes and flats',
+        glyph: '∴',
+        color: '#d9a85c',
+        names: ['Dune Flats', 'Sunbaked Basin', 'Wind-Scoured Ridge', 'Alkali Pan']
+    },
+
+    badlands: {
+        label: 'Canyons and mesas',
+        glyph: '△',
+        color: '#c87956',
+        names: ['Canyon Floor', 'Ochre Mesa', 'Eroded Gorge', 'Shattered Rim']
+    },
+
+    oasis: {
+        label: 'Dry-country spring',
+        glyph: '♣',
+        color: '#4bc99c',
+        names: ['Spring Basin', 'Shaded Wellhead', 'Palm Hollow', 'Cistern Terrace']
+    },
+
+    jungle: {
+        label: 'Dense rainforest',
+        glyph: '♣',
+        color: '#38a862',
+        names: ['Canopy Trail', 'Overgrown Hollow', 'Vine-Choked Ravine', 'Steaming Glade']
+    },
+
+    ashland: {
+        label: 'Volcanic ash and basalt',
+        glyph: '▒',
+        color: '#9a8b84',
+        names: ['Basalt Shelf', 'Ash Flats', 'Cinder Ridge', 'Fumarole Vent']
+    },
+
+    blight: {
+        label: 'Aether-warped ground',
+        glyph: '※',
+        color: '#b874d8',
+        names: ['Warped Basin', 'Crystallized Flat', 'Cracked Conduit Field', 'Static Hollow']
+    },
+
+    ruins: {
+        label: 'Dead-empire ruins',
+        glyph: '▤',
+        color: '#b89c78',
+        names: ['Ruined Concourse', 'Shattered Plaza', 'Hollow Tower Base', 'Collapsed Overpass']
+    },
+
+    tundra: {
+        label: 'Frozen steppe',
+        glyph: '∷',
+        color: '#9dbcd4',
+        names: ['Permafrost Flat', 'Lichen Steppe', 'Frost-Heaved Track', 'Windblown Moor']
+    },
+
+    sky_isle: {
+        label: 'Floating island terrain',
+        glyph: '☁',
+        color: '#8fd3ff',
+        names: ['Sky-Isle Meadow', 'Drifting Shelf', 'Rimrock Promontory', 'Lift-Core Terrace']
+    },
+
+    sky_bridge: {
+        label: 'Sky-span and air-dock',
+        glyph: '═',
+        color: '#7ec8e3',
+        names: ['Cloud-Span Crossing', 'Chain-Bridge Causeway', 'Glider Pier', 'Suspended Walkway']
+    },
+
+    kelp_forest: {
+        label: 'Submerged kelp forest',
+        glyph: 'Ψ',
+        color: '#3ca389',
+        names: ['Kelp Canopy', 'Current-Swept Grove', 'Sunken Meadow', 'Sea-Floor Clearing']
+    },
+
+    trench: {
+        label: 'Abyssal trench',
+        glyph: '▽',
+        color: '#4d63b8',
+        names: ['Trench Rim', 'Lantern-Lit Ledge', 'Deep Chasm Wall', 'Sunken Causeway']
     }
 };
 
@@ -456,8 +550,8 @@ export const REGION_TERRAINS = {
  * Repeated layout IDs weight selection without another RNG system.
  *
  * Terrain lists deliberately describe traversable environments.
- * Deep water, caverns and sea routes are legitimate travel geography
- * in Aethermoor and do not introduce additional movement restrictions.
+ * Deep water, caverns, sky-spans and sea routes are legitimate travel
+ * geography in Aethermoor and do not introduce movement restrictions.
  */
 export const REGION_GEOGRAPHY_PROFILES = {
     valley: {
@@ -518,7 +612,7 @@ export const REGION_GEOGRAPHY_PROFILES = {
     },
     underwater: {
         layouts: ['clustered', 'corridor'],
-        terrains: ['deepwater', 'reef', 'imperial']
+        terrains: ['deepwater', 'reef', 'kelp_forest', 'trench', 'imperial']
     },
     archipelago: {
         layouts: ['clustered', 'clustered', 'corridor'],
@@ -527,6 +621,46 @@ export const REGION_GEOGRAPHY_PROFILES = {
     far_coast: {
         layouts: ['radial', 'clustered', 'corridor'],
         terrains: ['coast', 'forest', 'hills', 'meadow']
+    },
+    desert: {
+        layouts: ['radial', 'corridor', 'clustered'],
+        terrains: ['desert', 'badlands', 'oasis', 'imperial']
+    },
+    badlands: {
+        layouts: ['corridor', 'clustered', 'corridor'],
+        terrains: ['badlands', 'cliff', 'desert', 'cavern', 'imperial']
+    },
+    deep_forest: {
+        layouts: ['clustered', 'radial', 'corridor'],
+        terrains: ['forest', 'river', 'hills', 'meadow', 'imperial']
+    },
+    jungle: {
+        layouts: ['clustered', 'corridor', 'clustered'],
+        terrains: ['jungle', 'river', 'marsh', 'cliff', 'imperial']
+    },
+    ashlands: {
+        layouts: ['corridor', 'clustered', 'corridor'],
+        terrains: ['ashland', 'cliff', 'mountain', 'cavern', 'imperial']
+    },
+    blight_wastes: {
+        layouts: ['clustered', 'corridor', 'radial'],
+        terrains: ['blight', 'ruins', 'imperial', 'cliff', 'ashland']
+    },
+    ruined_expanse: {
+        layouts: ['clustered', 'radial', 'corridor'],
+        terrains: ['ruins', 'urban', 'imperial', 'meadow', 'river']
+    },
+    tundra: {
+        layouts: ['radial', 'corridor', 'radial'],
+        terrains: ['tundra', 'snow', 'hills', 'river', 'imperial']
+    },
+    sky_islands: {
+        layouts: ['clustered', 'clustered', 'corridor'],
+        terrains: ['sky_isle', 'sky_bridge', 'meadow', 'cliff', 'imperial']
+    },
+    subterranean: {
+        layouts: ['corridor', 'clustered', 'corridor'],
+        terrains: ['cavern', 'underground_river', 'blight', 'imperial', 'urban']
     }
 };
 
@@ -1182,7 +1316,7 @@ export const AETHERMOOR_ACHIEVEMENTS = [
     achDef('zone_15', 'Far Country', 'Reach a Zone 15 region.', 'Fifteen regions deep. The maps back home end well before this point.', { hp: 20, def: 1 }, 'zone'),
     achDef('zone_high_peaks', 'Above the Snowline', 'Reach a mountain snowline or high-mountain region.', 'Thin air, deep snow, and a view that makes the climb worth it.', { hp: 10 }),
     achDef('zone_deep_waters', 'Strange Waters', 'Reach an ocean crossing, floating-city water, or inhabited underwater passage.', 'Sailing routes and drowned corridors that most frontier folk only ever hear about.', { hp: 10, luk: 1 }),
-    achDef('off_roader', 'Off-Roader', 'Swerve an Onward Crossroads road to pick your own destination flavor.', 'Let somebody else take the recommended route. You brought your own compass.', { luk: 1 }),
+    achDef('off_roader', 'Off-Roader', 'Swerve off the local roads to chart your own destination region.', 'Let somebody else take the recommended route. You brought your own compass.', { luk: 1 }),
     achDef('deja_vu', 'Déjà Vu', 'Enter a Splinter Variant of a regional flavor you have already visited.', 'Same Pre-Calamity bones, completely different locals holding the wrench.', { hp: 5, luk: 1 }),
     achDef('cache_1', 'Sharp Nose', 'Find your first Hidden Cache.', 'Somebody hid that well. Just not well enough.', { luk: 1 }, 'caches'),
     achDef('cache_10', 'Scavenger’s Eye', 'Find 10 Hidden Caches.', 'Ten hidden stashes liberated from ditches, stumps, and loose stones.', { hp: 5, luk: 1 }, 'caches'),

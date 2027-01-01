@@ -4035,7 +4035,7 @@ export function civilianExpensePacket() {
         'Magical conveniences are fictional civilian possessions, not combat equipment: no equipment slots, no combat statistics, and no Aether Matrices under ordinary circumstances. Never require one to traverse the regional map.',
         'Report newly agreed purchases once, including incidental shopping and takeaway provisions. Combine them into one affordable total inside <plan>. Example:',
         '<AETHERMOOR:EXPENSE amount="8" reason="Four packed house suppers" />',
-        'Do not charge quotations, gifts, previous purchases or UI transactions. Update SUPPLIES when carried possessions change.'
+        'Do not charge quotations, gifts, previous purchases or UI transactions. When carried possessions are gained, changed, or used up, emit one <AETHERMOOR:SUPPLY> delta per affected item inside <plan> (see Crew Status).'
     ].join('\n');
 }
 

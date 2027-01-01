@@ -1260,6 +1260,40 @@ export function travelNarrationPacket(result, state = null) {
         );
     }
 
+    if (result.chartedLandfall) {
+        const landfall = result.chartedLandfall;
+        const flavor = landfall.flavor;
+
+        lines.push(
+            `CHARTED LANDFALL: The crew has finished their fictional long-haul passage and stepped onto the ${landfall.arrivalDirection} outskirts of ${landfall.toRegion}.`,
+            `Regional geography: ${landfall.toGeography || 'local terrain'}.`,
+            `The regional settlement, ${landfall.settlementLabel}, lies somewhere ahead — the crew has NOT reached it yet.`,
+            ...(flavor
+                ? [
+                    `Regional flavor: ${flavor.label} — ${flavor.hook}`,
+                    ...(flavor.splinterVariant
+                        ? [
+                            'SPLINTER VARIANT: This flavor appeared earlier' +
+                                (flavor.previousRegionName
+                                    ? ` in ${flavor.previousRegionName}`
+                                    : '') +
+                                '. Twist it into a distinct splinter tradition, rival guild, or local mutation.'
+                        ]
+                        : [])
+                ]
+                : []),
+            ...(flavor?.customPitch
+                ? [
+                    `Authoritative regional premise: ${flavor.customPitch}`,
+                    'AETHERMOOR FILTER: Keep this premise strictly grounded in 300-years-post-Calamity Aethermoor — translate any out-of-genre ideas into authentic local peoples, ecology, or Pre-Calamity Imperial remnants; never break setting or add off-world sci-fi. Preserve this premise over conflicting procedural population or settlement assumptions.'
+                ]
+                : landfall.populace
+                    ? [`Regional folk / actors: ${landfall.populace.label} — ${landfall.populace.guidance}`]
+                    : []),
+            'Match whatever fictional travel mode the player established (flight, barge, caravan, coastal ship — never a portal). Do not teleport the crew to town.'
+        );
+    }
+
     if (result.borderRoad) {
         const opt = result.borderRoad;
         const targetName = opt.regionName || opt.settlementName || opt.flavorLabel;
@@ -3547,6 +3581,11 @@ export function crewLocationStatusLine(state) {
         : null;
     const hubLabel = primarySettlement?.label || 'town';
 
+    if (zoneRecord?.regionMap?.enRoute === true) {
+        const geo = zoneRecord.geography?.description || 'distant territory';
+        return `**Location:** En route toward ${regionName} (${geo}) — fictional long-haul passage. Not yet exploring the regional overland map; follow the player’s pace for travel or arrival at the outskirts without inventing encounters, quests, or settlement arrival.`;
+    }
+
     if (state.activeInstanceId) {
         const inst = state.instances?.[state.activeInstanceId];
         const instLabel = inst?.label || 'an instance';
@@ -3876,7 +3915,11 @@ export function regionalIdentityRequestPacket(state, zone) {
         ...(flavor ? [`Regional premise: ${flavor.hook}`] : []),
         ...(!flavor?.customPitch && populace
             ? [`Population inspiration: ${populace.guidance}`] : []),
+        ...(flavor?.customPitch
+            ? ['AETHERMOOR FILTER: Keep the custom premise 100% grounded in 300-years-post-Calamity Aethermoor — translate any out-of-genre ideas (i.e. "Mars with cute aliens", or "X-men academy") into authentic local peoples, ecology, or Pre-Calamity Imperial remnants; never break setting or add off-world sci-fi.']
+            : []),
         'Preserve established fiction, residents and places. An explicit custom regional premise takes precedence over conflicting procedural suggestions.',
+
         'Imagine what distinguishes this place independently of its current adventure. Give it concrete, reusable characteristics that could arise naturally during ordinary roleplay.',
         'Consider its peoples, appearance, social organization, everyday routines, relationships, customs, pleasures, necessities, hardships, architecture and attitudes toward strangers or Immortals. Choose what matters here; this is not a checklist.',
         'Prosperity need not imply kindness. Hardship need not preclude enjoyment. Customs may be welcoming, affectionate, eccentric, restrictive, predatory or otherwise appropriate to the premise. Different groups and individuals need not share the same attitudes.',
@@ -3909,7 +3952,38 @@ export function regionalIdentityContextPacket(state, atSettlement) {
     ].join('\n');
 }
 
+export function enRouteContextPacket(state) {
+    const record = state?.world?.zones?.[state.zone];
+    if (record?.regionMap?.enRoute !== true) return null;
+
+    const regionName = zoneDisplayName(state, state.zone);
+    const settlement = state.world?.settlements?.[record.primarySettlementId];
+    const flavor = record.flavor;
+    const arrivalDir = record.regionMap.entryDirection || 'outer';
+    const heading = record.arrivalFrom?.direction || null;
+
+    return [
+        `FICTIONAL LONG-HAUL PASSAGE — heading${heading ? ` ${heading}` : ''} toward ${regionName} (${record.geography?.description || 'distant region'}).`,
+        ...(settlement?.nameEstablished
+            ? [`Destination settlement ahead (not yet reached): ${settlement.label}.`]
+            : []),
+        ...(flavor
+            ? [`Destination flavor: ${flavor.label} — ${flavor.hook}`]
+            : []),
+        ...(flavor?.customPitch
+            ? [
+                `Authoritative destination premise: ${flavor.customPitch}`,
+                'AETHERMOOR FILTER: Keep this destination strictly grounded in 300-years-post-Calamity Aethermoor — translate any out-of-genre ideas into authentic local peoples, ecology, or Pre-Calamity Imperial remnants; never break setting or add off-world sci-fi.'
+            ]
+            : []),
+        `Planned approach edge: ${arrivalDir} outskirts.`,
+        'PACING & BOUNDARIES: The crew is traveling in pure fiction (flight, river barge, caravan, coastal packet ship). Follow the player’s pace: they may spend one or many replies traveling, resting, fishing, or socializing en route, or arrive at the outskirts when ready.',
+        'Do NOT invent combat encounters, quests, loot, or settlement arrival during this passage. Overland exploration, encounters, and regional story setup resume automatically once the player steps onto the new regional map.'
+    ].join('\n');
+}
+
 export function extendStayNarrationPacket(result) {
+
     if (!result) return null;
 
     const act = Number(result.stayAct || 2);
@@ -3979,6 +4053,7 @@ export function zoneSpineRequestPacket(state, targetZone) {
             : []),
         ...(flavor?.customPitch ? [
             'CUSTOM REGIONAL PREMISE: The player-selected premise above is authoritative. Preserve its inhabitants, circumstances, social character and relationship with outsiders. A settlement need not be welcoming or safe merely because it functions as a settlement.',
+            'AETHERMOOR FILTER: Keep the premise 100% grounded in 300-years-post-Calamity Aethermoor — translate any out-of-genre concepts into authentic local peoples, ecology, or Pre-Calamity Imperial remnants; never break genre or introduce off-world sci-fi.',
             'Interpret the following story ingredients through that premise. Disregard incompatible fictional assumptions while preserving the engine-owned adventure structure and combat boundaries.'
         ] : [
             'Mix these rolled regional seeds with the geography and flavor above as creative ingredients, not a rigid template.'

@@ -8275,6 +8275,27 @@ function gearItemSummary(item) {
             if (quickActions.childElementCount > 0) {
                 mapSection.appendChild(quickActions);
             }
+
+            if (regionMap.enRoute === true) {
+                const curZ = world.zones?.[state.zone];
+                const curS = curZ ? world.settlements?.[curZ.primarySettlementId] : null;
+                const curDiff = ZONE_DIFFICULTIES[curZ?.difficulty || 'standard'] || ZONE_DIFFICULTIES.standard;
+                const pitchLine = curZ?.flavor?.customPitch
+                    ? `\nPremise: ${curZ.flavor.customPitch}`
+                    : '';
+                host.appendChild(
+                    makeAethermoorSection(
+                        `EN ROUTE · ${zoneDisplayName(state, state.zone).toUpperCase()}`,
+                        `Heading${curZ?.arrivalFrom?.direction ? ` ${curZ.arrivalFrom.direction}` : ''} toward ${curZ?.geography?.description || 'distant territory'} · ` +
+                            `Settlement ahead: ${curS?.nameEstablished ? curS.label : 'Uncharted'} · ` +
+                            `Difficulty: ${curDiff.label} (${curDiff.note})` +
+                            pitchLine +
+                            '\nTravel at your own pace in chat (flight, barge, caravan) — no encounters, quests, or story setup trigger while en route. Click the highlighted entry tile below when you arrive and start exploring.',
+                        'quest'
+                    )
+                );
+            }
+
             host.appendChild(mapSection);
         }
 
@@ -8426,6 +8447,7 @@ function gearItemSummary(item) {
         if (nextSettlement?.locationId && nextZone) {
             const currentZone = world.zones?.[state.zone];
             const onwardOptions = Array.isArray(currentZone?.onwardOptions) ? currentZone.onwardOptions : [];
+            const isEnRoute = currentZone?.regionMap?.enRoute === true;
             const canChangeRoads = nextZone.visited !== true &&
                 !movementBlocked && !journey && !activeQueuedForChat?.crossing;
 
@@ -8434,10 +8456,10 @@ function gearItemSummary(item) {
             });
 
             if (nextZone.visited !== true && onwardOptions.length > 0) {
-                const activeId = currentZone.chosenOnwardId || onwardOptions[0].id;
                 const history = world.flavorHistory || {};
-
-                const activeDiffKey = currentZone.onwardDifficulty || 'standard';
+                const activeDiffKey = isEnRoute
+                    ? (currentZone.difficulty || 'standard')
+                    : (currentZone.onwardDifficulty || 'standard');
                 const selectedDiff = ZONE_DIFFICULTIES[activeDiffKey] || ZONE_DIFFICULTIES.standard;
                 const diffRow = el('div', { className: 'aethermoor-action-row' });
                 for (const diff of Object.values(ZONE_DIFFICULTIES)) {
@@ -8448,7 +8470,9 @@ function gearItemSummary(item) {
                         style: { marginTop: '0', textAlign: 'center', flex: '1 1 0' },
                         attrs: { 'aria-pressed': String(isPicked) },
                         disabled: !canChangeRoads,
-                        title: `Snapshots the next region or extended stay to crew level ${diff.offset >= 0 ? `+${diff.offset}` : diff.offset} (${diff.note}).`,
+                        title: isEnRoute
+                            ? `Updates this en-route region to crew level ${diff.offset >= 0 ? `+${diff.offset}` : diff.offset} (${diff.note}).`
+                            : `Snapshots the next region or extended stay to crew level ${diff.offset >= 0 ? `+${diff.offset}` : diff.offset} (${diff.note}).`,
                         onClick: async e => {
                             if (isPicked) return;
                             e.currentTarget.disabled = true;
@@ -8461,7 +8485,9 @@ function gearItemSummary(item) {
                                     action: 'set_difficulty',
                                     difficulty: diff.id
                                 },
-                                `Next region difficulty set to ${diff.label} (${diff.note}).`
+                                isEnRoute
+                                    ? `Destination difficulty updated to ${diff.label} (${diff.note}).`
+                                    : `Next region difficulty set to ${diff.label} (${diff.note}).`
                             );
                         }
                     },
@@ -8474,7 +8500,9 @@ function gearItemSummary(item) {
                     el('div', {
                         className: 'aethermoor-ui-heading',
                         style: { marginTop: '4px' },
-                        text: 'NEXT REGION / ACT DIFFICULTY (MECHANICAL ONLY)'
+                        text: isEnRoute
+                            ? 'DESTINATION DIFFICULTY (STILL EN ROUTE)'
+                            : 'NEXT REGION / ACT DIFFICULTY (MECHANICAL ONLY)'
                     }),
                     diffRow
                 );
@@ -8490,17 +8518,20 @@ function gearItemSummary(item) {
                     state.pendingQuestCompletions.length > 0;
                 const canExtendStay =
                     canChangeRoads &&
+                    !isEnRoute &&
                     atFreeSettlement &&
                     spineReady &&
                     !hasPendingCompletions;
 
-                const extendHint = !atFreeSettlement
-                    ? `Return to ${homeLabel} and resolve travel or combat to extend your stay.`
-                    : !spineReady
-                        ? 'Send a reply first to establish this region’s story spine.'
-                        : hasPendingCompletions
-                            ? 'Confirm pending quest completions before extending your stay.'
-                            : `Stay in ${regionName} (${homeLabel}) with your locals and reputation intact. Generates a fresh overland map, re-snapshots progression to Level ${state.crew.level} (${selectedDiff.label}), and starts Act ${nextAct}.`;
+                const extendHint = isEnRoute
+                    ? 'Step onto the regional map and reach its settlement first.'
+                    : !atFreeSettlement
+                        ? `Return to ${homeLabel} and resolve travel or combat to extend your stay.`
+                        : !spineReady
+                            ? 'Send a reply first to establish this region’s story spine.'
+                            : hasPendingCompletions
+                                ? 'Confirm pending quest completions before extending your stay.'
+                                : `Stay in ${regionName} (${homeLabel}) with your locals and reputation intact. Generates a fresh overland map, re-snapshots progression to Level ${state.crew.level} (${selectedDiff.label}), and starts Act ${nextAct}.`;
 
                 const extendBtn = makeAethermoorAction(
                     `Extend Stay in ${regionName} (Act ${nextAct})`,
@@ -8575,59 +8606,195 @@ function gearItemSummary(item) {
                     extendBtn
                 );
 
-                const slotSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
-                    onwardOptions.map(o => el('option', {
-                        value: o.id,
-                        text: `${o.direction} Road (${o.flavorLabel})`,
-                        selected: o.id === activeId
-                    }))
-                );
+                const currentFlavorId = isEnRoute ? (currentZone.flavor?.id || 'custom') : 'custom';
+                const currentProfile = isEnRoute ? (currentZone.geography?.profile || '') : '';
+                const currentDirection = isEnRoute ? (currentZone.arrivalFrom?.direction || '') : '';
+                const currentRegionName = isEnRoute && currentZone.nameSource === 'established'
+                    ? currentZone.name
+                    : '';
+                const currentSettlementName = isEnRoute && homeSettlement?.nameEstablished === true
+                    ? homeSettlement.label
+                    : '';
+                const currentPitch = isEnRoute ? (currentZone.flavor?.customPitch || '') : '';
+
+                const swerveHeadings = [
+                    ['East', 'East (arrive on West edge)'],
+                    ['Northeast', 'Northeast (arrive on Southwest edge)'],
+                    ['North', 'North (arrive on South edge)'],
+                    ['Northwest', 'Northwest (arrive on Southeast edge)'],
+                    ['West', 'West (arrive on East edge)'],
+                    ['Southwest', 'Southwest (arrive on Northeast edge)'],
+                    ['South', 'South (arrive on North edge)'],
+                    ['Southeast', 'Southeast (arrive on Northwest edge)']
+                ];
+
                 const flavorSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
+                    el('option', {
+                        value: 'custom',
+                        text: 'Flavor: Custom / Aether-Net Match (no Pre-Calamity card)',
+                        selected: currentFlavorId === 'custom'
+                    }),
                     Object.values(WORLD_FLAVORS).map(card => el('option', {
                         value: card.id,
-                        text: `${card.label}${history[card.id]?.usedCount > 0 ? ' (visited · splinter)' : ''}`
+                        text: `Flavor: ${card.label}${history[card.id]?.usedCount > 0 ? ' (visited · splinter)' : ''}`,
+                        selected: currentFlavorId === card.id
                     }))
                 );
                 const terrainSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
-                    el('option', { value: '', text: 'Terrain: Auto (match flavor)' }),
+                    el('option', {
+                        value: '',
+                        text: 'Terrain: Auto (match flavor, or river valley)',
+                        selected: currentProfile === ''
+                    }),
                     Object.entries(WORLD_GEOGRAPHY).map(([key, geo]) => el('option', {
                         value: key,
-                        text: `Terrain: ${geo.label}`
+                        text: `Terrain: ${geo.label}`,
+                        selected: currentProfile === key
                     }))
                 );
-                const pitchInput = el('input', {
+                const directionSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
+                    el('option', {
+                        value: '',
+                        text: 'Heading: Auto (random arrival edge)',
+                        selected: currentDirection === ''
+                    }),
+                    swerveHeadings.map(([dir, label]) => el('option', {
+                        value: dir,
+                        text: `Heading: ${label}`,
+                        selected: currentDirection === dir
+                    }))
+                );
+                const regionNameInput = el('input', {
                     type: 'text',
                     className: 'text_pole',
+                    maxLength: 60,
+                    value: currentRegionName,
                     style: { marginTop: '6px' },
-                    placeholder: 'Optional 1-line custom pitch (overrides default hook)'
+                    placeholder: 'Optional region name (leave blank for GM to name)'
                 });
-                const applySwerve = makeAethermoorAction('Apply Swerve', 'quest', async () => {
-                    applySwerve.disabled = true;
-                    try {
-                        await runAethermoorPanelCase(
-                            host,
-                            'world',
-                            {
-                                name: 'swerve_onward_road',
-                                kind: 'world',
-                                action: 'swerve_onward',
-                                optionId: slotSelect.value,
-                                flavorId: flavorSelect.value,
-                                ...(terrainSelect.value ? { profile: terrainSelect.value } : {}),
-                                ...(pitchInput.value.trim() ? { customPitch: pitchInput.value.trim() } : {})
-                            },
-                            'Onward road swerved.'
-                        );
-                    } finally {
-                        applySwerve.disabled = false;
+                const settlementNameInput = el('input', {
+                    type: 'text',
+                    className: 'text_pole',
+                    maxLength: 60,
+                    value: currentSettlementName,
+                    style: { marginTop: '6px' },
+                    placeholder: 'Optional settlement name (leave blank for GM to name)'
+                });
+                const pitchInput = el('textarea', {
+                    className: 'text_pole',
+                    rows: 3,
+                    maxLength: 500,
+                    value: currentPitch,
+                    style: { marginTop: '6px', resize: 'vertical' },
+                    placeholder: 'Optional regional premise / Aether-Net pitch (grounded in 300-years-post-Calamity Aethermoor)'
+                });
+
+                const canSwerveNow = canChangeRoads && !hasPendingCompletions;
+                const applySwerve = makeAethermoorAction(
+                    isEnRoute ? 'Update Charted Destination' : 'Swerve → Generate New Region',
+                    'quest',
+                    async () => {
+                        const pickedFlavor = flavorSelect.value;
+                        const pickedProfile = terrainSelect.value || null;
+                        const pickedDir = directionSelect.value || null;
+                        const pickedRegion = regionNameInput.value.trim();
+                        const pickedSettlement = settlementNameInput.value.trim();
+                        const pickedPitch = pitchInput.value.trim();
+
+                        const flavorLabel = pickedFlavor === 'custom'
+                            ? 'Custom / Aether-Net Match'
+                            : (WORLD_FLAVORS[pickedFlavor]?.label || pickedFlavor);
+                        const terrainLabel = pickedProfile
+                            ? (WORLD_GEOGRAPHY[pickedProfile]?.label || pickedProfile)
+                            : 'Auto';
+
+                        const journal = ensureQuestJournal(state);
+                        const unfinished = isEnRoute
+                            ? []
+                            : [...journal.accepted, ...journal.offered].filter(q =>
+                                (q.msq?.zone ?? q.seed?.zone) === state.zone &&
+                                ['offered', 'in_progress'].includes(q.status)
+                            );
+                        const storyOpen = !isEnRoute && currentZone.msq?.status === 'active';
+
+                        const confirmed = window.confirm([
+                            isEnRoute
+                                ? `Rebuild charted destination map (${pickedRegion || terrainLabel})?`
+                                : `Swerve and generate a new regional map (${pickedRegion || terrainLabel})?`,
+                            '',
+                            `Terrain: ${terrainLabel}`,
+                            `Flavor: ${flavorLabel}`,
+                            `Settlement: ${pickedSettlement || 'GM will name on arrival'}`,
+                            `Heading: ${pickedDir || 'Auto'}`,
+                            `Difficulty: ${selectedDiff.label} (${selectedDiff.note}) at Level ${state.crew.level}`,
+                            ...(pickedPitch ? ['', `Premise: ${pickedPitch.slice(0, 160)}${pickedPitch.length > 160 ? '…' : ''}`] : []),
+                            '',
+                            'Your journey stays 100% in fiction (barge, flight, caravan — no mobs or quests en route).',
+                            'Map exploration and story setup resume when you click the first tile on the new map.',
+                            ...(unfinished.length ? [
+                                '',
+                                'The following unfinished quests will be retired:',
+                                ...unfinished.map(q => `• ${q.title}`)
+                            ] : []),
+                            ...(storyOpen ? ['', 'The unfinished regional story will end.'] : []),
+                            ...(!isEnRoute ? ['', 'You cannot return to the previous region.'] : [])
+                        ].join('\n'));
+                        if (!confirmed) return;
+
+                        applySwerve.disabled = true;
+                        try {
+                            const out = await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                {
+                                    name: 'swerve_depart_region',
+                                    kind: 'world',
+                                    action: 'swerve_depart',
+                                    flavorId: pickedFlavor,
+                                    ...(pickedProfile ? { profile: pickedProfile } : {}),
+                                    ...(pickedDir ? { direction: pickedDir } : {}),
+                                    ...(pickedRegion ? { regionName: pickedRegion } : {}),
+                                    ...(pickedSettlement ? { settlementName: pickedSettlement } : {}),
+                                    ...(pickedPitch ? { customPitch: pickedPitch } : {})
+                                },
+                                isEnRoute
+                                    ? 'Charted destination updated.'
+                                    : 'New region map generated (En Route). Step onto tile 1 when you arrive in fiction.'
+                            );
+                            if (out && aethermoorQueuedMove) {
+                                clearAethermoorQueuedMove();
+                            }
+                        } finally {
+                            applySwerve.disabled = false;
+                        }
                     }
-                });
-                applySwerve.disabled = !canChangeRoads;
+                );
+                applySwerve.disabled = !canSwerveNow;
                 applySwerve.style.marginTop = '6px';
+                if (canSwerveNow) {
+                    applySwerve.style.borderColor = '#ffd166';
+                    applySwerve.style.color = '#ffd166';
+                }
 
                 onward.appendChild(el('details', { className: 'aethermoor-knowledge', style: { marginTop: '6px' } },
-                    el('summary', { className: 'aethermoor-ui-heading', text: 'SWERVE ROAD (OVERRIDE DICE)' }),
-                    slotSelect, flavorSelect, terrainSelect, pitchInput, applySwerve
+                    el('summary', {
+                        className: 'aethermoor-ui-heading',
+                        text: isEnRoute
+                            ? 'RE-CHART DESTINATION (STILL EN ROUTE)'
+                            : 'SWERVE · CHART EXPEDITION (GENERATE NEW REGION)'
+                    }),
+                    el('div', {
+                        className: 'aethermoor-ui-text',
+                        style: { marginTop: '6px' },
+                        text: 'Browse Aether-Net in chat first, or fill in your own terrain and premise. Immediately builds the new map and places you on its edge (En Route) so your journey stays purely fictional until you click tile 1.'
+                    }),
+                    flavorSelect,
+                    terrainSelect,
+                    directionSelect,
+                    regionNameInput,
+                    settlementNameInput,
+                    pitchInput,
+                    applySwerve
                 ));
             }
 
@@ -8647,7 +8814,6 @@ function gearItemSummary(item) {
                 ));
             }
         }
-    }
 
     function renderAethermoorTab(tab) {
         const views = ensureAethermoorTabViews();

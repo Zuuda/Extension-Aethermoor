@@ -952,13 +952,13 @@ export function qtikMaxIcePatchCharges(crew) {
 }
 
 /*
- * Keystones use the standard hybrid accessory budget.
- * Their ability is the build choice. No independent tuning or
- * quality roll competes with the stronger-copy acquisition rule.
+ * Keystones use the same hybrid accessory budget and Blacksmith
+ * finishes as other equipment slots.
  */
-export function keystoneAllocation(owner, rawStat) {
+export function keystoneAllocation(owner, rawStat, qualityRoll = 2) {
     assert(['tansy', 'qtik'].includes(owner), 'Invalid Keystone owner');
-    return gearAllocation(owner, 'ring1', rawStat, 2);
+    const slot = owner === 'tansy' ? 'neck' : 'amulet';
+    return gearAllocation(owner, slot, rawStat, qualityRoll);
 }
 
 export const SHADOW_UNLOCK_LEVEL = 10;
@@ -1398,14 +1398,14 @@ function sameGearAllocation(first, second) {
 }
 
 /*
- * Return purchasable ordinary finishes with their exact allocations.
+ * Return purchasable equipment finishes with their exact allocations.
  *
  * Resolve Standard first, then compare unlocked alternatives in order
  * of labor cost. Identical allocations retain their cheapest available
  * finish. Catalog order breaks equal-price ties.
  *
- * Keystone callers receive Standard only, using the accessory's
- * existing hybrid allocation rather than an ordinary slot profile.
+ * All 13 crew slots (including Keystone Trinkets) share the same
+ * unlocked finish pool and redundancy rules.
  *
  * This function is read-only and suitable for both live transaction
  * validation and UI previews.
@@ -1437,21 +1437,7 @@ export function availableEquipmentFinishes(
         `Invalid equipment finish slot: ${owner}.${slot}`
     );
 
-    const isKeystone =
-        (owner === 'tansy' && slot === 'neck') ||
-        (owner === 'qtik' && slot === 'amulet');
-
-    if (isKeystone) {
-        const standard = equipmentFinishDefinition('standard');
-
-        return [{
-            ...standard,
-            allocation: keystoneAllocation(owner, rawStat)
-        }];
-    }
-
     const benefits = privileges ?? achievementPrivileges(crew);
-
     const candidates = Object.keys(EQUIPMENT_FINISHES)
         .map(id => equipmentFinishDefinition(id))
         .filter(finish =>
@@ -3329,11 +3315,6 @@ export function blacksmithEquipmentQuote(
             'Keystone Trinkets require an Uncommon or better Aether Matrix'
         );
 
-        assert(
-            finishId === 'standard',
-            'Keystone Trinkets use the Standard hybrid allocation'
-        );
-
         const selectedAbility = isRefit
             ? existingItem.trinket?.id
             : abilityId;
@@ -3493,16 +3474,10 @@ export function lootBonus(
 
     /*
      * `variant` remains accepted so callers and saved records stay
-     * structurally compatible. Ordinary generated gear now gets its
-     * resolved hybrid allocation from the slot profile.
+     * structurally compatible. All crew gear slots resolve their
+     * hybrid allocation and finish from the slot profile.
      */
-    const isKeystoneSlot =
-        (owner === 'tansy' && slot === 'neck') ||
-        (owner === 'qtik' && slot === 'amulet');
-
-    const allocation = isKeystoneSlot
-        ? keystoneAllocation(owner, stat)
-        : gearAllocation(owner, slot, stat, qualityRoll);
+    const allocation = gearAllocation(owner, slot, stat, qualityRoll);
 
     return {
         crewAtk: allocation.atk,

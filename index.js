@@ -318,7 +318,7 @@ import { createAethermoorUi } from './ui.js';
  * - Genuine commissions establish original region and settlement
  *   provenance. Refits preserve identity, provenance, appearance,
  *   owner, current location and Keystone ability while replacing
- *   mechanical power and applicable ordinary equipment finishes.
+ *   mechanical power and equipment finish.
  * - Refit history tracks total refits and distinct refit regions.
  *   The previous Matrix is destroyed, never returned to inventory.
  * - BLACKSMITH_RULES owns equipment reclamation and minimum refit
@@ -384,9 +384,9 @@ import { createAethermoorUi } from './ui.js';
  * - Permanent XP privileges never modify level thresholds or death
  *   penalties.
  * - Equipment finishes select existing gearAllocation() outcomes.
- *   Standard is always available. Alternative ordinary finishes
- *   require earned privileges and must produce a distinct result.
- *   Keystones always use the standard hybrid allocation.
+ *   Standard is always available. Alternative finishes require
+ *   earned privileges, apply to all 13 crew slots (including
+ *   Keystones), and must produce a distinct result.
  * - availableEquipmentFinishes() and resolveEquipmentFinish() own
  *   finish eligibility and rounding-related duplicate suppression.
  * - Blacksmith reputation and achievement discounts share a combined

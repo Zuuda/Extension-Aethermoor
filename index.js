@@ -148,6 +148,7 @@ import {
     zoneSpineRequestPacket,
     regionalIdentityRequestPacket,
     regionalIdentityContextPacket,
+    enRouteContextPacket,
     stockNamingRequestPacket,
     regionNodeDisplayLabel,
     equippedKitLine,
@@ -769,13 +770,23 @@ function ensureOnwardOptions(state, zoneNumber) {
 function currentPhysicalRegionDepth(state) {
     const zone = Number(state?.zone || 1);
     const record = state?.world?.zones?.[zone];
-    if (Number.isInteger(record?.regionDepth) && record.regionDepth >= 1) {
+    if (record?.regionMap?.enRoute === true) {
+        const prev = state?.world?.zones?.[zone - 1];
+        if (Number.isInteger(prev?.regionDepth) && prev.regionDepth >= 1) {
+            return prev.regionDepth;
+        }
+    }
+    if (
+        record?.regionMap?.enRoute !== true &&
+        Number.isInteger(record?.regionDepth) &&
+        record.regionDepth >= 1
+    ) {
         return record.regionDepth;
     }
     const visitedDistinct = Object.values(state?.world?.zones || {}).filter(
-        z => z?.visited === true && !z.continuedFromZone
+        z => z?.visited === true && z.regionMap?.enRoute !== true && !z.continuedFromZone
     ).length;
-    return visitedDistinct > 0 ? visitedDistinct : zone;
+    return visitedDistinct > 0 ? visitedDistinct : Math.max(1, zone - (record?.regionMap?.enRoute === true ? 1 : 0));
 }
 
 function retireUnfinishedZoneBusiness(state, fromZone, reason) {
@@ -825,7 +836,7 @@ function resolveWorldAction(test) {
         'World action requires saved state'
     );
     assert(
-        ['select_onward', 'swerve_onward', 'set_difficulty', 'extend_stay'].includes(test.action),
+        ['select_onward', 'swerve_onward', 'swerve_depart', 'set_difficulty', 'extend_stay'].includes(test.action),
         `Unsupported world action: ${test.action}`
     );
 
@@ -1029,12 +1040,23 @@ function resolveWorldAction(test) {
     if (test.action === 'set_difficulty') {
         const diff = ZONE_DIFFICULTIES[test.difficulty];
         assert(diff, `Unknown zone difficulty: ${test.difficulty}`);
-        currentZone.onwardDifficulty = diff.id;
+
+        if (currentZone.regionMap?.enRoute === true) {
+            const snapshot = regionalProgressionSnapshot(
+                state.zone,
+                int(state.crew?.level, 'regional entry crew level', 1),
+                diff.id
+            );
+            Object.assign(currentZone, snapshot);
+        } else {
+            currentZone.onwardDifficulty = diff.id;
+        }
 
         return {
             ok: true,
             action: 'set_difficulty',
             difficulty: diff.id,
+            appliedToCurrent: currentZone.regionMap?.enRoute === true,
             state
         };
     }
@@ -1055,13 +1077,251 @@ function resolveWorldAction(test) {
         };
     }
 
+    if (test.action === 'swerve_depart') {
+        assert(
+            !Array.isArray(state.pendingQuestCompletions) ||
+            state.pendingQuestCompletions.length === 0,
+            'Confirm pending quest completions before swerving to a new region'
+        );
+
+        const replacingEnRoute = currentZone.regionMap?.enRoute === true;
+        const fromZone = replacingEnRoute
+            ? (currentZone.arrivalFrom?.zone ?? Math.max(1, state.zone - 1))
+            : state.zone;
+        const toZone = replacingEnRoute ? state.zone : state.zone + 1;
+
+        assert(
+            ZONES[toZone],
+            'Cannot chart beyond the supported campaign zone limit'
+        );
+
+        const flavorId = test.flavorId || 'custom';
+        const isCustomFlavor = flavorId === 'custom';
+        const flavorCard = isCustomFlavor ? null : WORLD_FLAVORS[flavorId];
+        assert(
+            isCustomFlavor || flavorCard,
+            `Unknown flavor card: ${flavorId}`
+        );
+
+        const cleanOptionalName = value => {
+            if (typeof value !== 'string') return null;
+            const cleaned = value
+                .replace(/[\r\n]+/g, ' ')
+                .replace(/[<>]/g, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim()
+                .slice(0, 60);
+            return cleaned.length >= 2 ? cleaned : null;
+        };
+
+        const customPitch = typeof test.customPitch === 'string' &&
+            test.customPitch.trim().length > 0
+            ? test.customPitch
+                .replace(/[\r\n]+/g, ' ')
+                .replace(/[<>]/g, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim()
+                .slice(0, 500)
+            : null;
+        const namedRegion = cleanOptionalName(test.regionName);
+        const namedSettlement = cleanOptionalName(test.settlementName);
+
+        const fallbackFrom = state.world.zones[fromZone] || currentZone;
+        const candidates = nextCandidateProfiles(fallbackFrom);
+        const profile = test.profile && WORLD_GEOGRAPHY[test.profile]
+            ? test.profile
+            : flavorCard
+                ? (
+                    candidates.find(entry => flavorCard.terrains.includes(entry)) ||
+                    flavorCard.terrains[0] ||
+                    'valley'
+                )
+                : 'valley';
+        const geo = WORLD_GEOGRAPHY[profile];
+        assert(geo, `Unknown geography profile: ${profile}`);
+
+        const allDirections = Object.keys(REGION_ENTRY_DIRECTIONS);
+        const direction =
+            test.direction && REGION_ENTRY_DIRECTIONS[test.direction]
+                ? test.direction
+                : worldChoice(state.world, `swerve-dir:${toZone}:${profile}`, allDirections);
+
+        if (!replacingEnRoute) {
+            state = retireUnfinishedZoneBusiness(
+                state,
+                fromZone,
+                'Departed on a charted expedition.'
+            );
+        }
+
+        const nextSettlementId = `settlement-z${toZone}-primary`;
+        const nextLocationId = `outpost-z${toZone}`;
+        const priorZoneRecord = state.world.zones[fromZone];
+        const history = flavorCard ? state.world.flavorHistory?.[flavorCard.id] : null;
+        const preservedDifficulty = replacingEnRoute
+            ? (currentZone.difficulty || priorZoneRecord?.onwardDifficulty || REGION_PROGRESSION.defaultDifficulty)
+            : (priorZoneRecord?.onwardDifficulty || REGION_PROGRESSION.defaultDifficulty);
+        const preservedDepth = replacingEnRoute ? currentZone.regionDepth : null;
+
+        // Clean any stale nodes or unvisited onward zone placeholders before rebuilding.
+        if (state.places) {
+            delete state.places[nextLocationId];
+            for (const key of Object.keys(state.places)) {
+                if (key.startsWith(`region-z${toZone}-`)) {
+                    delete state.places[key];
+                }
+            }
+        }
+        if (replacingEnRoute) {
+            const staleNext = toZone + 1;
+            if (state.world.zones[staleNext]?.visited !== true) {
+                delete state.world.zones[staleNext];
+                delete state.world.settlements[`settlement-z${staleNext}-primary`];
+                if (Array.isArray(state.routeEdges)) {
+                    const staleOutpost = `outpost-z${staleNext}`;
+                    state.routeEdges = state.routeEdges.filter(
+                        edge => edge.fromId !== staleOutpost && edge.toId !== staleOutpost
+                    );
+                }
+            }
+        }
+        if (state.cosmeticStockNames?.[toZone]) {
+            delete state.cosmeticStockNames[toZone];
+        }
+
+        const flavorRecord = isCustomFlavor
+            ? {
+                id: 'custom',
+                label: customPitch ? 'Charted Region (Custom)' : `Charted ${geo.label}`,
+                hook: customPitch || `A distant ${geo.label} charted across Aethermoor’s post-Calamity frontier.`,
+                rumor: customPitch || `Player-charted ${geo.label} reached by long-haul passage.`,
+                transitBridge: null,
+                customPitch,
+                splinterVariant: false,
+                previousRegionName: null,
+                swerved: true
+            }
+            : {
+                id: flavorCard.id,
+                label: customPitch ? `Custom · ${flavorCard.label}` : flavorCard.label,
+                hook: customPitch || flavorCard.hook,
+                rumor: customPitch || flavorCard.rumor,
+                transitBridge: flavorCard.transitBridge || null,
+                customPitch,
+                splinterVariant: Boolean(history && history.usedCount > 0),
+                previousRegionName: history?.lastRegionName || null,
+                swerved: true
+            };
+
+        state.world.zones[toZone] = {
+            id: `zone-${toZone}`,
+            number: toZone,
+            name: namedRegion || `Uncharted ${geo.label}`,
+            levelRange: [5 * toZone - 4, 5 * toZone],
+            primarySettlementId: nextSettlementId,
+            nameSource: namedRegion ? 'established' : 'pending_arrival',
+            visited: false,
+            regionStart: toZone,
+            geography: {
+                profile,
+                description: geo.label,
+                transitionFrom: null,
+                compatibleNext: [...geo.next]
+            },
+            flavor: flavorRecord,
+            arrivalFrom: {
+                zone: fromZone,
+                direction,
+                swerved: true,
+                longHaul: true
+            }
+        };
+
+        state.world.settlements[nextSettlementId] = {
+            id: nextSettlementId,
+            zone: toZone,
+            locationId: nextLocationId,
+            label: namedSettlement || `Uncharted ${geo.label} settlement`,
+            primary: true,
+            nameEstablished: Boolean(namedSettlement),
+            reputationKey: nextSettlementId
+        };
+
+        state.reputation ||= {};
+        state.reputation[nextSettlementId] ||= { tier: 'Unknown', steps: 0 };
+
+        if (replacingEnRoute) {
+            const snapshot = regionalProgressionSnapshot(
+                toZone,
+                int(state.crew?.level, 'regional entry crew level', 1),
+                preservedDifficulty
+            );
+            Object.assign(state.world.zones[toZone], snapshot);
+            state.world.zones[toZone].regionDepth =
+                Number.isInteger(preservedDepth)
+                    ? preservedDepth
+                    : currentPhysicalRegionDepth({ zone: fromZone, world: state.world }) + 1;
+            state.world.zones[toZone].visited = true;
+        } else {
+            establishRegionalArrival(state, fromZone, toZone, { deferLandfall: true });
+        }
+
+        state.zone = toZone;
+        state.currentJourney = null;
+        state.activeInstanceId = null;
+        delete state.curioBriefedForVisit;
+        if (state.gmQuestProposals) state.gmQuestProposals.pending = null;
+        if (
+            state.encounter &&
+            ['cleared', 'fled', 'dead'].includes(state.encounter.status)
+        ) {
+            state.encounter = null;
+        }
+
+        // Long-haul travel heals Q'tik and reforms loose weasels (never Tansy's persistent Veil).
+        if (state.crew?.qtik?.hp > 0 && state.crew?.tansy?.hp > 0) {
+            const stats = derived(state.crew);
+            state.crew.qtik.hp = stats.qtikMaxHp;
+            const totalSlots = 3 + Math.floor((state.crew.level || 1) / 2);
+            const looseCap = Math.max(0, totalSlots - shadowMechanics(state.crew).slots);
+            if (state.crew.weasels) {
+                state.crew.weasels.max = totalSlots;
+                if (state.crew.weasels.active < looseCap) {
+                    state.crew.weasels.active = looseCap;
+                }
+            }
+        }
+
+        ensureWorldRecords(state);
+        const entrance = installRegionalEntrance(state, toZone, direction, {
+            featureNote: 'Long-haul arrival point (charted expedition)'
+        });
+        state.world.zones[toZone].regionMap.enRoute = true;
+        state.currentLocationId = entrance.id;
+        state.currentPosition = { nodeId: entrance.id };
+
+        return {
+            ok: true,
+            created: true,
+            action: 'swerve_depart',
+            replacedEnRoute: replacingEnRoute,
+            fromZone,
+            toZone,
+            direction,
+            arrivalDirection: state.world.zones[toZone].regionMap.entryDirection,
+            regionName: zoneDisplayName(state, toZone),
+            settlementName: state.world.settlements[nextSettlementId].label,
+            state
+        };
+    }
+
     const flavorId = test.flavorId || 'frontier';
     const flavor = WORLD_FLAVORS[flavorId];
     assert(flavor, `Unknown flavor card: ${flavorId}`);
 
     const customPitch = typeof test.customPitch === 'string' &&
         test.customPitch.trim().length > 0
-        ? test.customPitch.trim().slice(0, 220)
+        ? test.customPitch.trim().slice(0, 500)
         : null;
 
     const candidates = nextCandidateProfiles(currentZone);
@@ -1109,22 +1369,97 @@ function resolveWorldAction(test) {
     };
 }
 
+function applyLandfallSideEffects(state, zoneNumber) {
+    const world = state.world;
+    const destination = world?.zones?.[zoneNumber];
+    if (!destination) return;
+
+    const flavor = destination.flavor;
+    if (
+        flavor?.id &&
+        flavor.id !== 'frontier' &&
+        flavor.id !== 'custom'
+    ) {
+        world.flavorHistory ||= {};
+        const prior = world.flavorHistory[flavor.id];
+
+        flavor.splinterVariant = Boolean(
+            prior && prior.usedCount > 0
+        );
+        flavor.previousRegionName =
+            prior?.lastRegionName || null;
+
+        world.flavorHistory[flavor.id] = {
+            usedCount: (prior?.usedCount || 0) + 1,
+            lastZone: zoneNumber,
+            lastRegionName:
+                destination.nameSource === 'established'
+                    ? destination.name
+                    : null
+        };
+    }
+
+    const startingSteps = startingReputationSteps(state.crew);
+    if (startingSteps > 0) {
+        const settlement =
+            world.settlements[destination.primarySettlementId];
+
+        if (settlement) {
+            state.reputation ||= {};
+            state.reputation[settlement.reputationKey] ||= {
+                tier: 'Unknown',
+                steps: 0
+            };
+
+            applyReputationSteps(
+                state.reputation[settlement.reputationKey],
+                startingSteps,
+                settlement.reputationKey
+            );
+        }
+    }
+}
+
+function completeEnRouteLandfall(state, zoneRecord) {
+    if (zoneRecord?.regionMap?.enRoute !== true) return null;
+
+    zoneRecord.regionMap.enRoute = false;
+    applyLandfallSideEffects(state, zoneRecord.number);
+
+    state.stats ||= {};
+    if (zoneRecord.flavor?.swerved === true) {
+        state.stats.offRoader = true;
+    }
+
+    return {
+        toZone: zoneRecord.number,
+        toRegion: zoneDisplayName(state, zoneRecord.number),
+        toGeography: zoneRecord.geography?.description || null,
+        arrivalDirection: zoneRecord.regionMap.entryDirection || 'outer',
+        settlementLabel: savedPrimarySettlement(state, zoneRecord.number).label,
+        flavor: zoneRecord.flavor ? clone(zoneRecord.flavor) : null,
+        populace: clone(zoneSpineBlueprint(state.world, zoneRecord.number).populace)
+    };
+}
+
 /*
  * Establish the progression of a newly visited region exactly once.
  *
- * Both physical border crossings, same-region continuations, and
- * historical saved journeys use this transaction. Preparing an onward
- * destination must never count as arrival, consume flavor history or
- * establish progression.
+ * Both physical border crossings, same-region continuations, charted
+ * expeditions and historical saved journeys use this transaction.
+ * Preparing an onward destination must never count as arrival, consume
+ * flavor history or establish progression.
  *
  * Starting reputation privileges apply only on physical first arrival
- * at a new region, never on a same-region continuation.
+ * at a new region, never on a same-region continuation. When a charted
+ * expedition begins in enRoute transit, flavor history and starting
+ * reputation wait for completeEnRouteLandfall() on the first map step.
  */
 function establishRegionalArrival(
     state,
     fromZone,
     destinationZone,
-    { sameRegionContinuation = false } = {}
+    { sameRegionContinuation = false, deferLandfall = false } = {}
 ) {
     const world = state.world;
     const previous = world?.zones?.[fromZone];
@@ -1171,51 +1506,8 @@ function establishRegionalArrival(
         : prevDepth + 1;
     destination.visited = true;
 
-    const flavor = destination.flavor;
-
-    if (!sameRegionContinuation && flavor?.id && flavor.id !== 'frontier') {
-        world.flavorHistory ||= {};
-
-        const prior = world.flavorHistory[flavor.id];
-
-        flavor.splinterVariant = Boolean(
-            prior && prior.usedCount > 0
-        );
-
-        flavor.previousRegionName =
-            prior?.lastRegionName || null;
-
-        world.flavorHistory[flavor.id] = {
-            usedCount: (prior?.usedCount || 0) + 1,
-            lastZone: destinationZone,
-            lastRegionName:
-                destination.nameSource === 'established'
-                    ? destination.name
-                    : null
-        };
-    }
-
-    const startingSteps = sameRegionContinuation
-        ? 0
-        : startingReputationSteps(state.crew);
-
-    if (startingSteps > 0) {
-        const settlement =
-            world.settlements[destination.primarySettlementId];
-
-        if (settlement) {
-            state.reputation ||= {};
-            state.reputation[settlement.reputationKey] ||= {
-                tier: 'Unknown',
-                steps: 0
-            };
-
-            applyReputationSteps(
-                state.reputation[settlement.reputationKey],
-                startingSteps,
-                settlement.reputationKey
-            );
-        }
+    if (!sameRegionContinuation && !deferLandfall) {
+        applyLandfallSideEffects(state, destinationZone);
     }
 
     return destination;
@@ -1559,8 +1851,11 @@ const REGION_ENTRY_DIRECTIONS = {
     North:     { label: 'South',     dx: 0,  dy: 1 },
     Northeast: { label: 'Southwest', dx: -1, dy: 1 },
     East:      { label: 'West',      dx: -1, dy: 0 },
-    Northwest: { label: 'Southeast', dx: 1,  dy: 1 },
-    West:      { label: 'East',      dx: 1,  dy: 0 }
+    Southeast: { label: 'Northwest', dx: -1, dy: -1 },
+    South:     { label: 'North',     dx: 0,  dy: -1 },
+    Southwest: { label: 'Northeast', dx: 1,  dy: -1 },
+    West:      { label: 'East',      dx: 1,  dy: 0 },
+    Northwest: { label: 'Southeast', dx: 1,  dy: 1 }
 };
 
 /*
@@ -1569,7 +1864,7 @@ const REGION_ENTRY_DIRECTIONS = {
  * roads remain untouched. The entrance is excluded from Cartographer.
  * Regional travel is intentionally forward-only.
  */
-function installRegionalEntrance(state, zone, direction) {
+function installRegionalEntrance(state, zone, direction, { featureNote = null } = {}) {
     const record = savedZoneRecord(state, zone);
     const map = record.regionMap;
     const vector = REGION_ENTRY_DIRECTIONS[direction];
@@ -1631,7 +1926,7 @@ function installRegionalEntrance(state, zone, direction) {
         onwardOptionId: null,
         seededEvent: null,
         seededConsumed: true,
-        featureNote: 'Arrival road from the previous region'
+        featureNote: featureNote || 'Arrival road from the previous region'
     };
 
     map.nodes[id] = entrance;
@@ -4458,7 +4753,10 @@ function evaluateAethermoorAchievements(
 
     const visitedGeographies = new Set(
         Object.values(afterState.world?.zones || {})
-            .filter(zoneRec => zoneRec?.visited === true)
+            .filter(zoneRec =>
+                zoneRec?.visited === true &&
+                zoneRec.regionMap?.enRoute !== true
+            )
             .map(zoneRec => zoneRec?.geography?.profile)
     );
 
@@ -4557,12 +4855,16 @@ function evaluateAethermoorAchievements(
         off_roader:
             Boolean(stats.offRoader) ||
             Object.values(afterState.world?.zones || {}).some(z =>
+                (z?.visited === true && z.regionMap?.enRoute !== true && z?.flavor?.swerved === true) ||
                 (z?.onwardOptions || []).some(o => o?.swerved === true)
             ),
         deja_vu:
             Boolean(stats.dejaVu) ||
             Object.values(afterState.world?.zones || {}).some(
-                z => z?.visited === true && z?.flavor?.splinterVariant === true
+                z =>
+                    z?.visited === true &&
+                    z.regionMap?.enRoute !== true &&
+                    z?.flavor?.splinterVariant === true
             ),
         cache_1: stats.caches >= 1,
         cache_10: stats.caches >= 10,
@@ -10356,6 +10658,10 @@ function resolveTravelStep(test) {
         state.currentJourney = null;
         delete state.curioBriefedForVisit;
 
+        const chartedLandfall = regionMap.enRoute === true
+            ? completeEnRouteLandfall(state, savedZoneRecord(state, state.zone))
+            : null;
+
         targetNode.explored = true;
         state.places[targetNode.id] ||= {
             id: targetNode.id,
@@ -10415,6 +10721,7 @@ function resolveTravelStep(test) {
             destinationId: targetNode.id,
             destinationLabel,
             ...(passedThrough.length > 0 ? { passedThrough } : {}),
+            ...(chartedLandfall ? { chartedLandfall } : {}),
             ...(borderRoad ? { borderRoad } : {}),
             ...(regionMap.layoutRevision >= 3
                 ? {
@@ -18971,6 +19278,9 @@ function resolveSyncLocation(test) {
     state = applyArrivalLocation(state, test.destinationId, outcome);
 
     const regionMap = state.world?.zones?.[state.zone]?.regionMap;
+    if (regionMap?.enRoute === true) {
+        completeEnRouteLandfall(state, savedZoneRecord(state, state.zone));
+    }
     if (regionMap?.nodes?.[test.destinationId]) {
         regionMap.nodes[test.destinationId].explored = true;
     }
@@ -21560,8 +21870,10 @@ function composeAethermoorMemo(entries, state = null) {
         '- Preserve distinct quest objectives and completion conditions. The player decides whether to accept or decline offers. The System pays registered rewards invisibly; ordinary NPCs cannot see System cards or administer their payouts.',
         '- Resolve fights involving the crew through the encounter system. Use REQUEST_ENCOUNTER for new fictional confrontations only when that tool is available. Other people’s independent battles are ordinary fiction.',
         '- Equipment, combat consumables, lodging and Aether-Net transactions use engine prices and UI payment. Price civilian commerce according to the Civilian Silver Standard and report purchases through EXPENSE.',
+        '- AETHER-NET REGIONAL BOARDS: If the crew searches Aether-Net or asks brokers/travelers for regions matching a vibe or prompt, index real, player-charted regions across this 300-years-post-Calamity continent (never portals, off-world planets, or sci-fi breaks). Translate any out-of-genre prompt (e.g. "Mars, aliens") into its nearest authentic post-Calamity Aethermoor match and give a region name, main settlement name, local vibe, rough distance, and compass bearing—without starting travel, proposing a quest, or breaking setting.',
         '- Put all AETHERMOOR reports inside the page footer’s single <plan> block. Keep administrative instructions and reporting tags out of story prose.'
     ].join('\n'));
+
 
     if (state?.crew) {
         const statusLine = aethermoorUi.aethermoorStatusReadouts(state).map(r => {
@@ -21607,6 +21919,7 @@ function composeAethermoorMemo(entries, state = null) {
         npc_introduction_context: '- NPC & Player Seeds',
         social_context: '- Established Locals',
         regional_identity_context: '- Regional Identity & Everyday Life',
+        en_route_context: '- Long-Haul Passage (En Route)',
         instance_identity: '- Saved Instance Identity',
         zone_spine_context: '- Regional Story Spine',
         subplot_context: '- Ongoing Subplots'
@@ -23886,14 +24199,40 @@ globalThis.aethermoorMechanicsInterceptor =
             }
         }
 
+        const isEnRoute =
+            contextState?.world?.zones?.[contextState.zone]?.regionMap?.enRoute === true;
+
+        /*
+         * While en route on a fictional long-haul passage, keep civilian
+         * commerce, supplies, subplots, and passenger seeds active while
+         * suppressing encounters, quest proposals, and new-region setup
+         * until the player steps onto the new overland map.
+         */
+        if (isEnRoute) {
+            const passagePacket = enRouteContextPacket(contextState);
+            if (passagePacket) {
+                entries.push({
+                    id: `en-route-context-${contextState.zone}`,
+                    type: 'en_route_context',
+                    packet: passagePacket
+                });
+            }
+            entries.push({
+                id: `civilian-expense-en-route-${contextState.zone}`,
+                type: 'economy_reference',
+                packet: civilianExpensePacket()
+            });
+        }
+
         /*
          * The narrator may create fictional complications, but only a
          * restricted request can turn one into an engine encounter.
-         * Keep this unavailable during travel, inside instances, or while
-         * another encounter is unresolved.
+         * Keep this unavailable during travel, en route transit, inside
+         * instances, or while another encounter is unresolved.
          */
         if (
             contextState &&
+            !isEnRoute &&
             !contextState.currentJourney &&
             !contextState.activeInstanceId &&
             !['active', 'spotted'].includes(
@@ -23922,7 +24261,7 @@ globalThis.aethermoorMechanicsInterceptor =
                 packet: npcIntroductionPacket(profiles, immortalProfile, nameRows)
             });
         }
- 
+
         /*
          * Supply the interaction rule on ordinary settlement replies,
          * not only after a quest result has already been queued. Include
@@ -23931,12 +24270,14 @@ globalThis.aethermoorMechanicsInterceptor =
          */
         if (
             contextState &&
+            !isEnRoute &&
             !contextState.currentJourney &&
             !contextState.activeInstanceId &&
             !['active', 'spotted'].includes(
                 contextState.encounter?.status
             )
         ) {
+
             const settlement = Object.values(
                 contextState.world?.settlements || {}
             ).find(entry =>
@@ -24153,6 +24494,7 @@ globalThis.aethermoorMechanicsInterceptor =
          */
         if (
             contextState &&
+            !isEnRoute &&
             !contextState.currentJourney &&
             !contextState.activeInstanceId &&
             !hasLiveEncounter(contextState)

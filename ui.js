@@ -8054,8 +8054,10 @@ function gearItemSummary(item) {
                         (currentTerrain ? ` · ${currentTerrain.label}` : '')
                     : 'Return to a regional road to use fast-retrace movement.';
 
+            const stayAct = Number(world.zones?.[state.zone]?.stayAct || 1);
+            const actSuffix = stayAct > 1 ? ` · Act ${stayAct}` : '';
             const mapSection = makeAethermoorSection(
-                `REGIONAL MAP · ${zoneDisplayName(state, state.zone)} (${exploredCount}/${interiorNodes.length})`,
+                `REGIONAL MAP · ${zoneDisplayName(state, state.zone)}${actSuffix} (${exploredCount}/${interiorNodes.length})`,
                 regionalLayout
                     ? `${regionalLayout.label}\n${locationText}`
                     : locationText,
@@ -8436,6 +8438,7 @@ function gearItemSummary(item) {
                 const history = world.flavorHistory || {};
 
                 const activeDiffKey = currentZone.onwardDifficulty || 'standard';
+                const selectedDiff = ZONE_DIFFICULTIES[activeDiffKey] || ZONE_DIFFICULTIES.standard;
                 const diffRow = el('div', { className: 'aethermoor-action-row' });
                 for (const diff of Object.values(ZONE_DIFFICULTIES)) {
                     const isPicked = diff.id === activeDiffKey;
@@ -8445,7 +8448,7 @@ function gearItemSummary(item) {
                         style: { marginTop: '0', textAlign: 'center', flex: '1 1 0' },
                         attrs: { 'aria-pressed': String(isPicked) },
                         disabled: !canChangeRoads,
-                        title: `Snapshots the next region to crew level ${diff.offset >= 0 ? `+${diff.offset}` : diff.offset} on arrival (${diff.note}).`,
+                        title: `Snapshots the next region or extended stay to crew level ${diff.offset >= 0 ? `+${diff.offset}` : diff.offset} (${diff.note}).`,
                         onClick: async e => {
                             if (isPicked) return;
                             e.currentTarget.disabled = true;
@@ -8471,11 +8474,106 @@ function gearItemSummary(item) {
                     el('div', {
                         className: 'aethermoor-ui-heading',
                         style: { marginTop: '4px' },
-                        text: 'NEXT REGION DIFFICULTY (MECHANICAL ONLY)'
+                        text: 'NEXT REGION / ACT DIFFICULTY (MECHANICAL ONLY)'
                     }),
                     diffRow
                 );
 
+                const regionName = zoneDisplayName(state, state.zone);
+                const homeSettlement = world.settlements?.[currentZone.primarySettlementId];
+                const homeLabel = homeSettlement?.label || 'the settlement';
+                const nextAct = (Number(currentZone.stayAct) || 1) + 1;
+                const atFreeSettlement = Boolean(freeZoneSettlement(state));
+                const spineReady = currentZone?.spine?.established === true;
+                const hasPendingCompletions =
+                    Array.isArray(state.pendingQuestCompletions) &&
+                    state.pendingQuestCompletions.length > 0;
+                const canExtendStay =
+                    canChangeRoads &&
+                    atFreeSettlement &&
+                    spineReady &&
+                    !hasPendingCompletions;
+
+                const extendHint = !atFreeSettlement
+                    ? `Return to ${homeLabel} and resolve travel or combat to extend your stay.`
+                    : !spineReady
+                        ? 'Send a reply first to establish this region’s story spine.'
+                        : hasPendingCompletions
+                            ? 'Confirm pending quest completions before extending your stay.'
+                            : `Stay in ${regionName} (${homeLabel}) with your locals and reputation intact. Generates a fresh overland map, re-snapshots progression to Level ${state.crew.level} (${selectedDiff.label}), and starts Act ${nextAct}.`;
+
+                const extendBtn = makeAethermoorAction(
+                    `Extend Stay in ${regionName} (Act ${nextAct})`,
+                    'quest',
+                    async () => {
+                        const journal = ensureQuestJournal(state);
+                        const unfinished = [...journal.accepted, ...journal.offered]
+                            .filter(q =>
+                                (q.msq?.zone ?? q.seed?.zone) === state.zone &&
+                                ['offered', 'in_progress'].includes(q.status)
+                            );
+                        const storyOpen = currentZone.msq?.status === 'active';
+
+                        const confirmed = window.confirm([
+                            `Extend your stay in ${regionName} (Act ${nextAct})?`,
+                            '',
+                            `Settlement: ${homeLabel} (reputation & pinned locals carry over)`,
+                            `Difficulty: ${selectedDiff.label} (${selectedDiff.note}) at Level ${state.crew.level}`,
+                            '',
+                            'This will:',
+                            '• Generate a fresh unexplored overland map centered on town',
+                            '• Begin a sequel regional Main Story building on what happened here',
+                            '• Keep your existing neighboring border roads intact',
+                            ...(unfinished.length ? [
+                                '',
+                                'Unfinished quests from the current act will be retired:',
+                                ...unfinished.map(q => `• ${q.title}`)
+                            ] : []),
+                            ...(storyOpen ? ['', 'The current act’s unfinished Main Story will close as left open.'] : []),
+                            '',
+                            'Continue into Act ' + nextAct + ' now?'
+                        ].join('\n'));
+                        if (!confirmed) return;
+
+                        extendBtn.disabled = true;
+                        try {
+                            const out = await runAethermoorPanelCase(
+                                host,
+                                'world',
+                                {
+                                    name: 'extend_stay_region',
+                                    kind: 'world',
+                                    action: 'extend_stay'
+                                },
+                                `Extended stay in ${regionName} (Act ${nextAct}). Fresh map ready.`
+                            );
+                            if (out && aethermoorQueuedMove) {
+                                clearAethermoorQueuedMove();
+                            }
+                        } finally {
+                            extendBtn.disabled = false;
+                        }
+                    }
+                );
+                extendBtn.disabled = !canExtendStay;
+                extendBtn.title = extendHint;
+                if (canExtendStay) {
+                    extendBtn.style.borderColor = '#4ade80';
+                    extendBtn.style.color = '#4ade80';
+                }
+
+                onward.append(
+                    el('div', {
+                        className: 'aethermoor-ui-heading',
+                        style: { marginTop: '8px' },
+                        text: 'EXTEND STAY IN THIS REGION'
+                    }),
+                    el('div', {
+                        className: 'aethermoor-ui-text',
+                        text: extendHint
+                    }),
+                    extendBtn
+                );
 
                 const slotSelect = el('select', { className: 'text_pole', style: { marginTop: '6px' } },
                     onwardOptions.map(o => el('option', {
@@ -8543,7 +8641,7 @@ function gearItemSummary(item) {
                 },
                     el('summary', {
                         className: 'aethermoor-ui-heading',
-                        text: 'REGIONAL SETTINGS · DIFFICULTY & SWERVE'
+                        text: 'REGIONAL SETTINGS · DIFFICULTY, EXTEND STAY & SWERVE'
                     }),
                     onward
                 ));

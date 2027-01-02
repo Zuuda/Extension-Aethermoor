@@ -25,7 +25,8 @@ import {
     matrixDisplayName,
     cosmeticStockName,
     potionCosmeticStockKey,
-    LOOT_RARITY_INFO
+    LOOT_RARITY_INFO,
+    hasCastMerchantRole
 } from './core.js';
 
 function findSavedQuest(state, questId) {
@@ -1787,17 +1788,31 @@ export function inventoryActionNarrationPacket(result, action) {
     ].join('\n');
 }
 
-export function innRestNarrationPacket(result) {
+function merchantPinReminderLine(settlement, roleCategory, displayRole) {
+    if (!settlement || hasCastMerchantRole(settlement, roleCategory)) {
+        return null;
+    }
+
+    return (
+        `If the local ${displayRole} appears as a named character on screen and is not yet pinned, ` +
+        `pin them inside <plan>: <AETHERMOOR:NPC name="Name" role="${displayRole}" ` +
+        'look="gender, species/age, visual anchor">concise characterization</AETHERMOOR:NPC>.'
+    );
+}
+
+export function innRestNarrationPacket(result, settlement = null) {
     const recovery = result.restRecovery;
     if (!recovery) return null;
+
+    const pinReminder = merchantPinReminderLine(settlement, 'innkeeper', 'Innkeeper');
 
     return [
         'PRIVATE INN ROOM PAYMENT — do not recite this heading.',
         `The crew paid ${result.receipt.cost}s for ${recovery.roomLabel} at the inn.`,
         'LODGING ONLY: The room payment has already been deducted. Never charge for this room again.',
         'Meals, additional drinks, table extras and baths are separate purchases. They are NOT included in the room payment. Report any newly confirmed orders through the civilian EXPENSE rule.',
-        'Do not fast-forward the crew to sleep or narrate them resting yet. They may still eat, drink, socialize or conduct other business before retiring.'
-
+        'Do not fast-forward the crew to sleep or narrate them resting yet. They may still eat, drink, socialize or conduct other business before retiring.',
+        ...(pinReminder ? [pinReminder] : [])
     ].join('\n');
 }
 
@@ -3691,7 +3706,7 @@ export function settlementShopBriefingPacket(
  * proceeds are already applied to saved state; the narrator portrays
  * the work and handover without repricing anything.
  */
-export function blacksmithTransactionNarrationPacket(receipt) {
+export function blacksmithTransactionNarrationPacket(receipt, settlement = null) {
     if (!receipt) return null;
 
     const ownerLabel = owner =>
@@ -3750,9 +3765,11 @@ export function blacksmithTransactionNarrationPacket(receipt) {
         );
     }
 
+    const pinReminder = merchantPinReminderLine(settlement, 'blacksmith', 'Blacksmith');
     lines.push(
         `Purse: ${receipt.purseBefore}s → ${receipt.purseAfter}s.`,
-        'Combat attributes and current health have already been updated.'
+        'Combat attributes and current health have already been updated.',
+        ...(pinReminder ? [pinReminder] : [])
     );
 
     return lines.join('\n');
@@ -3764,7 +3781,7 @@ export function blacksmithTransactionNarrationPacket(receipt) {
  * narrator portrays the handover using the exact bottle names without
  * inventing tonics or charging through EXPENSE.
  */
-export function herbalistTransactionNarrationPacket(receipt) {
+export function herbalistTransactionNarrationPacket(receipt, settlement = null) {
     if (!receipt || !Array.isArray(receipt.choices) || receipt.choices.length === 0) {
         return null;
     }
@@ -3797,9 +3814,33 @@ export function herbalistTransactionNarrationPacket(receipt) {
         }
     }
 
-    lines.push(`Purse: ${receipt.purseBefore}s → ${receipt.purseAfter}s.`);
+    const pinReminder = merchantPinReminderLine(settlement, 'herbalist', 'Herbalist');
+    lines.push(
+        `Purse: ${receipt.purseBefore}s → ${receipt.purseAfter}s.`,
+        ...(pinReminder ? [pinReminder] : [])
+    );
 
     return lines.join('\n');
+}
+
+/*
+ * Compact handoff parts for curio sales at a free settlement.
+ * Returns { header, line } so multiple consecutive curio sales merge
+ * into one clean handoff step.
+ */
+export function curioSaleHandoffParts(result, settlement = null) {
+    if (!result?.curio) return null;
+
+    const pinReminder = merchantPinReminderLine(settlement, 'curio_buyer', 'Pawnbroker');
+    const header = [
+        `CURIO SALE COMPLETED — ${settlement?.label || 'the settlement'}.`,
+        'Silver below is ALREADY added to the crew’s purse; portray the sale to a pawnbroker, scrap-dealer, or collector (never the Blacksmith, Herbalist, or Innkeeper) without adding extra coin.',
+        ...(pinReminder ? [pinReminder] : [])
+    ].join('\n');
+
+    const line = `- Sold ${result.curio.name || 'curio'} (${result.curio.rarity || 'Common'}) for +${result.silverGained}s.`;
+
+    return { header, line };
 }
 
 export function settlementWorkContextPacket(state, settlement) {
@@ -4198,12 +4239,13 @@ export function npcIntroductionPacket(profiles, immortalProfile, nameRows = []) 
 
     if (profiles.length > 0) {
         lines.push(
-            '\n- CAST PINNING: When a NEW recurring local is established or characterized in prose, pin them inside <plan>:',
-            '  <AETHERMOOR:NPC name="Name" role="Innkeeper">Concise lasting characterization, maximum 300 characters.</AETHERMOOR:NPC>',
+            '\n- CAST PINNING: When a local becomes a recurring merchant (Blacksmith, Herbalist, Innkeeper, Pawnbroker), regular contact, or develops a notable personal interaction (tryst, deal, favor, rivalry), pin them inside <plan>:',
+            '  <AETHERMOOR:NPC name="Name" role="Innkeeper" look="Gender, species/age, one steady visual anchor">Concise lasting characterization & relationship with the crew, max 350 characters.</AETHERMOOR:NPC>',
+            '- Always include a concrete `look` anchor on first pin so gender, species, and appearance never drift later. To update a pinned local when their relationship evolves, re-emit with the same `name` (omitting `look` preserves their saved appearance).',
             '- Preserve recognizable appearance, disposition and individual priorities. Where natural, give them some life beyond their occupation: relationships, personal circumstances, interests, habits, ambitions, opinions or ordinary responsibilities grounded in the local culture.',
             '- These are people, not collections of gimmicks. An ordinary personal detail can be enough. Not everyone needs an eccentricity, hidden trouble, tragic history or connection to the protagonists.',
             '- Personal details may remain background knowledge until relevant. Do not force their disclosure, invent an interaction to establish them or turn them into adventure hooks.',
-            '- One-off passersby do not need pinning. Write a 1-line <template> for the same recurring NPCs.'
+            '- One-off passersby do not need pinning.'
         );
     }
 
@@ -4375,8 +4417,6 @@ export function zoneSpineAmbientPacket(state, zoneRecord) {
         !msqCompleted && !msqFailed && spine.locusId === 'wilds_autonomous'
             ? 'Locus: Centered out in the wilds/outlands, separate from settlement governance.'
             : null;
-    const spineLogLines = (zoneRecord?.spineLogs || [])
-        .map(entry => `- ${entry.text}`);
     const priorActLines = Array.isArray(zoneRecord?.priorActs)
         ? zoneRecord.priorActs.map(entry => {
             const status =
@@ -4393,7 +4433,6 @@ export function zoneSpineAmbientPacket(state, zoneRecord) {
     return [
         ...(priorActLines.length > 0 ? priorActLines : []),
         ...(msqCompleted
-
             ? [
                 `${zoneDisplayName(state, state.zone)} (Aftermath): ` +
                 `The main crisis—${spine.publicTension}—was broken ` +
@@ -4414,14 +4453,7 @@ export function zoneSpineAmbientPacket(state, zoneRecord) {
                     `${zoneDisplayName(state, state.zone)} — Open pressure: ${spine.publicTension}`,
                     `${forcesLabel}: ${spine.keyFactions.join(', ')}.`,
                     ...(locusNote ? [locusNote] : [])
-                ]),
-        ...(spineLogLines.length > 0
-            ? [
-                'Story so far in this region:',
-                ...spineLogLines
-            ]
-            : []),
-        'CONTINUITY RULE: When a quest, contract, or main story chapter here reaches its outcome in prose (objective secured, cargo delivered, threat defeated, deal struck), emit ONE concise free-form outcome paragraph (1–3 sentences) inside <plan>: <AETHERMOOR:SPINE_LOG>what happened and its regional consequences</AETHERMOOR:SPINE_LOG>. These entries persist for this region only. Do not log trivial errands or achievements.'
+                ])
     ].join('\n');
 }
 
@@ -4437,8 +4469,10 @@ export function settlementSocialContextPacket(contextState, settlement) {
     );
 
     const castEntries = Object.values(settlement.cast || {});
-    const castLines = castEntries.map(
-        entry => `- ${entry.name} (${entry.role}): ${entry.blurb}`
+    const castLines = castEntries.map(entry =>
+        entry.look
+            ? `- ${entry.name} (${entry.role} · ${entry.look}): ${entry.blurb}`
+            : `- ${entry.name} (${entry.role}): ${entry.blurb}`
     );
 
     const workPacket = settlementWorkContextPacket(
@@ -4448,9 +4482,9 @@ export function settlementSocialContextPacket(contextState, settlement) {
 
     const castPacket = castLines.length > 0
         ? [
-            'ESTABLISHED LOCALS (preserve names, roles, relationships and characterization; reuse existing staff):',
+            'ESTABLISHED LOCALS (preserve names, physical appearance, roles, relationships and characterization; reuse existing staff):',
             ...castLines,
-            'These people have lives independent of the crew and their occupations. Their circumstances, interests and relationships remain true outside their workplaces. Respect the clock, individual motives and established continuity. This reference does not require anyone to appear or initiate conversation.'
+            'These people have lives independent of the crew and their occupations. Their circumstances, interests and relationships remain true outside their workplaces. If your relationship with an established local meaningfully evolves, update them inside <plan> with <AETHERMOOR:NPC name="Exact Name" role="...">updated blurb</AETHERMOOR:NPC> (omitting look preserves their appearance). This reference does not require anyone to appear or initiate conversation.'
         ].join('\n')
         : null;
 

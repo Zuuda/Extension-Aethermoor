@@ -21,7 +21,8 @@ import {
     SKILL_TOME_CATALOG,
     SKILL_TOME_PROFICIENCIES,
     OFF_CLASS_LOOT,
-    KEYSTONE_TRINKETS
+    KEYSTONE_TRINKETS,
+    CHRONICLE_CONFIG
 } from './data.js';
 
 export function worldHash(text) {
@@ -4118,4 +4119,721 @@ export function combatFoeLabel(foe, index) {
 export function narrativeFoeLabel(_foe, index) {
     return `Opponent ${index + 1}`;
 }
+
+/*
+ * ================================================================
+ * CHRONICLES, FAMILIARITY, CAST ANCHORS & ON-DEMAND RECALL
+ * ================================================================
+ *
+ * Pure helpers only — never call roll() or advance campaign RNG.
+ */
+
+export function sanitizeChronicleText(
+    raw,
+    maxLen = CHRONICLE_CONFIG.maxBeatTextLength
+) {
+    return String(raw ?? '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, maxLen);
+}
+
+export function sanitizeCastLook(raw) {
+    return sanitizeChronicleText(raw, CHRONICLE_CONFIG.maxLookLength);
+}
+
+export function normalizeChronicleId(raw) {
+    return String(raw ?? '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
+}
+
+export function normalizeChronicleTags(rawTags) {
+    const parts = Array.isArray(rawTags)
+        ? rawTags
+        : typeof rawTags === 'string'
+            ? rawTags.split(/[,;|]+/)
+            : [];
+
+    const seen = new Set();
+    const cleaned = [];
+
+    for (const part of parts) {
+        const tag = sanitizeChronicleText(
+            part,
+            CHRONICLE_CONFIG.maxTagLength
+        ).toLowerCase();
+
+        if (tag.length < 2 || seen.has(tag)) continue;
+        seen.add(tag);
+        cleaned.push(tag);
+        if (cleaned.length >= CHRONICLE_CONFIG.maxTagCount) break;
+    }
+
+    return cleaned;
+}
+
+export function hasCastMerchantRole(settlement, roleCategory) {
+    const keywords = CHRONICLE_CONFIG.merchantRoleKeywords?.[roleCategory];
+    if (!settlement?.cast || !Array.isArray(keywords) || keywords.length === 0) {
+        return false;
+    }
+
+    for (const entry of Object.values(settlement.cast)) {
+        const role = String(entry?.role || '').toLowerCase();
+        if (!role) continue;
+        if (keywords.some(keyword => role.includes(keyword))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+export function physicalOriginZone(state, zone = state?.zone) {
+    const z = Number(zone || 1);
+    const record = state?.world?.zones?.[z];
+    return Number(record?.originRegionZone || record?.number || z);
+}
+
+export function physicalRegionZones(state, targetZone = state?.zone) {
+    const origin = physicalOriginZone(state, targetZone);
+    const matched = Object.values(state?.world?.zones || {})
+        .filter(rec =>
+            rec &&
+            Number.isInteger(rec.number) &&
+            rec.visited === true &&
+            (rec.originRegionZone || rec.number) === origin
+        )
+        .map(rec => rec.number)
+        .sort((a, b) => a - b);
+
+    if (matched.length === 0 && Number.isInteger(Number(targetZone))) {
+        return [Number(targetZone)];
+    }
+    return matched;
+}
+
+export function allPhysicalRegions(state) {
+    const currentOrigin = physicalOriginZone(state, state?.zone);
+    const byOrigin = new Map();
+
+    const visited = Object.values(state?.world?.zones || {})
+        .filter(rec => rec && Number.isInteger(rec.number) && rec.visited === true)
+        .sort((a, b) => a.number - b.number);
+
+    for (const rec of visited) {
+        const origin = Number(rec.originRegionZone || rec.number);
+        let group = byOrigin.get(origin);
+        if (!group) {
+            group = { originZone: origin, zones: [] };
+            byOrigin.set(origin, group);
+        }
+        group.zones.push(rec.number);
+    }
+
+    return [...byOrigin.values()].map(group => {
+        const latestZone = group.zones.at(-1);
+        const latestRecord = state.world.zones[latestZone];
+        const latestSettlement =
+            state.world.settlements?.[latestRecord?.primarySettlementId] || null;
+
+        return {
+            originZone: group.originZone,
+            zones: group.zones,
+            latestZone,
+            isCurrent: group.originZone === currentOrigin,
+            enRoute: latestRecord?.regionMap?.enRoute === true,
+            regionName: zoneDisplayName(state, latestZone),
+            nameEstablished: latestRecord?.nameSource === 'established',
+            settlementId: latestSettlement?.id || null,
+            canonicalSettlementId:
+                latestSettlement?.canonicalSettlementId ||
+                latestSettlement?.id ||
+                null,
+            settlementName: latestSettlement?.label || 'Uncharted settlement',
+            settlementNameEstablished: latestSettlement?.nameEstablished === true,
+            reputationKey: latestSettlement?.reputationKey || null,
+            geography: latestRecord?.geography?.description || null,
+            flavorLabel: latestRecord?.flavor?.label || null
+        };
+    });
+}
+
+/*
+ * Idempotent Chronicles structural initializer.
+ * Also folds any pre-existing `zoneRecord.spineLogs` into
+ * `state.chronicles.regions[zone].beats` so regional history has one
+ * canonical home without losing active-campaign continuity.
+ */
+export function normalizeChroniclesState(state) {
+    assert(
+        state && typeof state === 'object' && !Array.isArray(state),
+        'Chronicles normalization requires saved state'
+    );
+
+    let changed = false;
+
+    if (
+        !state.chronicles ||
+        typeof state.chronicles !== 'object' ||
+        Array.isArray(state.chronicles)
+    ) {
+        state.chronicles = {
+            version: CHRONICLE_CONFIG.version,
+            enduring: [],
+            regions: {},
+            lastReviewTurnPosition: 0,
+            pendingDepartureZones: [],
+            manualReviewRequested: false,
+            lastRecalled: {}
+        };
+        changed = true;
+    }
+
+    const chron = state.chronicles;
+
+    if (chron.version !== CHRONICLE_CONFIG.version) {
+        chron.version = CHRONICLE_CONFIG.version;
+        changed = true;
+    }
+    if (!Array.isArray(chron.enduring)) {
+        chron.enduring = [];
+        changed = true;
+    }
+    if (
+        !chron.regions ||
+        typeof chron.regions !== 'object' ||
+        Array.isArray(chron.regions)
+    ) {
+        chron.regions = {};
+        changed = true;
+    }
+    if (
+        !Number.isInteger(chron.lastReviewTurnPosition) ||
+        chron.lastReviewTurnPosition < 0
+    ) {
+        chron.lastReviewTurnPosition = 0;
+        changed = true;
+    }
+    if (!Array.isArray(chron.pendingDepartureZones)) {
+        chron.pendingDepartureZones = [];
+        changed = true;
+    }
+    if (typeof chron.manualReviewRequested !== 'boolean') {
+        chron.manualReviewRequested = false;
+        changed = true;
+    }
+    if (
+        !chron.lastRecalled ||
+        typeof chron.lastRecalled !== 'object' ||
+        Array.isArray(chron.lastRecalled)
+    ) {
+        chron.lastRecalled = {};
+        changed = true;
+    }
+
+    // One-time non-destructive migration of legacy per-zone spineLogs.
+    for (const [zoneKey, zoneRec] of Object.entries(state.world?.zones || {})) {
+        const zNum = zoneNumber(zoneKey);
+        if (zNum === null) continue;
+        if (!Array.isArray(zoneRec?.spineLogs) || zoneRec.spineLogs.length === 0) {
+            continue;
+        }
+
+        chron.regions[zNum] ||= { beats: [] };
+        if (!Array.isArray(chron.regions[zNum].beats)) {
+            chron.regions[zNum].beats = [];
+        }
+        const beats = chron.regions[zNum].beats;
+
+        for (const entry of zoneRec.spineLogs) {
+            const text = sanitizeChronicleText(entry?.text);
+            if (!text) continue;
+
+            const beatId =
+                `spine-z${zNum}-${worldHash(String(entry.id || text)).toString(36)}`;
+            const duplicate = beats.some(
+                b =>
+                    b.id === beatId ||
+                    String(b.text || '').toLowerCase() === text.toLowerCase()
+            );
+
+            if (!duplicate && beats.length < CHRONICLE_CONFIG.maxBeatsPerRegion) {
+                beats.push({
+                    id: beatId,
+                    text,
+                    tags: [],
+                    turnPosition: Number.isInteger(entry?.replySlot)
+                        ? entry.replySlot
+                        : 0,
+                    source: 'gm'
+                });
+            }
+        }
+
+        delete zoneRec.spineLogs;
+        changed = true;
+    }
+
+    return changed;
+}
+
+/*
+ * Pure qualitative capability milestones derived directly from saved
+ * state. Byte-stable across ordinary turns so prompt-prefix caching
+ * stays intact; returns an empty array on turn 1 of a fresh campaign.
+ */
+export function deriveCrewFamiliarity(state) {
+    if (!state?.crew) return [];
+
+    const crew = state.crew;
+    const stats = state.stats || {};
+    const inventory = state.inventory || {};
+    const zones = Object.values(state.world?.zones || {});
+    const visited = zones.filter(
+        z => z?.visited === true && z.regionMap?.enRoute !== true
+    );
+    const distinctPhysical = new Set(
+        visited.map(z => Number(z.originRegionZone || z.number))
+    ).size;
+
+    const allOwnedGear = [
+        ...Object.values(crew.gear?.tansy || {}),
+        ...Object.values(crew.gear?.qtik || {}),
+        ...(inventory.bagReserves || [])
+    ].filter(isCrewEquipment);
+
+    const allInstances = Object.values(state.instances || {});
+    const completedQuests = state.quests?.completed || [];
+    const items = [];
+
+    if (completedQuests.length >= 1) {
+        items.push('System contracts & settlement reputation');
+    }
+    if ((crew.achievements?.length || 0) >= 1) {
+        items.push('System achievements & permanent privileges');
+    }
+    if (
+        (stats.commissionSettlementIds?.length || 0) >= 1 ||
+        allOwnedGear.some(item => item.acquiredFrom === 'blacksmith')
+    ) {
+        items.push('Blacksmith equipment commissioning');
+    }
+    if (
+        Number(stats.refits || 0) >= 1 ||
+        allOwnedGear.some(item => Number(item.refitCount || 0) >= 1)
+    ) {
+        items.push('equipment refitting');
+    }
+    if (
+        (inventory.matrices?.length || 0) >= 1 ||
+        allOwnedGear.some(item =>
+            ['uncommon', 'rare', 'epic', 'legendary'].includes(
+                String(item.rarity || '').toLowerCase()
+            )
+        )
+    ) {
+        items.push('Aether Matrices');
+    }
+    if (
+        (stats.equippedTrinketIds?.length || 0) >= 1 ||
+        Boolean(equippedTrinket(crew, 'tansy')) ||
+        Boolean(equippedTrinket(crew, 'qtik'))
+    ) {
+        items.push('Keystone Trinkets');
+    }
+    if (
+        (inventory.tradeHistory?.length || 0) >= 1 ||
+        (inventory.activeTradeListings?.length || 0) >= 1 ||
+        Number(stats.tradeSilver || 0) > 0
+    ) {
+        items.push('Aether-Net Trade-Stream');
+    }
+    if (
+        (crew.shadows?.deck?.length || 0) >= 1 ||
+        (crew.shadows?.active?.length || 0) >= 1
+    ) {
+        items.push('Tansy’s Shadow Deck & imprint binding');
+    }
+    if (
+        (stats.enteredInstanceIds?.length || 0) >= 1 ||
+        allInstances.some(site =>
+            Object.values(site?.rooms || {}).some(room => room?.visited === true)
+        )
+    ) {
+        items.push('branching delves & regional dungeons');
+    }
+    if (Number(stats.bosses || 0) >= 1) {
+        items.push('regional Zone Boss showdowns');
+    }
+    if (Number(stats.innStays || 0) >= 1 || Boolean(stats.highRoller)) {
+        items.push('settlement inn lodging');
+    }
+    if (
+        Number(stats.curiosSold || 0) >= 1 ||
+        (inventory.curios?.length || 0) >= 1
+    ) {
+        items.push('salvaged curios & local brokers');
+    }
+    if (distinctPhysical >= 2) {
+        items.push('multi-region overland travel & border roads');
+    }
+    if (
+        Boolean(stats.offRoader) ||
+        zones.some(z => z?.flavor?.swerved === true)
+    ) {
+        items.push('Crossroads Swerving & charted long-haul expeditions');
+    }
+    if (zones.some(z => Number(z?.stayAct || 1) >= 2)) {
+        items.push('multi-act extended stays in one region');
+    }
+    if (Number(stats.deaths || 0) >= 1) {
+        items.push('Respawn Stone return');
+    }
+
+    return items;
+}
+
+function escapeRecallRegex(text) {
+    return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripRecallCode(text) {
+    return String(text ?? '')
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/`[^`\n]*`/g, ' ');
+}
+
+function extractRecallTokens(text, minLen = 3) {
+    const stopwords = CHRONICLE_CONFIG.recallStopwords;
+    const raw = String(text ?? '').toLowerCase().match(/[a-z][a-z'’-]{1,}/g) || [];
+    const tokens = new Set();
+
+    for (const piece of raw) {
+        const cleaned = piece.replace(/^['’-]+|['’-]+$/g, '');
+        if (cleaned.length >= minLen && !stopwords.has(cleaned)) {
+            tokens.add(cleaned);
+        }
+        // Also split hyphenated compounds ("cinder-reach" -> "cinder", "reach")
+        if (cleaned.includes('-') || cleaned.includes('’') || cleaned.includes("'")) {
+            for (const sub of cleaned.split(/['’-]+/)) {
+                if (sub.length >= minLen && !stopwords.has(sub)) {
+                    tokens.add(sub);
+                }
+            }
+        }
+    }
+
+    return tokens;
+}
+
+function haystackMatchesPhrase(haystack, phrase) {
+    const cleaned = String(phrase ?? '').trim().toLowerCase();
+    if (cleaned.length < 3) return false;
+    const pattern = new RegExp(`\\b${escapeRecallRegex(cleaned)}\\b`, 'i');
+    return pattern.test(haystack);
+}
+
+/*
+ * Pure on-demand recall scanner. Wakes past regions, past town NPCs,
+ * tagged past beats, and resolved subplots strictly when mentioned in
+ * the player's latest message. Uses strict `turnPosition > lastRecalled`
+ * cooldown so swiping the same turn always re-injects the same recall.
+ */
+export function findRelevantChronicleRecall(state, userText, turnPosition = 0) {
+    const cleanText = stripRecallCode(userText).trim();
+    if (!state?.world || cleanText.length < 3) {
+        return { items: [], keys: [] };
+    }
+
+    const haystack = cleanText.toLowerCase();
+    const userTokens = extractRecallTokens(cleanText, 3);
+    const lastRecalled = state.chronicles?.lastRecalled || {};
+
+    const isOnCooldown = key => {
+        const last = lastRecalled[key];
+        return (
+            Number.isInteger(last) &&
+            Number.isInteger(turnPosition) &&
+            turnPosition > last &&
+            turnPosition - last <= CHRONICLE_CONFIG.recallCooldownSlots
+        );
+    };
+
+    const physicalRegions = allPhysicalRegions(state);
+    const pastRegions = physicalRegions.filter(region => !region.isCurrent);
+    const completedQuests = state.quests?.completed || [];
+    const candidates = [];
+    const matchedRegionOrigins = new Set();
+
+    // 1. Past pinned NPCs (highest precision: proper name only)
+    for (const region of pastRegions) {
+        const settlement = region.settlementId
+            ? state.world.settlements?.[region.settlementId]
+            : null;
+        const castEntries = Object.values(settlement?.cast || {});
+        if (castEntries.length === 0) continue;
+
+        const regionBeats = region.zones.flatMap(
+            z => state.chronicles?.regions?.[z]?.beats || []
+        );
+
+        for (const npc of castEntries) {
+            if (!npc?.name) continue;
+            const key = `npc:${region.canonicalSettlementId || region.originZone}:${npc.name.toLowerCase()}`;
+            if (isOnCooldown(key)) continue;
+
+            const exactFull = haystackMatchesPhrase(haystack, npc.name);
+            const nameWords = [...extractRecallTokens(npc.name, 3)];
+            const tokenHit = nameWords.some(word => userTokens.has(word));
+            if (!exactFull && !tokenHit) continue;
+
+            const relatedBeats = regionBeats
+                .filter(beat =>
+                    haystackMatchesPhrase(beat.text || '', npc.name) ||
+                    (beat.tags || []).some(tag =>
+                        haystackMatchesPhrase(tag, npc.name)
+                    )
+                )
+                .slice(-2);
+
+            const lines = [
+                `**${npc.name}** (${npc.role}${npc.look ? ` · ${npc.look}` : ''}) — ${region.settlementName}, ${region.regionName}`,
+                npc.blurb,
+                ...relatedBeats.map(beat => `• ${beat.text}`)
+            ];
+
+            candidates.push({
+                key,
+                kind: 'npc',
+                priority: exactFull ? 4 : 3,
+                score: exactFull ? 100 : 80,
+                text: lines.join('\n')
+            });
+        }
+    }
+
+    // 2. Past physical regions & settlements (grouped across multi-act stays)
+    for (const region of pastRegions) {
+        const key = `region:${region.originZone}`;
+        if (isOnCooldown(key)) continue;
+
+        const validRegionName =
+            region.nameEstablished && !/^Uncharted\b/i.test(region.regionName)
+                ? region.regionName
+                : null;
+        const validSettlementName =
+            region.settlementNameEstablished && !/^Uncharted\b/i.test(region.settlementName)
+                ? region.settlementName
+                : null;
+
+        let priority = 0;
+        let score = 0;
+
+        if (
+            (validRegionName && haystackMatchesPhrase(haystack, validRegionName)) ||
+            (validSettlementName && haystackMatchesPhrase(haystack, validSettlementName))
+        ) {
+            priority = 3;
+            score = 95;
+        } else {
+            const distinctive = new Set([
+                ...(validRegionName ? extractRecallTokens(validRegionName, 3) : []),
+                ...(validSettlementName ? extractRecallTokens(validSettlementName, 3) : [])
+            ]);
+            let hits = 0;
+            for (const word of distinctive) {
+                if (userTokens.has(word)) hits++;
+            }
+            if (hits > 0) {
+                priority = 2;
+                score = 60 + hits * 10;
+            }
+        }
+
+        if (priority === 0) continue;
+        matchedRegionOrigins.add(region.originZone);
+
+        const settlement = region.settlementId
+            ? state.world.settlements?.[region.settlementId]
+            : null;
+        const repTier = region.reputationKey
+            ? state.reputation?.[region.reputationKey]?.tier || 'Unknown'
+            : null;
+
+        const zoneSet = new Set(region.zones);
+        const actsLines = [];
+        for (const z of region.zones) {
+            const zRec = state.world.zones[z];
+            const actLabel = region.zones.length > 1
+                ? `Act ${Number(zRec?.stayAct || 1)}`
+                : 'Regional arc';
+            if (zRec?.spine?.established) {
+                const msqStatus = zRec.msq?.status || 'open';
+                const statusNote = msqStatus === 'completed'
+                    ? `resolved (defeated ${zRec.spine.bossConcept})`
+                    : msqStatus === 'failed'
+                        ? `failed (${zRec.spine.bossConcept} unbroken)`
+                        : 'left open';
+                actsLines.push(`${actLabel}: ${zRec.spine.publicTension} [${statusNote}]`);
+            }
+        }
+
+        const regionCompleted = completedQuests
+            .filter(q => zoneSet.has(q?.msq?.zone ?? q?.seed?.zone) && q.isMsq !== true)
+            .map(q => q.title)
+            .slice(-4);
+
+        const regionBeats = region.zones.flatMap(
+            z => state.chronicles?.regions?.[z]?.beats || []
+        );
+
+        const castRoster = Object.values(settlement?.cast || {})
+            .map(entry => `${entry.name} (${entry.role})`)
+            .slice(0, 6);
+
+        const lines = [
+            `**Past Region — ${region.regionName}** (Settlement: ${region.settlementName}` +
+                `${repTier ? ` · Standing: ${repTier}` : ''})`,
+            ...(region.geography || region.flavorLabel
+                ? [`Setting: ${[region.geography, region.flavorLabel].filter(Boolean).join(' · ')}`]
+                : []),
+            ...actsLines,
+            ...(regionCompleted.length > 0
+                ? [`Completed contracts: ${regionCompleted.join('; ')}`]
+                : []),
+            ...regionBeats.slice(-5).map(beat => `• ${beat.text}`),
+            ...(castRoster.length > 0
+                ? [`Known locals: ${castRoster.join(', ')}`]
+                : [])
+        ];
+
+        candidates.push({
+            key,
+            kind: 'region',
+            priority,
+            score,
+            text: lines.join('\n')
+        });
+    }
+
+    // 3. Tagged beats in past regions not already recalled as a whole region
+    for (const region of pastRegions) {
+        if (matchedRegionOrigins.has(region.originZone)) continue;
+        const regionBeats = region.zones.flatMap(
+            z => state.chronicles?.regions?.[z]?.beats || []
+        );
+
+        for (const beat of regionBeats) {
+            const tags = Array.isArray(beat?.tags) ? beat.tags : [];
+            if (tags.length === 0) continue;
+
+            const key = `beat:${beat.id}`;
+            if (isOnCooldown(key)) continue;
+
+            let matched = false;
+            for (const tag of tags) {
+                const words = tag.split(/\s+/).filter(Boolean);
+                if (words.length >= 2 && haystackMatchesPhrase(haystack, tag)) {
+                    matched = true;
+                    break;
+                }
+                const tagTokens = extractRecallTokens(tag, 4);
+                for (const token of tagTokens) {
+                    if (userTokens.has(token)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) break;
+            }
+
+            if (!matched) continue;
+
+            candidates.push({
+                key,
+                kind: 'beat',
+                priority: 1,
+                score: 40,
+                text: `**Past Event (${region.regionName}):** ${beat.text}`
+            });
+        }
+    }
+
+    // 4. Resolved subplots (previously stored but dormant after resolution)
+    for (const subplot of Object.values(state.world?.subplots || {})) {
+        if (subplot?.status !== 'resolved' || !subplot.id || !subplot.text) {
+            continue;
+        }
+        const key = `subplot:${subplot.id}`;
+        if (isOnCooldown(key)) continue;
+
+        const slugPhrase = subplot.id.replace(/[-_:]+/g, ' ').trim();
+        const slugWords = slugPhrase.split(/\s+/).filter(Boolean);
+        const slugTokens = [...extractRecallTokens(slugPhrase, 5)];
+        const textTokens = [...extractRecallTokens(subplot.text, 4)];
+
+        const slugPhraseHit =
+            slugWords.length >= 2 && haystackMatchesPhrase(haystack, slugPhrase);
+        const slugTokenHit =
+            slugWords.length === 1 && slugTokens.some(t => userTokens.has(t));
+        const textHitCount = textTokens.filter(t => userTokens.has(t)).length;
+
+        if (!slugPhraseHit && !slugTokenHit && textHitCount < 2) continue;
+
+        const originName = zoneDisplayName(
+            state,
+            subplot.resolvedAtZone || subplot.startedAtZone || 1
+        );
+
+        candidates.push({
+            key,
+            kind: 'subplot',
+            priority: slugPhraseHit ? 3 : 2,
+            score: slugPhraseHit ? 85 : 50 + textHitCount * 5,
+            text: `**Resolved Subplot [${subplot.id}] (${originName}):** ${subplot.text}`
+        });
+    }
+
+    candidates.sort(
+        (a, b) =>
+            b.priority - a.priority ||
+            b.score - a.score ||
+            a.key.localeCompare(b.key)
+    );
+
+    const items = [];
+    let totalChars = 0;
+
+    for (const candidate of candidates) {
+        if (items.length >= CHRONICLE_CONFIG.maxRecallItems) break;
+
+        let text = candidate.text;
+        const remaining = CHRONICLE_CONFIG.maxRecallChars - totalChars;
+
+        if (items.length > 0 && text.length > remaining) continue;
+        if (text.length > CHRONICLE_CONFIG.maxRecallChars) {
+            text = `${text.slice(0, CHRONICLE_CONFIG.maxRecallChars - 1)}…`;
+        }
+
+        items.push({
+            key: candidate.key,
+            kind: candidate.kind,
+            text
+        });
+        totalChars += text.length;
+    }
+
+    return {
+        items,
+        keys: items.map(item => item.key)
+    };
+}
 // This is the end of core.js
+

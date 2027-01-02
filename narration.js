@@ -6,7 +6,8 @@ import {
     ZONE_SPINE_LOCI,
     ZONE_SPINE_POPULACES,
     ZONE_SPINE_DRIVERS,
-    ZONE_SPINE_APPROACHES
+    ZONE_SPINE_APPROACHES,
+    CHRONICLE_CONFIG
 } from './data.js';
 
 import {
@@ -26,7 +27,9 @@ import {
     cosmeticStockName,
     potionCosmeticStockKey,
     LOOT_RARITY_INFO,
-    hasCastMerchantRole
+    hasCastMerchantRole,
+    deriveCrewFamiliarity,
+    physicalRegionZones
 } from './core.js';
 
 function findSavedQuest(state, questId) {
@@ -4501,5 +4504,172 @@ export function settlementSocialContextPacket(contextState, settlement) {
             : {})
     };
 }
+
+/*
+ * Quiet standing continuity injected at top of prompt (IN_PROMPT) beside
+ * Character Cards. Byte-stable between review checkpoints for prefix caching;
+ * returns null on Turn 1 of a fresh campaign (0 tokens).
+ */
+export function chroniclesTopPromptPacket(state) {
+    if (!state?.crew) return null;
+
+    const familiarity = deriveCrewFamiliarity(state);
+    const enduring = Array.isArray(state.chronicles?.enduring)
+        ? state.chronicles.enduring.filter(entry => entry?.text)
+        : [];
+
+    const currentZone = state.zone;
+    const isEnRoute =
+        state.world?.zones?.[currentZone]?.regionMap?.enRoute === true;
+    const currentRegionZones = isEnRoute
+        ? []
+        : physicalRegionZones(state, currentZone);
+    const currentBeats = currentRegionZones
+        .flatMap(z => state.chronicles?.regions?.[z]?.beats || [])
+        .filter(beat => beat?.text);
+
+    if (
+        familiarity.length === 0 &&
+        enduring.length === 0 &&
+        currentBeats.length === 0
+    ) {
+        return null;
+    }
+
+    const blocks = [
+        '## AETHERMOOR CONTINUITY (Quiet Background Reference)',
+        'Background facts already established in play. Do not force callbacks, recite this list, or bring items up unless the current scene naturally touches them.'
+    ];
+
+    if (familiarity.length > 0) {
+        blocks.push(
+            '',
+            `**Established Familiarity (already experienced — do not treat as brand new):** ${familiarity.join('; ')}.`
+        );
+    }
+
+    if (enduring.length > 0) {
+        blocks.push(
+            '',
+            '**Enduring Crew Continuity:**',
+            ...enduring.map(trait => `- ${trait.text}`)
+        );
+    }
+
+    if (currentBeats.length > 0) {
+        blocks.push(
+            '',
+            `**Current Region Chronicle (${zoneDisplayName(state, currentZone)}):**`,
+            ...currentBeats.map(beat => `- ${beat.text}`)
+        );
+    }
+
+    return blocks.join('\n');
+}
+
+export function chronicleReviewRequestPacket(state, reviewSpec = {}) {
+    const targetZone = Number.isInteger(reviewSpec.targetZone)
+        ? reviewSpec.targetZone
+        : state?.zone;
+    const zoneRecord = state?.world?.zones?.[targetZone];
+    if (!zoneRecord) return null;
+
+    const regionName = zoneDisplayName(state, targetZone);
+    const settlement = zoneRecord.primarySettlementId
+        ? state.world?.settlements?.[zoneRecord.primarySettlementId]
+        : null;
+    const settlementName = settlement?.label || 'the local settlement';
+    const repTier = settlement?.reputationKey
+        ? state.reputation?.[settlement.reputationKey]?.tier || 'Unknown'
+        : 'Unknown';
+
+    const spine = zoneRecord.spine?.established === true ? zoneRecord.spine : null;
+    const msqStatus = zoneRecord.msq?.status || null;
+    const msqText = spine
+        ? msqStatus === 'completed'
+            ? `Resolved (defeated ${spine.bossConcept})`
+            : msqStatus === 'failed'
+                ? `Failed (${spine.bossConcept} unbroken)`
+                : msqStatus === 'abandoned'
+                    ? 'Left open upon departure'
+                    : 'Open / in progress'
+        : null;
+
+    const completedQuests = (state.quests?.completed || [])
+        .filter(q => (q?.msq?.zone ?? q?.seed?.zone) === targetZone && q.isMsq !== true)
+        .map(q => q.title)
+        .filter(Boolean);
+
+    const exhaustedSites = Object.values(state.instances || {})
+        .filter(site => site?.zone === targetZone && site.status === 'exhausted')
+        .map(site => site.label)
+        .filter(Boolean);
+
+    const pinnedLocals = Object.values(settlement?.cast || {})
+        .map(entry => `${entry.name} (${entry.role})`);
+
+    const existingBeats = state.chronicles?.regions?.[targetZone]?.beats || [];
+    const enduring = state.chronicles?.enduring || [];
+
+    const intro = reviewSpec.isDeparture
+        ? `CLOSING CHRONICLE REVIEW — ${regionName} (Zone ${targetZone}). The crew has departed or concluded this act. Capture any notable lasting facts from ${regionName} while they are still fresh in context.`
+        : reviewSpec.isManual
+            ? `MANUAL CHRONICLE REVIEW — ${regionName} (Zone ${targetZone}). The player requested a continuity check. Record any notable recent events not already logged.`
+            : `PERIODIC CHRONICLE REVIEW — ${regionName} (Zone ${targetZone}). Quiet housekeeping checkpoint. Record any genuinely notable non-routine events from recent play before they eventually age out of context.`;
+
+    return [
+        intro,
+        '',
+        `Authoritative facts already tracked for ${regionName} (do not restate routine bookkeeping):`,
+        `- Settlement: ${settlementName} · Standing: ${repTier}`,
+        ...(spine
+            ? [
+                `- Regional pressure: ${spine.publicTension}`,
+                `- Regional arc: ${msqText}`
+            ]
+            : []),
+        ...(completedQuests.length > 0
+            ? [`- Completed contracts: ${completedQuests.join('; ')}`]
+            : []),
+        ...(exhaustedSites.length > 0
+            ? [`- Cleared sites: ${exhaustedSites.join('; ')}`]
+            : []),
+        ...(pinnedLocals.length > 0
+            ? [`- Pinned locals: ${pinnedLocals.join(', ')}`]
+            : []),
+        '',
+        existingBeats.length > 0
+            ? `Already recorded Chronicle beats for ${regionName} (do NOT repeat or re-summarize these):`
+            : `Already recorded Chronicle beats for ${regionName}: None yet.`,
+        ...existingBeats.map(beat => `- ${beat.text}`),
+        '',
+        `Current Enduring Crew Continuity (${enduring.length}/${CHRONICLE_CONFIG.softMaxEnduringTraits} soft cap):`,
+        ...(enduring.length > 0
+            ? enduring.map(trait => `- [${trait.id}] ${trait.text}`)
+            : ['- None recorded yet.']),
+        '',
+        'Inside <plan>, record ONLY what is genuinely missing:',
+        '- Regional beats (0–4 new beats max; skip routine shopping, trash fights, and mechanics already listed above — focus on notable choices, deals, relationships, trysts, fallout, non-quest arcs, or turning points):',
+        `  <AETHERMOOR:CHRONICLE_BEAT zone="${targetZone}" tags="distinctive-tag1, tag2">One concise, raw factual sentence (max ${CHRONICLE_CONFIG.maxBeatTextLength} chars).</AETHERMOOR:CHRONICLE_BEAT>`,
+        '  Use 1–4 distinctive proper nouns or specific topic tags for future on-demand recall (avoid generic words like town, fight, quest).',
+        '- Enduring Crew Continuity (STRICTLY OPTIONAL — omit on most reviews; add, update, or retire ONLY lasting habits, codes, preferences, obsessions, or dynamics about Q’tik & Tansy that will still matter 50+ pages and several regions from now — NEVER local quests or temporary errands):',
+        `  <AETHERMOOR:CREW_TRAIT id="short-slug" action="set">Concise lasting truth (max ${CHRONICLE_CONFIG.maxTraitTextLength} chars).</AETHERMOOR:CREW_TRAIT>`,
+        '  (Or <AETHERMOOR:CREW_TRAIT id="existing-slug" action="retire" /> if an old trait no longer holds.)',
+        '- If nothing notable needs recording, emit <AETHERMOOR:CHRONICLE_OK /> (or omit Chronicle tags).',
+        '- Handle this silently inside <plan>. Do not summarize, pause, or break character in story prose.'
+    ].join('\n');
+}
+
+export function chronicleRecallPacket(recallResult) {
+    const items = recallResult?.items || [];
+    if (items.length === 0) return null;
+
+    return [
+        'Retrieved from campaign records because the player’s message referenced these past people, places, or events. Treat as authoritative continuity; weave in naturally only as relevant:',
+        '',
+        ...items.map(item => item.text)
+    ].join('\n');
+}
+
 
 // This is the end of narration.js

@@ -1947,4 +1947,117 @@ export const DUNGEON_CLUE_TEMPLATES = [
     }
 ];
 
+/*
+ * Chronicles, enduring continuity, on-demand recall, and cast anchor limits.
+ * Pure configuration data — no runtime state or RNG.
+ */
+export const CHRONICLE_CONFIG = {
+    version: 1,
+    reviewCadenceSlots: 32,
+    softMaxEnduringTraits: 12,
+    hardMaxEnduringTraits: 16,
+    maxBeatsPerRegion: 30,
+    maxBeatTextLength: 320,
+    maxTraitTextLength: 220,
+    maxTagCount: 5,
+    maxTagLength: 32,
+    maxLookLength: 120,
+    maxCastBlurbLength: 350,
+    maxRecallItems: 3,
+    maxRecallChars: 1400,
+    recallCooldownSlots: 6,
+
+    merchantRoleKeywords: {
+        blacksmith: [
+            'blacksmith', 'smith', 'armorer', 'armourer',
+            'forger', 'forge', 'artificer', 'metalsmith'
+        ],
+        herbalist: [
+            'herbalist', 'apothecary', 'alchemist',
+            'healer', 'chemist', 'brewer'
+        ],
+        innkeeper: [
+            'innkeeper', 'tavernkeeper', 'barkeep', 'bartender',
+            'publican', 'host', 'hostess', 'landlord', 'landlady', 'inn'
+        ],
+        curio_buyer: [
+            'pawnbroker', 'pawn', 'broker', 'collector',
+            'antiquarian', 'curio', 'scrap', 'fence', 'appraiser', 'dealer'
+        ]
+    },
+
+    /*
+     * Excluded from single-word recall triggers so ordinary prose
+     * ("down into the valley", "check the forge") never wakes up an
+     * archived region by accident. Full multi-word proper names still match.
+     */
+    recallStopwords: new Set([
+        'the', 'and', 'for', 'that', 'this', 'with', 'from', 'they', 'them',
+        'their', 'there', 'here', 'where', 'when', 'what', 'which', 'who',
+        'whom', 'whose', 'why', 'how', 'have', 'has', 'had', 'been', 'being',
+        'were', 'was', 'are', 'not', 'but', 'can', 'could', 'would', 'should',
+        'will', 'shall', 'may', 'might', 'must', 'just', 'only', 'also',
+        'very', 'more', 'most', 'some', 'any', 'all', 'both', 'each', 'few',
+        'many', 'much', 'other', 'another', 'such', 'than', 'then', 'now',
+        'still', 'back', 'out', 'into', 'onto', 'over', 'under', 'about',
+        'after', 'before', 'between', 'through', 'during', 'without',
+        'within', 'along', 'around', 'down', 'off', 'above', 'below', 'near',
+        'far', 'away', 'again', 'once', 'ever', 'never', 'always', 'often',
+        'sometimes', 'well', 'good', 'bad', 'big', 'small', 'little', 'long',
+        'short', 'right', 'left', 'first', 'last', 'next', 'same', 'own',
+        'like', 'want', 'need', 'know', 'think', 'feel', 'look', 'see', 'saw',
+        'seen', 'hear', 'heard', 'say', 'said', 'tell', 'told', 'ask', 'asked',
+        'talk', 'spoke', 'get', 'got', 'give', 'gave', 'take', 'took', 'make',
+        'made', 'come', 'came', 'going', 'went', 'gone', 'find', 'found',
+        'keep', 'kept', 'let', 'put', 'set', 'try', 'tried', 'use', 'used',
+        'work', 'call', 'called', 'move', 'moved', 'head', 'headed', 'walk',
+        'walked', 'turn', 'turned', 'check', 'checked', 'wait', 'stay',
+        'leave', 'open', 'close', 'start', 'stop', 'hold', 'pull', 'push',
+        'grab', 'drop', 'buy', 'sell', 'pay', 'paid', 'spend', 'spent', 'eat',
+        'drink', 'sleep', 'rest', 'wake', 'fight', 'hit', 'kill', 'run', 'ran',
+        'she', 'her', 'hers', 'him', 'his', 'its', 'our', 'ours', 'you',
+        'your', 'yours', 'myself', 'herself', 'himself', 'ourselves',
+        'something', 'anything', 'nothing', 'everything', 'someone', 'anyone',
+        'everyone', 'nobody', 'somewhere', 'anywhere', 'everywhere', 'nowhere',
+        'time', 'day', 'days', 'night', 'morning', 'evening', 'hour', 'hours',
+        'minute', 'minutes', 'moment', 'today', 'tomorrow', 'yesterday',
+        'later', 'soon', 'already', 'yet', 'maybe', 'perhaps', 'really',
+        'actually', 'probably', 'sure', 'okay', 'yeah', 'yes', 'nope', 'hey',
+        'hmm', 'please', 'thanks', 'thank', 'sorry', 'kind', 'sort', 'bit',
+        'way', 'thing', 'things', 'stuff', 'part', 'side', 'end', 'point',
+        'case', 'fact', 'idea', 'plan', 'deal', 'job', 'hand', 'hands',
+        'eyes', 'face', 'voice', 'door', 'room', 'table', 'chair', 'bed',
+        'floor', 'wall', 'roof', 'window', 'street', 'pack', 'bag', 'gear',
+        'item', 'items', 'coin', 'coins', 'food', 'meal', 'supper',
+        'breakfast', 'dinner', 'potion', 'potions', 'tonic', 'tonics',
+        'matrix', 'matrices', 'curio', 'curios', 'trinket', 'trinkets',
+        'ring', 'rings', 'amulet', 'boots', 'gloves', 'chest', 'weapon',
+        'armor', 'loot', 'level', 'valley', 'river', 'forest', 'woodland',
+        'woods', 'hills', 'hill', 'mountain', 'mountains', 'marsh', 'swamp',
+        'coast', 'coastal', 'ocean', 'island', 'islands', 'desert',
+        'badlands', 'jungle', 'ashlands', 'wastes', 'ruins', 'ruin', 'tundra',
+        'caverns', 'cavern', 'deep', 'high', 'old', 'new', 'north', 'south',
+        'east', 'west', 'town', 'village', 'city', 'settlement', 'outpost',
+        'frontier', 'forge', 'foundry', 'tavern', 'inn', 'shop', 'store',
+        'market', 'bazaar', 'bridge', 'gate', 'road', 'path', 'trail', 'camp',
+        'keep', 'tower', 'spire', 'vault', 'temple', 'shrine', 'hall', 'house',
+        'lodge', 'harbor', 'port', 'bay', 'cove', 'pass', 'ridge', 'basin',
+        'hollow', 'glade', 'meadow', 'field', 'plain', 'plains', 'lake',
+        'pond', 'spring', 'creek', 'falls', 'cliff', 'peak', 'peaks', 'stone',
+        'rock', 'iron', 'steel', 'brass', 'copper', 'gold', 'silver', 'glass',
+        'bone', 'ash', 'ashen', 'black', 'white', 'red', 'blue', 'green',
+        'gray', 'grey', 'dark', 'bright', 'dead', 'broken', 'sunken', 'fallen',
+        'sky', 'aether', 'imperial', 'empire', 'calamity', 'pre', 'post',
+        'uncharted', 'region', 'zone', 'local', 'site', 'place', 'area',
+        'ground', 'stretch', 'border', 'crossing', 'lands', 'land', 'country',
+        'water', 'waters', 'sea', 'shore', 'shores', 'caldera', 'citadel',
+        'enclave', 'arcology', 'aqueduct', 'junction', 'conservatory',
+        'observatory', 'shipyard', 'megalopolis', 'grounds', 'sect', 'guild',
+        'clan', 'folk', 'people', 'crew', 'quest', 'contract', 'system',
+        'immortal', 'immortals', 'tansy', 'qtik', 'tik', 'weasel', 'weasels',
+        'shadow', 'shadows'
+    ])
+};
+
 // This is the end of data.js
+

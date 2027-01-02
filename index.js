@@ -17,7 +17,8 @@ import {
     QUEST_ARCHETYPES_BY_CHANNEL,
     QUEST_PROBLEM_LENSES,
     INSTANCE_ARCHETYPES,
-    DUNGEON_CLUE_TEMPLATES
+    DUNGEON_CLUE_TEMPLATES,
+    CHRONICLE_CONFIG
 } from './data.js';
 
 import {
@@ -106,7 +107,17 @@ import {
     LOOT_RARITY_INFO,
     ZONE_LOOT_MATERIALS,
     lootBonus,
-    combatFoeLabel
+    combatFoeLabel,
+    sanitizeChronicleText,
+    sanitizeCastLook,
+    normalizeChronicleId,
+    normalizeChronicleTags,
+    normalizeChroniclesState,
+    physicalOriginZone,
+    physicalRegionZones,
+    allPhysicalRegions,
+    deriveCrewFamiliarity,
+    findRelevantChronicleRecall
 } from './core.js';
 
 import {
@@ -157,6 +168,7 @@ import {
     settlementShopBriefingPacket,
     blacksmithTransactionNarrationPacket,
     herbalistTransactionNarrationPacket,
+    curioSaleHandoffParts,
     civilianExpensePacket,
     npcIntroductionPacket,
     instanceIdentityPacket,
@@ -908,9 +920,14 @@ function resolveWorldAction(test) {
                 keyFactions: Array.isArray(fromZoneRecord.spine?.keyFactions)
                     ? [...fromZoneRecord.spine.keyFactions]
                     : [],
-                spineLogs: Array.isArray(fromZoneRecord.spineLogs)
-                    ? fromZoneRecord.spineLogs.map(entry => entry.text).filter(Boolean)
-                    : []
+                spineLogs: [...new Set([
+                    ...(Array.isArray(fromZoneRecord.spineLogs)
+                        ? fromZoneRecord.spineLogs.map(entry => entry.text).filter(Boolean)
+                        : []),
+                    ...((state.chronicles?.regions?.[fromZone]?.beats || [])
+                        .map(entry => entry.text)
+                        .filter(Boolean))
+                ])]
             }
         ];
 
@@ -995,6 +1012,11 @@ function resolveWorldAction(test) {
             toZone,
             { sameRegionContinuation: true }
         );
+
+        normalizeChroniclesState(state);
+        if (!state.chronicles.pendingDepartureZones.includes(fromZone)) {
+            state.chronicles.pendingDepartureZones.push(fromZone);
+        }
 
         state.places ||= {};
         state.places[nextLocationId] = {
@@ -1264,6 +1286,10 @@ function resolveWorldAction(test) {
             state.world.zones[toZone].visited = true;
         } else {
             establishRegionalArrival(state, fromZone, toZone, { deferLandfall: true });
+            normalizeChroniclesState(state);
+            if (!state.chronicles.pendingDepartureZones.includes(fromZone)) {
+                state.chronicles.pendingDepartureZones.push(fromZone);
+            }
         }
 
         state.zone = toZone;
@@ -1789,6 +1815,10 @@ function ensureWorldRecords(state) {
      * every record touched above.
      */
     if (ensureEquipmentInventory(state)) {
+        changed = true;
+    }
+
+    if (normalizeChroniclesState(state)) {
         changed = true;
     }
 
@@ -4354,6 +4384,8 @@ function evaluateAethermoorAchievements(
     stats.deaths = Number(stats.deaths || 0);
     stats.maxPunchUp = Number(stats.maxPunchUp || 0);
     stats.encountersWon = Number(stats.encountersWon || 0);
+    stats.innStays = Number(stats.innStays || 0);
+    stats.refits = Number(stats.refits || 0);
     stats.commissionSettlementIds ||= [];
     stats.maxZoneReached = Math.max(
         Number(stats.maxZoneReached || 1),
@@ -4646,6 +4678,10 @@ function evaluateAethermoorAchievements(
             }
         }
 
+        if (Array.isArray(receipt?.refitted) && receipt.refitted.length > 0) {
+            stats.refits += receipt.refitted.length;
+        }
+
         for (const refit of receipt?.refitted || []) {
             if (
                 refit?.item?.trinket?.id &&
@@ -4664,9 +4700,12 @@ function evaluateAethermoorAchievements(
     if (
         oneCase?.kind === 'inn' &&
         oneCase.action === 'commit' &&
-        caseResult?.restRecovery?.roomId === 'luxurious_room'
+        caseResult?.restRecovery
     ) {
-        stats.highRoller = true;
+        stats.innStays += 1;
+        if (caseResult.restRecovery.roomId === 'luxurious_room') {
+            stats.highRoller = true;
+        }
     }
 
     const shopSettlement = beforeState
@@ -10042,6 +10081,10 @@ function applyArrivalLocation(state, locationId, outcome) {
                 previousZone,
                 destinationZone
             );
+            normalizeChroniclesState(state);
+            if (!state.chronicles.pendingDepartureZones.includes(previousZone)) {
+                state.chronicles.pendingDepartureZones.push(previousZone);
+            }
         }
 
         // Prepare onward roads without establishing their progression.
@@ -10529,6 +10572,11 @@ function resolveTravelStep(test) {
             fromZone,
             toZone
         );
+
+        normalizeChroniclesState(state);
+        if (!state.chronicles.pendingDepartureZones.includes(fromZone)) {
+            state.chronicles.pendingDepartureZones.push(fromZone);
+        }
 
         next.arrivalFrom = {
             zone: fromZone,
@@ -15731,75 +15779,160 @@ function resolveCurrencyAction(test) {
 
 /*
  * Recurring settlement locals (innkeeper, blacksmith, contacts) are
- * pinned per settlement so their names and characterization survive
- * context slides. Cast entries inject only while the crew is present
- * in that settlement, and reset naturally when the campaign moves on.
- * Pinned names are also burned from the name ledger.
+ * pinned per settlement with a steady physical/identity `look` anchor so
+ * names, gender, species, and characterization survive context slides.
+ * Cast entries inject while the crew is in that settlement, and sleep at
+ * 0 standing tokens once departed (searchable via on-demand recall).
+ * Pinned names are burned from the name ledger.
  */
 function resolveCastAction(test) {
     assert(test.state && typeof test.state === 'object', 'Cast action requires saved state');
+    const action = test.action || 'set';
+    assert(['set', 'remove'].includes(action), `Unsupported cast action: ${action}`);
+
+    const state = clone(test.state);
+    const settlements = state.world?.settlements || {};
+
+    let settlement = null;
+    if (typeof test.settlementId === 'string' && settlements[test.settlementId]) {
+        settlement = settlements[test.settlementId];
+    } else if (test.manual === true) {
+        const curZoneRec = state.world?.zones?.[state.zone];
+        settlement = curZoneRec?.primarySettlementId
+            ? settlements[curZoneRec.primarySettlementId]
+            : null;
+    } else {
+        settlement = Object.values(settlements).find(entry =>
+            entry.locationId === state.currentLocationId &&
+            entry.zone === state.zone
+        ) || null;
+    }
+
+    assert(
+        settlement,
+        'Cast pinning requires a valid saved settlement'
+    );
+
+    const canonicalId = settlement.canonicalSettlementId || settlement.id;
+    const mirrorSettlements = Object.values(settlements).filter(entry =>
+        entry &&
+        entry.id !== settlement.id &&
+        (entry.canonicalSettlementId || entry.id) === canonicalId &&
+        entry.zone >= settlement.zone
+    );
+
+    const recordManualCast = key => {
+        if (test.manual !== true || !state.pendingBackgroundReply) return false;
+        state.pendingBackgroundReply.manualCastKeys ||= [];
+        if (state.pendingBackgroundReply.manualCastKeys.includes(key)) return false;
+        state.pendingBackgroundReply.manualCastKeys.push(key);
+        return true;
+    };
+
     const rawName = test.npcName ?? test.name;
     assert(
         typeof rawName === 'string' &&
         rawName.trim().length >= 2,
         'Cast entry requires a character name'
     );
+
+    const name = sanitizeChronicleText(rawName, 40);
+    assert(name.length >= 2, 'Cast name is too short');
+
+    const castKey = name.toLowerCase();
+    const targets = [settlement, ...mirrorSettlements];
+
+    if (action === 'remove') {
+        let removed = false;
+        for (const target of targets) {
+            if (!target.cast) continue;
+            for (const [k, entry] of Object.entries(target.cast)) {
+                if (
+                    k === castKey ||
+                    (typeof entry?.name === 'string' && entry.name.toLowerCase() === castKey)
+                ) {
+                    delete target.cast[k];
+                    removed = true;
+                }
+            }
+        }
+        const markedManual = recordManualCast(castKey);
+        return {
+            ok: true,
+            created: removed || markedManual,
+            action: 'remove',
+            settlementId: settlement.id,
+            name,
+            state
+        };
+    }
+
     assert(
         typeof test.role === 'string' &&
         test.role.trim().length >= 3,
         'Cast entry requires a role (e.g. Innkeeper)'
     );
 
-    const state = clone(test.state);
-    const settlement = Object.values(
-        state.world?.settlements || {}
-    ).find(entry =>
-        entry.locationId === state.currentLocationId &&
-        entry.zone === state.zone
-    );
+    const role = sanitizeChronicleText(test.role, 40);
+    const blurb = sanitizeChronicleText(test.text, CHRONICLE_CONFIG.maxCastBlurbLength);
 
-    assert(
-        settlement,
-        'Cast pinning requires presence at a saved settlement'
-    );
-
-    const clean = (value, maxLen) => String(value ?? '')
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/[<>]/g, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim()
-        .slice(0, maxLen);
-
-    const name = clean(rawName, 40);
-    const role = clean(test.role, 40);
-    const blurb = clean(test.text, 300);
-
-    assert(name.length >= 2, 'Cast name is too short');
     assert(role.length >= 3, 'Cast role is too short');
     assert(blurb.length >= 5, 'Cast blurb is too short to be useful');
 
-    settlement.cast ||= {};
-    const castKey = name.toLowerCase();
-    let existingEntry = settlement.cast[castKey] || null;
-    for (const [existingKey, entry] of Object.entries(settlement.cast)) {
+    const hasLookArg = test.look !== undefined && test.look !== null;
+    const cleanedLook = hasLookArg ? sanitizeCastLook(test.look) : '';
+
+    let entryRecord = null;
+    let changed = false;
+
+    for (const target of targets) {
+        target.cast ||= {};
+        let existingEntry = target.cast[castKey] || null;
+        for (const [existingKey, entry] of Object.entries(target.cast)) {
+            if (
+                existingKey !== castKey &&
+                typeof entry?.name === 'string' &&
+                entry.name.toLowerCase() === castKey
+            ) {
+                existingEntry ||= entry;
+                delete target.cast[existingKey];
+            }
+        }
+
+        // Preserve existing `look` when a GM update omits it; manual edits may clear it.
+        const resolvedLook = hasLookArg
+            ? (cleanedLook.length >= 3 ? cleanedLook : (test.manual === true ? '' : (existingEntry?.look || '')))
+            : (existingEntry?.look || '');
+
+        const isNewThisSlot =
+            Number.isInteger(test.replySlot) &&
+            (!existingEntry || existingEntry.createdAtSlot === test.replySlot);
+
+        const nextEntry = {
+            name,
+            role,
+            ...(resolvedLook ? { look: resolvedLook } : {}),
+            blurb,
+            ...(isNewThisSlot ? { createdAtSlot: test.replySlot } : {})
+        };
+
         if (
-            existingKey !== castKey &&
-            typeof entry?.name === 'string' &&
-            entry.name.toLowerCase() === castKey
+            !existingEntry ||
+            existingEntry.name !== nextEntry.name ||
+            existingEntry.role !== nextEntry.role ||
+            (existingEntry.look || '') !== (nextEntry.look || '') ||
+            existingEntry.blurb !== nextEntry.blurb
         ) {
-            existingEntry ||= entry;
-            delete settlement.cast[existingKey];
+            changed = true;
+        }
+
+        target.cast[castKey] = nextEntry;
+        if (target.id === settlement.id) {
+            entryRecord = nextEntry;
         }
     }
-    const isNewThisSlot =
-        Number.isInteger(test.replySlot) &&
-        (!existingEntry || existingEntry.createdAtSlot === test.replySlot);
-    settlement.cast[castKey] = {
-        name,
-        role,
-        blurb,
-        ...(isNewThisSlot ? { createdAtSlot: test.replySlot } : {})
-    };
+
+    const markedManual = recordManualCast(castKey);
 
     // Pinned names never return from the name ledger.
     state.world.usedNames ||= [];
@@ -15809,10 +15942,315 @@ function resolveCastAction(test) {
 
     return {
         ok: true,
-        created: true,
+        created: changed || markedManual,
         action: 'cast',
         settlementId: settlement.id,
-        cast: clone(settlement.cast[castKey]),
+        cast: clone(entryRecord),
+        state
+    };
+}
+
+/*
+ * Canonical Chronicles state mutations: Enduring Crew Continuity traits,
+ * per-region factual beats, and manual review requests. Never advances RNG.
+ */
+function resolveChronicleAction(test) {
+    assert(
+        test.state && typeof test.state === 'object',
+        'Chronicle action requires saved state'
+    );
+    assert(
+        [
+            'set_trait',
+            'retire_trait',
+            'delete_trait',
+            'add_beat',
+            'edit_beat',
+            'delete_beat',
+            'request_review'
+        ].includes(test.action),
+        `Unsupported chronicle action: ${test.action}`
+    );
+
+    const state = clone(test.state);
+    normalizeChroniclesState(state);
+    const chron = state.chronicles;
+    const isManual = test.manual === true;
+
+    const recordManualId = (field, id) => {
+        if (!isManual || !state.pendingBackgroundReply || !id) return false;
+        state.pendingBackgroundReply[field] ||= [];
+        if (state.pendingBackgroundReply[field].includes(id)) return false;
+        state.pendingBackgroundReply[field].push(id);
+        return true;
+    };
+
+    if (test.action === 'request_review') {
+        const nextVal = typeof test.enabled === 'boolean'
+            ? test.enabled
+            : !chron.manualReviewRequested;
+        const changed = chron.manualReviewRequested !== nextVal;
+        chron.manualReviewRequested = nextVal;
+        return {
+            ok: true,
+            created: changed,
+            action: 'request_review',
+            manualReviewRequested: nextVal,
+            state
+        };
+    }
+
+    if (test.action === 'set_trait') {
+        const text = sanitizeChronicleText(
+            test.text,
+            CHRONICLE_CONFIG.maxTraitTextLength
+        );
+        assert(text.length >= 3, 'Crew trait must be at least 3 characters');
+
+        const existingIds = new Set(chron.enduring.map(t => t.id));
+        let id = test.id != null && String(test.id).trim().length > 0
+            ? normalizeChronicleId(test.id)
+            : '';
+
+        if (!id) {
+            const words = text
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]+/g, ' ')
+                .trim()
+                .split(/\s+/)
+                .filter(Boolean);
+            const base = normalizeChronicleId(words.slice(0, 3).join('-')) || 'trait';
+            id = base;
+            let suffix = 2;
+            while (existingIds.has(id)) {
+                id = `${base}-${suffix++}`;
+            }
+        }
+        assert(id.length > 0, 'Crew trait requires a valid id');
+
+        const markedManual = recordManualId('manualTraitIds', id);
+        const turnPos = Number.isInteger(test.turnPosition) ? test.turnPosition : 0;
+        const existing = chron.enduring.find(entry => entry.id === id);
+
+        if (existing) {
+            if (existing.text === text && (!isManual || existing.source === 'manual')) {
+                return {
+                    ok: true,
+                    created: markedManual,
+                    action: 'set_trait',
+                    change: 'unchanged',
+                    trait: clone(existing),
+                    state
+                };
+            }
+            existing.text = text;
+            existing.updatedTurn = turnPos;
+            existing.source = isManual ? 'manual' : 'gm';
+            return {
+                ok: true,
+                created: true,
+                action: 'set_trait',
+                change: 'updated',
+                trait: clone(existing),
+                state
+            };
+        }
+
+        assert(
+            chron.enduring.length < CHRONICLE_CONFIG.hardMaxEnduringTraits,
+            `Enduring crew continuity is at its ${CHRONICLE_CONFIG.hardMaxEnduringTraits}-trait limit; retire or edit an older trait first`
+        );
+
+        const created = {
+            id,
+            text,
+            createdTurn: turnPos,
+            updatedTurn: turnPos,
+            source: isManual ? 'manual' : 'gm'
+        };
+        chron.enduring.push(created);
+
+        return {
+            ok: true,
+            created: true,
+            action: 'set_trait',
+            change: 'added',
+            trait: clone(created),
+            state
+        };
+    }
+
+    if (test.action === 'retire_trait' || test.action === 'delete_trait') {
+        const id = normalizeChronicleId(test.id);
+        assert(id.length > 0, 'Trait removal requires an id');
+
+        const index = chron.enduring.findIndex(entry => entry.id === id);
+        const markedManual = recordManualId('manualTraitIds', id);
+
+        if (index < 0) {
+            return {
+                ok: true,
+                created: markedManual,
+                action: test.action,
+                change: 'missing',
+                id,
+                state
+            };
+        }
+
+        const [removed] = chron.enduring.splice(index, 1);
+        return {
+            ok: true,
+            created: true,
+            action: test.action,
+            change: 'removed',
+            trait: removed,
+            state
+        };
+    }
+
+    // Region-scoped beat operations
+    const zone = Number.isInteger(test.zone) ? test.zone : state.zone;
+    assert(
+        Number.isInteger(zone) && state.world?.zones?.[zone]?.visited === true,
+        `Chronicle beat requires a visited region (zone ${zone})`
+    );
+
+    chron.regions[zone] ||= { beats: [] };
+    if (!Array.isArray(chron.regions[zone].beats)) {
+        chron.regions[zone].beats = [];
+    }
+    const beats = chron.regions[zone].beats;
+
+    if (test.action === 'add_beat') {
+        const text = sanitizeChronicleText(
+            test.text,
+            CHRONICLE_CONFIG.maxBeatTextLength
+        );
+        assert(text.length >= 5, 'Chronicle beat must be at least 5 characters');
+
+        const tags = normalizeChronicleTags(test.tags);
+        const dup = beats.find(
+            b => String(b.text || '').toLowerCase() === text.toLowerCase()
+        );
+        if (dup) {
+            const markedManual = recordManualId('manualBeatIds', dup.id);
+            return {
+                ok: true,
+                created: markedManual,
+                action: 'add_beat',
+                change: 'unchanged',
+                zone,
+                beat: clone(dup),
+                state
+            };
+        }
+
+        assert(
+            beats.length < CHRONICLE_CONFIG.maxBeatsPerRegion,
+            `Region ${zone} has reached its ${CHRONICLE_CONFIG.maxBeatsPerRegion}-beat Chronicle limit; remove or edit an older beat first`
+        );
+
+        const turnPos = Number.isInteger(test.turnPosition) ? test.turnPosition : 0;
+        const baseId = test.beatId
+            ? normalizeChronicleId(test.beatId)
+            : `beat-z${zone}-${worldHash(`${turnPos}:${text}`).toString(36)}`;
+        let id = baseId || `beat-z${zone}-${beats.length + 1}`;
+        let suffix = 2;
+        while (beats.some(b => b.id === id)) {
+            id = `${baseId}-${suffix++}`;
+        }
+
+        const beat = {
+            id,
+            text,
+            tags,
+            turnPosition: turnPos,
+            source: isManual ? 'manual' : 'gm'
+        };
+        beats.push(beat);
+        recordManualId('manualBeatIds', id);
+
+        return {
+            ok: true,
+            created: true,
+            action: 'add_beat',
+            change: 'added',
+            zone,
+            beat: clone(beat),
+            state
+        };
+    }
+
+    const beatId = String(test.beatId || '').trim();
+    assert(beatId.length > 0, 'Chronicle beat operation requires a beatId');
+    const beatIndex = beats.findIndex(entry => entry.id === beatId);
+
+    if (test.action === 'delete_beat') {
+        const markedManual = recordManualId('manualBeatIds', beatId);
+        if (beatIndex < 0) {
+            return {
+                ok: true,
+                created: markedManual,
+                action: 'delete_beat',
+                change: 'missing',
+                zone,
+                beatId,
+                state
+            };
+        }
+        const [removed] = beats.splice(beatIndex, 1);
+        return {
+            ok: true,
+            created: true,
+            action: 'delete_beat',
+            change: 'removed',
+            zone,
+            beat: removed,
+            state
+        };
+    }
+
+    // edit_beat
+    assert(beatIndex >= 0, `Chronicle beat not found: ${beatId}`);
+    const beat = beats[beatIndex];
+    const text = sanitizeChronicleText(
+        test.text,
+        CHRONICLE_CONFIG.maxBeatTextLength
+    );
+    assert(text.length >= 5, 'Chronicle beat must be at least 5 characters');
+
+    const tags = test.tags !== undefined
+        ? normalizeChronicleTags(test.tags)
+        : (beat.tags || []);
+    const markedManual = recordManualId('manualBeatIds', beat.id);
+
+    if (
+        beat.text === text &&
+        JSON.stringify(beat.tags || []) === JSON.stringify(tags)
+    ) {
+        return {
+            ok: true,
+            created: markedManual,
+            action: 'edit_beat',
+            change: 'unchanged',
+            zone,
+            beat: clone(beat),
+            state
+        };
+    }
+
+    beat.text = text;
+    beat.tags = tags;
+    if (isManual) beat.source = 'manual';
+
+    return {
+        ok: true,
+        created: true,
+        action: 'edit_beat',
+        change: 'updated',
+        zone,
+        beat: clone(beat),
         state
     };
 }
@@ -15907,67 +16345,33 @@ function resolveSubplotAction(test) {
 }
 
 /*
- * Quest aftermaths append a free-form outcome paragraph to the current
- * zone's spine, keeping regional plot continuity across context slides.
- * Logs live on the zone record, so they reset naturally per zone and are
- * never carried into the next region. Bounded to the last 8 entries.
+ * Legacy compatibility shim: if the narrator emits <AETHERMOOR:SPINE_LOG>
+ * out of habit, file it directly into the unified Regional Chronicles beat
+ * list so there is never a second overlapping regional log.
  */
 function resolveSpineLog(test) {
     assert(test.state && typeof test.state === 'object', 'Spine log requires saved state');
     assert(typeof test.log === 'string' && test.log.trim().length > 0, 'Spine log requires a non-empty log');
 
-    const state = clone(test.state);
-    const zoneRecord = state.world?.zones?.[state.zone];
-
-    assert(zoneRecord, 'Spine log requires a saved zone record');
-
-    const cleaned = test.log
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/[<>]/g, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim()
-        .slice(0, 400);
-
+    const cleaned = sanitizeChronicleText(test.log, CHRONICLE_CONFIG.maxBeatTextLength);
     assert(cleaned.length >= 10, 'Spine log entry is too short to be meaningful');
 
-    const key = `${state.zone}:${worldHash(cleaned)}`;
-    const logs = (state.world.zones[state.zone].spineLogs ||= []);
-
-    if (Number.isInteger(test.replySlot)) {
-        const slotIndex = logs.findIndex(entry => entry.replySlot === test.replySlot);
-        if (slotIndex >= 0) {
-            if (logs[slotIndex].text === cleaned) {
-                return { ok: true, created: false, action: 'spine_log', state };
-            }
-            logs[slotIndex] = { id: key, text: cleaned, zone: state.zone, replySlot: test.replySlot };
-            return { ok: true, created: true, action: 'spine_log', log: cleaned, state };
-        }
-    }
-
-    // A repeated render of the same reply must not duplicate the entry.
-    if (logs.some(entry => entry.id === key)) {
-        return {
-            ok: true,
-            created: false,
-            action: 'spine_log',
-            state
-        };
-    }
-
-    logs.push({
-        id: key,
+    const added = resolveChronicleAction({
+        state: test.state,
+        action: 'add_beat',
+        zone: test.state.zone,
         text: cleaned,
-        zone: state.zone,
-        ...(Number.isInteger(test.replySlot) ? { replySlot: test.replySlot } : {})
+        tags: [],
+        turnPosition: Number.isInteger(test.replySlot) ? test.replySlot : 0,
+        manual: false
     });
-    state.world.zones[state.zone].spineLogs = logs.slice(-8);
 
     return {
         ok: true,
-        created: true,
+        created: added.created,
         action: 'spine_log',
         log: cleaned,
-        state
+        state: added.state
     };
 }
 
@@ -19712,6 +20116,9 @@ function resolveBatch(args) {
                             ? resolveSocialWorkReveal(test)
                             : resolveSocialSeed(test);
                     break;
+                case 'chronicle':
+                    result = resolveChronicleAction(test);
+                    break;
                 case 'spine_log':
                     result = resolveSpineLog(test);
                     break;
@@ -20195,6 +20602,7 @@ function checkImportedState(state) {
      * identities and material quantities without creating rewards.
      */
     ensureEquipmentInventory(state);
+    normalizeChroniclesState(state);
 
     if (state.encounter !== null) {
         validate(state);
@@ -20579,6 +20987,8 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                 oneCase.kind === 'stock_names' ||
                 oneCase.kind === 'zone_spine' ||
                 oneCase.kind === 'regional_identity' ||
+                oneCase.kind === 'chronicle' ||
+                oneCase.kind === 'cast' ||
                 oneCase.kind === 'spine_log' ||
                 oneCase.kind === 'gm_proposal' ||
                 oneCase.kind === 'msq' ||
@@ -20936,7 +21346,10 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                     : batch &&
                       oneCase?.kind === 'inn' &&
                       caseResult.restRecovery
-                        ? innRestNarrationPacket(caseResult)
+                        ? innRestNarrationPacket(
+                            caseResult,
+                            currentZoneSettlement(nextState)
+                          )
 
                 : batch &&
                   oneCase?.kind === 'trade' &&
@@ -20950,7 +21363,8 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                   oneCase.action === 'commit' &&
                   caseResult.created
                     ? blacksmithTransactionNarrationPacket(
-                        caseResult.receipt
+                        caseResult.receipt,
+                        currentZoneSettlement(nextState)
                       )
 
                 : batch &&
@@ -20958,7 +21372,8 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                   oneCase.action === 'commit' &&
                   caseResult.created
                     ? herbalistTransactionNarrationPacket(
-                        caseResult.receipt
+                        caseResult.receipt,
+                        currentZoneSettlement(nextState)
                       )
 
                 : batch &&
@@ -21173,6 +21588,26 @@ async function runStoredMechanic(args, owner = captureAethermoorOwner()) {
                 `- ${verb}: ${caseResult.item.name || 'unnamed item'}`,
                 'AETHER-NET LISTINGS'
             );
+        }
+
+        if (
+            batch &&
+            oneCase?.kind === 'curio' &&
+            oneCase.action === 'sell' &&
+            caseResult.curio
+        ) {
+            const curioSettlement = currentZoneSettlement(nextState);
+            const parts = curioSaleHandoffParts(caseResult, curioSettlement);
+            if (parts) {
+                appendMergedDiscoveryHandoff(
+                    handoffQueue,
+                    revision,
+                    'curio_sale',
+                    parts.header,
+                    parts.line,
+                    'CURIO SALE'
+                );
+            }
         }
 
         if (
